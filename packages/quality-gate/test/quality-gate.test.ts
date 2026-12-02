@@ -5,7 +5,6 @@ import { describe, it, expect } from 'vitest';
 import { TestRunner, type TestExecutor } from '../src/testing/test-runner.js';
 import { StaticAnalyzer, type StaticAnalysisExecutor } from '../src/static/static-analyzer.js';
 import { SecurityScanner, type SecurityScanExecutor } from '../src/security/security-scanner.js';
-import { QualityGate } from '../src/quality-gate.js';
 
 describe('TestRunner', () => {
   it('全部通过 → 返回结果', async () => {
@@ -124,51 +123,5 @@ describe('SecurityScanner', () => {
     };
     const s = new SecurityScanner(exec);
     await expect(s.scan('/tmp')).rejects.toThrow();
-  });
-});
-
-describe('QualityGate 聚合', () => {
-  function makeAllPassing() {
-    const testExec: TestExecutor = { async runTests() { return { total: 5, passed: 5, failed: 0, skipped: 0, durationMs: 50, rawFailures: [] }; } };
-    const statExec: StaticAnalysisExecutor = { async analyze() { return []; } };
-    const secExec: SecurityScanExecutor = { async scan() { return []; } };
-    return {
-      testRunner: new TestRunner(testExec),
-      staticAnalyzer: new StaticAnalyzer(statExec),
-      securityScanner: new SecurityScanner(secExec),
-    };
-  }
-
-  it('全通过 → passed=true，stages 全完成', async () => {
-    const qg = new QualityGate(makeAllPassing());
-    const r = await qg.run('/tmp');
-    expect(r.passed).toBe(true);
-    expect(r.stagesCompleted).toEqual(['tests', 'static', 'security']);
-    expect(r.stagesFailed).toEqual([]);
-  });
-
-  it('tests 失败 → static/security 被跳过', async () => {
-    const testExec: TestExecutor = {
-      async runTests() {
-        return { total: 5, passed: 4, failed: 1, skipped: 0, durationMs: 50, rawFailures: [{ name: 'x', suite: 'y', message: 'm' }] };
-      },
-    };
-    const qg = new QualityGate({
-      ...makeAllPassing(),
-      testRunner: new TestRunner(testExec),
-    });
-    const r = await qg.run('/tmp');
-    expect(r.passed).toBe(false);
-    expect(r.stagesFailed).toContain('tests');
-    expect(r.stagesCompleted).not.toContain('static');
-    expect(r.stagesCompleted).not.toContain('security');
-  });
-
-  it('仅开启 tests', async () => {
-    const { testRunner } = makeAllPassing();
-    const qg = new QualityGate({ testRunner });
-    const r = await qg.run('/tmp');
-    expect(r.passed).toBe(true);
-    expect(r.stagesCompleted).toEqual(['tests']);
   });
 });

@@ -4,7 +4,7 @@
  * 评测维度（对应用户建议的 SWE-bench / Terminal-Bench 指标）：
  *   1. REQ-x  需求理解 → 结构化 → 歧义 → 验收标准 → 追溯链
  *   2. BUD-x  预算追踪 → 5 维硬约束 → 耗尽优雅停止
- *   3. QUAL-x 质量门禁 → 测试/静态/安全 串联阻断
+ *   3. QUAL-x 安全扫描 → critical/high 发现时阻断
  *   4. ORC-x  多模块协调 → 拓扑排序 + 循环依赖检测
  *   5. RTR-x  模型路由 → 能力选择 + 健康度降级 + 故障回退
  *   6. KNOW-x 工程知识 → 生命周期 + 证据强制 + draft 隔离
@@ -175,28 +175,8 @@ export const suite = {
     },
 
     /* ============================================================ */
-    /* QUAL — 质量门禁（Phase 3）                                    */
+    /* QUAL — 安全扫描（Phase 3）                                    */
     /* ============================================================ */
-    {
-      id: 'QUAL-01',
-      name: 'QualityGate 三阶段串联：tests→static→security 全通过',
-      async run(env) {
-        const { qg } = env;
-        const runner = new qg.TestRunner({
-          async runTests() { return { total: 5, passed: 5, failed: 0, skipped: 0, durationMs: 30, rawFailures: [] }; },
-        });
-        const analyzer = new qg.StaticAnalyzer({
-          async analyze() { return []; },
-        });
-        const scanner = new qg.SecurityScanner({
-          async scan() { return []; },
-        });
-        const gate = new qg.QualityGate({ testRunner: runner, staticAnalyzer: analyzer, securityScanner: scanner });
-        const result = await gate.run('/tmp');
-        env.expect(result.passed, '全通过应 passed=true');
-        env.expect(result.stagesCompleted.length === 3, '三个阶段全部完成');
-      },
-    },
     {
       id: 'QUAL-02',
       name: 'critical 安全漏洞 → 阻断 + DELIVERY_VALIDATION_FAILED',
@@ -215,28 +195,6 @@ export const suite = {
         env.expect(thrown, 'critical 应抛 DELIVERY_VALIDATION_FAILED');
       },
     },
-    {
-      id: 'QUAL-03',
-      name: 'tests 失败 → static/security 被跳过（短路）',
-      async run(env) {
-        const { qg } = env;
-        const testRunner = new qg.TestRunner({
-          async runTests() {
-            return { total: 5, passed: 4, failed: 1, skipped: 0, durationMs: 30, rawFailures: [{ name: 'x', suite: 'y', message: 'm' }] };
-          },
-        });
-        const staticAnalyzer = new qg.StaticAnalyzer({ async analyze() { return []; } });
-        const securityScanner = new qg.SecurityScanner({ async scan() { return []; } });
-        const gate = new qg.QualityGate({ testRunner, staticAnalyzer, securityScanner });
-        const result = await gate.run('/tmp');
-        env.expect(result.passed === false, 'tests 失败 → passed=false');
-        env.expect(result.stagesFailed.includes('tests'), 'tests 在 failed 列表');
-        env.expect(!result.stagesCompleted.includes('static'), 'static 被跳过');
-        env.expect(!result.stagesCompleted.includes('security'), 'security 被跳过');
-      },
-    },
-
-    /* ============================================================ */
     /* ORC — 多模块协调（Phase 4）                                   */
     /* ============================================================ */
     {

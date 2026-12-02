@@ -2,7 +2,7 @@
 
 > **ForgeX · Coding + DevOps Agent** — 面向本地工作区和私有模型服务的可控开发助手。
 
-当前 CLI 的稳定路径是会话式 Agent：模型调用工具、工具经统一权限与审计链执行，Agent 在没有后续工具调用时结束本轮。仓库还包含需求分析、任务编排和质量门禁等独立模块；它们尚未组成 CLI 的端到端自主执行流程。TypeScript 负责 Agent Runtime、工具和安全策略，Rust 提供可选的受控命令执行器。
+当前 CLI 的稳定路径是会话式 Agent：模型调用工具、工具经统一权限与审计链执行，Agent 在没有后续工具调用时结束本轮。仓库还包含尚未接入 CLI 任务流的需求分析、任务编排等模块；`forgex run` 的质量门禁已接入 CLI 主路径。TypeScript 负责 Agent Runtime、工具和安全策略，Rust 提供可选的受控命令执行器。
 
 ---
 
@@ -315,11 +315,11 @@ Key 的落盘位置在三个平台统一为 `~/.forgex/credentials.json`（权�
 | --- | --- | --- | --- |
 | CLI 主路径 | `apps/cli` + `@forgex/core` | chat/run、会话、工具调用、权限审批、上下文与结果状态 | 可直接使用 |
 | CLI 安全链 | `@forgex/security` + `@forgex/tools` | 工作区边界、命令策略、审批、审计、工具输出限额 | CLI 主路径使用 |
+| CLI 质量门禁 | `apps/cli` | 通过受审批的命令工具运行项目测试、类型检查和构建 | `forgex run` 主路径使用 |
 | 可审阅隔离 | `apps/cli` | `run --worktree` + `task list/diff/clean`：独立 worktree/分支、产物审阅、显式清理 | 可直接使用（仅工作区隔离，非 OS 沙箱） |
 | 沙箱隔离 | `@forgex/sandbox` | 工作区隔离（temp dir / worktree）、资源限制、Linux bubblewrap、macOS Seatbelt、Windows WSL 2 bubblewrap | OS 沙箱需平台后端探针通过；Windows 仅支持 WSL 中的 Linux 命令，其余情况拒绝 untrusted |
 | 需求分析 | `@forgex/requirement-engine` | 结构化需求、歧义和验收标准 | 独立模块，未接入 CLI 任务流 |
 | 自主执行 | `@forgex/autonomous` | 预算和步骤执行抽象 | 实验性模块；没有 CLI 生产执行器 |
-| 质量门禁 | `@forgex/quality-gate` | 可注入的测试、静态分析和安全扫描阶段 | 独立抽象；未接入 CLI，需配置实际执行器 |
 | 多模块协调 | `@forgex/orchestrator` | 依赖图与执行分层 | 独立模块，未接入 CLI 任务流 |
 | 模型路由 / 工程知识 | `@forgex/models` / `@forgex/core` | 路由、知识存储等扩展能力 | 独立模块，未接入 CLI 默认运行时 |
 | 持久化审批引擎 | `@forgex/approval` | 风险级别、参数哈希和审批记录 | 独立模块；CLI 当前仍使用 `@forgex/security` 的旧审批实现 |
@@ -341,7 +341,7 @@ Key 的落盘位置在三个平台统一为 `~/.forgex/credentials.json`（权�
 │  · Agent 输出 → ToolDispatcher → Zod → Policy → Approval    │
 │                                                             │
 │  · 高级任务模块尚未接入 CLI 主执行路径                        │
-│  · 质量门禁必须显式配置执行器；空配置不会视为通过             │
+│  · 质量门禁发现测试脚本缺失时报告未验证，不会标记为完成       │
 │                                                             │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -364,7 +364,7 @@ Key 的落盘位置在三个平台统一为 `~/.forgex/credentials.json`（权�
 │  └─────────────────────┬───────────────────────────────────┘    │
 │                        │                                         │
 │  ┌─ 独立扩展模块（当前不在 CLI 主路径）──────────────────────┐    │
-│  │  RequirementEngine · Autonomous · QualityGate             │    │
+│  │  RequirementEngine · Autonomous                            │    │
 │  │  Orchestrator · Recovery · Integrations                  │    │
 │  └─────────────────────┬───────────────────────────────────┘    │
 │                        │                                         │
@@ -414,7 +414,6 @@ forgex/
 │   ├── integrations                  # GitLab / Jenkins / Git Review / Pipeline
 │   ├── requirement-engine  (v0.5 新)  # 需求解析、歧义检测、验收标准、追溯链
 │   ├── autonomous          (实验性)    # 注入式步骤执行与预算钩子；尚未接入 CLI
-│   ├── quality-gate        (v0.5 新)  # TestRunner / StaticAnalyzer / SecurityScanner 聚合
 │   └── orchestrator        (v0.5 新)  # 依赖图拓扑排序、循环检测、分层并行
 ├── crates/executor                   # Rust 受控执行器
 ├── tests/                            # integration / security / benchmark

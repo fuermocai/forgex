@@ -2,4 +2,3 @@
 export * from './testing/test-runner.js';
 export * from './static/static-analyzer.js';
 export * from './security/security-scanner.js';
-export * from './quality-gate.js';
