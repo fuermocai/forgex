@@ -26,6 +26,7 @@ export function createWriteFileTool(): ToolDefinition<Input> {
     timeoutMs: 15_000,
     maxOutputBytes: 8 * 1024,
     tags: ['coding', 'write'],
+    getResourceAccess: (input) => [{ resource: input.path, mode: 'write' }],
     async execute(input: Input, ctx: ToolContext): Promise<ToolOutcome<JsonValue>> {
       try {
         const requestedBytes = Buffer.byteLength(input.content, 'utf8');

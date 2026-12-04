@@ -45,6 +45,7 @@ export function createGrepSearchTool(): ToolDefinition<Input> {
     timeoutMs: 20_000,
     maxOutputBytes: 200 * 1024,
     tags: ['coding', 'read', 'search'],
+    getResourceAccess: (input) => [{ resource: input.path, mode: 'read' }],
     async execute(input: Input, ctx: ToolContext): Promise<ToolOutcome<JsonValue>> {
       try {
         const absPath = await ctx.workspace.resolve(input.path, 'read', ctx.cwd);

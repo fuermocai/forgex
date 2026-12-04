@@ -39,6 +39,7 @@ export function createListDirectoryTool(): ToolDefinition<Input> {
     timeoutMs: 15_000,
     maxOutputBytes: 64 * 1024,
     tags: ['coding', 'read'],
+    getResourceAccess: (input) => [{ resource: input.path ?? '.', mode: 'read' }],
     async execute(input: Input, ctx: ToolContext): Promise<ToolOutcome<JsonValue>> {
       try {
         const absDir = await ctx.workspace.resolve(input.path, 'read', ctx.cwd);

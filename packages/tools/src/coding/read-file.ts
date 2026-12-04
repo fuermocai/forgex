@@ -33,6 +33,7 @@ export function createReadFileTool(): ToolDefinition<Input> {
     timeoutMs: 15_000,
     maxOutputBytes: 160 * 1024,
     tags: ['coding', 'read'],
+    getResourceAccess: (input) => [{ resource: input.path, mode: 'read' }],
     async execute(input: Input, ctx: ToolContext): Promise<ToolOutcome<JsonValue>> {
       try {
         const absPath = await ctx.workspace.resolve(input.path, 'read', ctx.cwd);

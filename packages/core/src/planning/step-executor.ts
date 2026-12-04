@@ -282,12 +282,13 @@ export class StepExecutor {
         };
       }
 
-      const success = result.reason === 'completed';
       const toolResults = result.toolResults ?? [];
+      const hasUnknownOutcome = toolResults.some(({ result: toolResult }) => toolResult.executionState === 'outcome_unknown' || toolResult.error?.outcomeUnknown === true);
+      const success = result.reason === 'completed' && !hasUnknownOutcome;
       // Agent 正常结束只是模型轮次结束，不等于工作已完成。
       // auto 验证至少要求有工具执行证据，且没有失败或被截断的结果。
-      const hasVerifiedToolEvidence =
-        toolResults.length > 0 && toolResults.every(({ result: toolResult }) => toolResult.ok && !toolResult.truncated);
+      const finalToolResult = toolResults.at(-1)?.result;
+      const hasVerifiedToolEvidence = Boolean(finalToolResult?.ok && !finalToolResult.truncated && finalToolResult.executionState !== 'outcome_unknown');
 
       return {
         success,
@@ -297,7 +298,7 @@ export class StepExecutor {
         ...(tokenUsage !== undefined ? { tokenUsage } : {}),
         verificationPassed: success && hasVerifiedToolEvidence,
         summary: result.text,
-        ...(success ? {} : { failureReason: `AgentLoop 终止原因: ${result.reason}` }),
+        ...(success ? {} : { failureReason: hasUnknownOutcome ? '工具副作用结果未知，需核对后再继续' : `AgentLoop 终止原因: ${result.reason}` }),
         retryable:
           result.reason === 'error' &&
           result.error?.retryable === true &&
@@ -306,7 +307,9 @@ export class StepExecutor {
           toolName,
           ok: toolResult.ok,
           truncated: toolResult.truncated,
+          ...(toolResult.executionState ? { executionState: toolResult.executionState } : {}),
           ...(toolResult.data !== undefined ? { data: projectVerificationData(toolName, toolResult.data) } : {}),
+          ...(toolResult.error ? { error: toolResult.error } : {}),
         })),
       };
     } catch (err) {

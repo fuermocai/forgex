@@ -123,6 +123,12 @@ export class EvidenceStore {
     return record;
   }
 
+  /** Return evidence only when it belongs to the requesting session. */
+  getForSession(id: string, sessionId: string): EvidenceRecord | null {
+    const record = this.get(id);
+    return record?.sessionId === sessionId ? record : null;
+  }
+
   /** 按 ID 取引用（不读原文，校验存在性用） */
   getRef(id: string): EvidenceRef | null {
     const row = this.readRecords().get(id);

@@ -30,6 +30,7 @@ export function createGitDiffTool(): ToolDefinition<Input> {
     timeoutMs: 20_000,
     maxOutputBytes: 220 * 1024,
     tags: ['coding', 'read', 'git'],
+    getResourceAccess: (input) => [{ resource: input.path ?? '.', mode: 'read' }],
     async execute(input: Input, ctx: ToolContext): Promise<ToolOutcome<JsonValue>> {
       try {
         const target = input.path ? await ctx.workspace.resolve(input.path, 'read', ctx.cwd) : ctx.workspaceRoot;

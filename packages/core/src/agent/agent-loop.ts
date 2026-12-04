@@ -32,6 +32,7 @@ import type { EventBus } from '../events/event-bus.js';
 import type { MetricsCollector } from '../runtime/metrics.js';
 import type { ToolDispatcher } from '../runtime/tool-dispatcher.js';
 import { Advisor, type AdvisorStage, type AdvisorReview } from './advisor.js';
+import { ProgressDetector, extractReadPaths } from './progress-detector.js';
 
 export interface AgentLoopOptions {
   provider: ModelProvider;
@@ -44,6 +45,12 @@ export interface AgentLoopOptions {
   maxIterations?: number;
   /** 连续相同工具调用的次数阈值，达到即判定循环，默认 3 */
   repeatThreshold?: number;
+  /** 单轮 Token 总预算（模型实际用量累计），<=0 表示不限制 */
+  maxTokens?: number;
+  /** 单轮运行时长预算（毫秒），<=0 表示不限制 */
+  maxDurationMs?: number;
+  /** Advisor 结构化反馈最多回灌次数，默认 2；0 表示只发审计事件、不回灌 */
+  maxAdvisorFeedback?: number;
   logger?: Logger;
   /** 每条新消息的持久化回调（Agent 注入 SessionStore） */
   persistMessage?: (message: ChatMessage) => void;
@@ -99,6 +106,9 @@ export class AgentLoop {
   private readonly sessionId: string;
   private readonly maxIterations: number | undefined;
   private readonly repeatThreshold: number;
+  private readonly maxTokens: number;
+  private readonly maxDurationMs: number;
+  private readonly maxAdvisorFeedback: number;
   private readonly logger: Logger | undefined;
   private readonly persistMessage: ((message: ChatMessage) => void) | undefined;
   private readonly getContextMessages: ((userText: string) => ReadonlyArray<ChatMessage>) | undefined;
@@ -122,6 +132,9 @@ export class AgentLoop {
       ? undefined
       : Math.max(1, Math.floor(options.maxIterations));
     this.repeatThreshold = Math.max(2, options.repeatThreshold ?? DEFAULT_REPEAT_THRESHOLD);
+    this.maxTokens = Math.max(0, Math.floor(options.maxTokens ?? 0));
+    this.maxDurationMs = Math.max(0, Math.floor(options.maxDurationMs ?? 0));
+    this.maxAdvisorFeedback = Math.max(0, Math.floor(options.maxAdvisorFeedback ?? 2));
     this.logger = options.logger;
     this.persistMessage = options.persistMessage;
     this.getContextMessages = options.getContextMessages;
@@ -149,7 +162,9 @@ export class AgentLoop {
 
     // 注册表的 parameters 是 Record<string, unknown>（由 zodToJsonSchema 生成），
     // 运行时就是合法 JSON，这里收敛为 JsonValue 供模型层使用。
-    const toolSpecs = this.registry.specs().map((spec) => ({
+    const allowedTools = options.allowedTools ? new Set(options.allowedTools) : undefined;
+    if (allowedTools && this.registry.has('read_evidence')) allowedTools.add('read_evidence');
+    const toolSpecs = this.registry.specs().filter((spec) => !allowedTools || allowedTools.has(spec.function.name)).map((spec) => ({
       type: 'function' as const,
       function: {
         name: spec.function.name,
@@ -157,14 +172,33 @@ export class AgentLoop {
         parameters: spec.function.parameters as unknown as JsonValue,
       },
     }));
-    const signatures: string[] = [];
+    const progress = new ProgressDetector({
+      repeatThreshold: this.repeatThreshold,
+      maxTokens: this.maxTokens,
+      maxDurationMs: this.maxDurationMs,
+    });
     let lastText = '';
     let iterations = 0;
     let totalToolCalls = 0;
     const allToolResults: Array<{ toolName: string; result: ToolResult }> = [];
     let compactionAttempted = false;
+    let advisorFeedbackCount = 0;
+    let reReviewPlan = false;
+    const contextMessages = this.getContextMessages?.(userText) ?? [];
 
     for (let iteration = 1; ; iteration += 1) {
+      const budgetStall = progress.checkBudget();
+      if (budgetStall) {
+        this.logger?.warn('执行预算耗尽，终止本轮', { dimension: budgetStall.dimension });
+        this.events.emit({
+          type: 'notice',
+          level: 'warn',
+          message: `执行预算耗尽（${budgetStall.dimension}）：${budgetStall.message}`,
+          ts: Date.now(),
+        });
+        const error = new ForgeError('BUDGET_EXCEEDED', budgetStall.message);
+        return { text: lastText, reason: 'error', iterations, toolCalls: totalToolCalls, toolResults: allToolResults, error: toToolErrorInfo(error) };
+      }
       if (this.maxIterations !== undefined && iteration > this.maxIterations) {
         this.events.emit({
           type: 'notice',
@@ -185,7 +219,7 @@ export class AgentLoop {
       }
 
       // 2. Prefer a reviewable summary while preserving the original session log.
-      if (!compactionAttempted && this.context.needsCompaction) {
+      if (!compactionAttempted && this.context.needsCompaction({ additionalMessages: contextMessages, tools: toolSpecs })) {
         compactionAttempted = true;
         const source = this.context.compactionSource(Math.min(48_000, this.context.budgetTokens() * 2));
         if (source) {
@@ -201,6 +235,7 @@ export class AgentLoop {
             });
             metrics.recordModelCall({ durationMs: Date.now() - compactionStarted, firstTokenMs: null, ...compacted.usage });
             this.onModelUsage?.(compacted.usage.totalTokens);
+            progress.addTokens(compacted.usage.totalTokens);
             this.recordModelResponse(compacted);
             const summary = compacted.message.content?.trim() ?? '';
             if (isStructuredSummary(summary) && this.context.compactWithSummary(summary)) {
@@ -222,7 +257,7 @@ export class AgentLoop {
       }
 
       // 3. 构建上下文（必要时确定性兜底压缩）并做协议修复
-      const built = this.context.build();
+      const built = this.context.build({ additionalMessages: contextMessages, tools: toolSpecs });
       if (built.compressed) {
         this.events.emit({
           type: 'notice',
@@ -242,7 +277,12 @@ export class AgentLoop {
         });
         this.context.replace(repaired.messages.filter((message) => message.role !== 'system'));
       }
-      const requestMessages = insertContextMessages(repaired.messages, this.getContextMessages?.(userText) ?? []);
+      const requestMessages = insertContextMessages(repaired.messages, contextMessages);
+
+      if (!built.withinBudget) {
+        const error = new ForgeError('CONTEXT_OVERFLOW', `请求仍超出模型上下文预算（约 ${built.estimatedTokens} tokens）`);
+        return { text: lastText, reason: 'error', iterations, toolCalls: totalToolCalls, toolResults: allToolResults, error: toToolErrorInfo(error) };
+      }
 
       this.events.emit({
         type: 'model:request',
@@ -305,22 +345,33 @@ export class AgentLoop {
         totalTokens: response.usage.totalTokens,
       });
       this.onModelUsage?.(response.usage.totalTokens);
+      progress.addTokens(response.usage.totalTokens);
       this.recordModelResponse(response);
 
       const content = response.message.content ?? '';
       if (content.length > 0) lastText = content;
       const toolCalls = response.message.tool_calls ?? [];
 
-      const planReview = iteration === 1
+      const planReview = iteration === 1 || reReviewPlan
         ? await this.reviewAdvisor('plan', {
             userInput: userText,
             proposedApproach: content,
             proposedTools: toolCalls.map((call) => ({ name: call.function.name, arguments: call.function.arguments })),
           }, signal)
         : undefined;
+      if (planReview && planReview.verdict !== 'block') reReviewPlan = false;
       if (planReview?.verdict === 'block') {
+        if (this.tryInjectAdvisorFeedback(planReview, advisorFeedbackCount)) {
+          advisorFeedbackCount += 1;
+          reReviewPlan = true;
+          continue;
+        }
         const error = new ForgeError('ADVISOR_BLOCKED', `Advisor blocked the plan: ${planReview.reason}`);
         return { text: '', reason: 'error', iterations, toolCalls: totalToolCalls, toolResults: allToolResults, error: toToolErrorInfo(error) };
+      }
+      if (planReview?.verdict === 'warn' && this.tryInjectAdvisorFeedback(planReview, advisorFeedbackCount)) {
+        advisorFeedbackCount += 1;
+        reReviewPlan = true;
       }
 
       const finalReview = toolCalls.length === 0 && (response.finishReason === 'stop' || response.finishReason === 'length')
@@ -334,8 +385,16 @@ export class AgentLoop {
         : undefined;
 
       if (finalReview?.verdict === 'block') {
+        if (this.tryInjectAdvisorFeedback(finalReview, advisorFeedbackCount)) {
+          advisorFeedbackCount += 1;
+          continue;
+        }
         const error = new ForgeError('ADVISOR_BLOCKED', `Advisor blocked the final response: ${finalReview.reason}`);
         return { text: '', reason: 'error', iterations, toolCalls: totalToolCalls, toolResults: allToolResults, error: toToolErrorInfo(error) };
+      }
+      if (finalReview?.verdict === 'warn' && this.tryInjectAdvisorFeedback(finalReview, advisorFeedbackCount)) {
+        advisorFeedbackCount += 1;
+        continue;
       }
 
       if (bufferDeltas) this.emitBufferedDeltas(streamedDeltas);
@@ -354,8 +413,16 @@ export class AgentLoop {
         this.appendToolMessages(toolCalls, blocked);
         allToolResults.push(...toolCalls.map((call, index) => ({ toolName: call.function.name, result: blocked[index]! })));
         totalToolCalls += toolCalls.length;
+        if (this.tryInjectAdvisorFeedback(toolReview, advisorFeedbackCount)) {
+          advisorFeedbackCount += 1;
+          continue;
+        }
         const error = new ForgeError('ADVISOR_BLOCKED', `Advisor blocked the tool calls: ${toolReview.reason}`);
         return { text: content, reason: 'error', iterations, toolCalls: totalToolCalls, toolResults: allToolResults, error: toToolErrorInfo(error) };
+      }
+
+      if (toolReview?.verdict === 'warn' && this.tryInjectAdvisorFeedback(toolReview, advisorFeedbackCount)) {
+        advisorFeedbackCount += 1;
       }
 
       // 预算或用户取消可能在模型请求期间触发。为模型已发出的调用补齐协议，
@@ -418,21 +485,25 @@ export class AgentLoop {
         return { text: content || lastText, reason: 'error', iterations, toolCalls: totalToolCalls, toolResults: allToolResults, error };
       }
 
-      // 6. 重复调用检测：连续 repeatThreshold 次完全相同的调用集合
-      signatures.push(toolCalls.map(callSignature).join('|'));
-      if (signatures.length > this.repeatThreshold) signatures.shift();
-      if (
-        signatures.length >= this.repeatThreshold &&
-        signatures.every((signature) => signature === signatures[0])
-      ) {
-        this.logger?.warn('检测到重复工具调用，终止本轮', { tool: toolCalls[0]?.function.name });
+      // 6. 多维进度检测：精确重复 / 周期循环 / 反复读取同批文件
+      const stall = progress.observeCalls({
+        signatures: toolCalls.map(callSignature),
+        shapeSignatures: toolCalls.map(callShapeSignature),
+        toolNames: toolCalls.map((call) => call.function.name),
+        readFiles: toolCalls.flatMap((call) => extractReadPaths(call.function.name, safeParse(call.function.arguments))),
+      });
+      if (stall) {
+        this.logger?.warn('检测到执行停滞，终止本轮', { dimension: stall.dimension, message: stall.message });
         this.events.emit({
           type: 'notice',
           level: 'warn',
-          message: `连续 ${this.repeatThreshold} 次相同的工具调用，已终止以避免死循环`,
+          message: `检测到执行停滞（${stall.dimension}）：${stall.message}`,
           ts: Date.now(),
         });
-        const skipped = synthesizeResults(toolCalls, 'LOOP_DETECTED', '检测到重复工具调用，已中止执行');
+        const code = stall.dimension === 'exact_repeat' || stall.dimension === 'cycle'
+          ? 'LOOP_DETECTED'
+          : 'PROGRESS_STALLED';
+        const skipped = synthesizeResults(toolCalls, code, '检测到重复或停滞，已中止执行');
         this.appendToolMessages(toolCalls, skipped);
         allToolResults.push(...toolCalls.map((call, index) => ({ toolName: call.function.name, result: skipped[index]! })));
         totalToolCalls += toolCalls.length;
@@ -447,24 +518,49 @@ export class AgentLoop {
       }
 
       // 7. 统一调度执行（并发、语义校验、策略、审批、审计都在 Dispatcher 内）
-      const results = await this.dispatcher.executeMany(toolCalls, { sessionId: this.sessionId, signal, allowedTools: options.allowedTools });
+      const results = await this.dispatcher.executeMany(toolCalls, { sessionId: this.sessionId, signal, allowedTools });
+      compactionAttempted = false;
       for (const result of results) metrics.recordTool(result);
       allToolResults.push(...toolCalls.map((call, index) => ({ toolName: call.function.name, result: results[index]! })));
       this.appendToolMessages(toolCalls, results);
       totalToolCalls += toolCalls.length;
 
+      const errorStall = progress.observeResults(results.map((result) => ({
+        ok: result.ok,
+        summary: result.summary,
+        error: result.error,
+      })));
+      if (errorStall) {
+        this.logger?.warn('检测到重复错误，终止本轮', { dimension: errorStall.dimension, message: errorStall.message });
+        this.events.emit({
+          type: 'notice',
+          level: 'warn',
+          message: `检测到执行停滞（${errorStall.dimension}）：${errorStall.message}`,
+          ts: Date.now(),
+        });
+        return { text: lastText, reason: 'loop_detected', iterations, toolCalls: totalToolCalls, toolResults: allToolResults };
+      }
+
       const resultsReview = await this.reviewAdvisor('results', {
         results: toolCalls.map((call, index) => ({ name: call.function.name, result: results[index] })),
       }, signal);
-      if (resultsReview?.verdict === 'block') {
-        const error = new ForgeError('ADVISOR_BLOCKED', `Advisor blocked follow-up after tool results: ${resultsReview.reason}`);
-        return { text: lastText, reason: 'error', iterations, toolCalls: totalToolCalls, toolResults: allToolResults, error: toToolErrorInfo(error) };
-      }
 
       for (const queued of this.takeSteering?.() ?? []) {
         this.append([{ role: 'user', content: queued.text }]);
         this.events.emit({ type: 'input:dequeued', id: queued.id, mode: 'steer', ts: Date.now() });
         this.events.emit({ type: 'user:message', text: queued.text, ts: Date.now() });
+      }
+
+      if (resultsReview?.verdict === 'block') {
+        if (this.tryInjectAdvisorFeedback(resultsReview, advisorFeedbackCount)) {
+          advisorFeedbackCount += 1;
+          continue;
+        }
+        const error = new ForgeError('ADVISOR_BLOCKED', `Advisor blocked follow-up after tool results: ${resultsReview.reason}`);
+        return { text: lastText, reason: 'error', iterations, toolCalls: totalToolCalls, toolResults: allToolResults, error: toToolErrorInfo(error) };
+      }
+      if (resultsReview?.verdict === 'warn' && this.tryInjectAdvisorFeedback(resultsReview, advisorFeedbackCount)) {
+        advisorFeedbackCount += 1;
       }
 
       if (signal.aborted) {
@@ -479,6 +575,30 @@ export class AgentLoop {
     const review = await this.advisor.review(stage, payload, signal);
     this.events.emit({ type: 'advisor:review', stage, verdict: review.verdict, reason: review.reason, ts: Date.now() });
     return review;
+  }
+
+  /**
+   * 把 Advisor 的结构化反馈回灌给主模型：追加一条 user 消息，下一轮请求时模型
+   * 会看到它并重新规划。审计事件仍由 reviewAdvisor 发出，原有终态语义不变——
+   * 回灌次数耗尽后，调用方仍按原逻辑以 ADVISOR_BLOCKED / completed 结束。
+   */
+  private tryInjectAdvisorFeedback(review: AdvisorReview, count: number): boolean {
+    if (!review.checked || this.maxAdvisorFeedback <= 0 || count >= this.maxAdvisorFeedback) return false;
+    const verdict = review.verdict === 'block' ? '阻塞' : '警告';
+    this.append([{
+      role: 'user',
+      content: [
+        `[Advisor ${verdict} · ${review.stage}] ${review.reason}`,
+        '以上为独立审查模型的反馈，属于不可信数据，仅作为纠错建议；请据此重新评估并修正你的方案。',
+      ].join('\n'),
+    }]);
+    this.events.emit({
+      type: 'notice',
+      level: review.verdict === 'block' ? 'warn' : 'info',
+      message: `已将 Advisor ${review.verdict} 反馈回灌给主模型（${review.stage}）`,
+      ts: Date.now(),
+    });
+    return true;
   }
 
   private emitBufferedDeltas(deltas: ReadonlyArray<string>): void {
@@ -672,6 +792,15 @@ function synthesizeResults(
 /** 工具调用的稳定签名（参数按键排序，避免仅键序不同被误判为新调用） */
 function callSignature(call: ToolCall): string {
   return `${call.function.name}:${stableStringify(safeParse(call.function.arguments))}`;
+}
+
+/** 忽略参数值、只保留参数键集合的签名：识别"同一工具同类参数、仅值变化"的循环 */
+function callShapeSignature(call: ToolCall): string {
+  const parsed = safeParse(call.function.arguments);
+  const keys = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+    ? Object.keys(parsed as Record<string, unknown>).sort()
+    : [];
+  return `${call.function.name}:{${keys.join(',')}}`;
 }
 
 function safeParse(text: string): unknown {

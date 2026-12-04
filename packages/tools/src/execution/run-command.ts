@@ -70,6 +70,7 @@ export function createRunCommandTool(options: RunCommandToolOptions = {}): ToolD
     timeoutMs: 300_000,
     maxOutputBytes: 160 * 1024,
     tags: ['execution', 'execute'],
+    getResourceAccess: () => [{ resource: '*', mode: 'exclusive' }],
     async execute(input: Input, ctx: ToolContext): Promise<ToolOutcome<JsonValue>> {
       try {
         // 纵深防御：即使被直接调用，结构校验也必须通过

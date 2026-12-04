@@ -148,7 +148,9 @@ export interface ExecutionResult {
     toolName: string;
     ok: boolean;
     truncated: boolean;
+    executionState?: 'completed' | 'cancelled' | 'timed_out' | 'outcome_unknown';
     data?: JsonValue;
+    error?: { code: string; message: string; details?: JsonValue; outcomeUnknown?: boolean };
   }>;
   /** 只有明确可重试的瞬时失败才应自动重放整个步骤 */
   retryable?: boolean;

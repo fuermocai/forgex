@@ -42,14 +42,14 @@ export function verifyStep(step: TaskStep, result?: ExecutionResult): VerifyResu
   }
 
   if (vtype === 'tool_return_ok') {
-    if (!result || !hasCleanToolEvidence(result)) return { passed: false, reason: toolEvidenceFailure(result), type: vtype };
+    if (!result?.success) return { passed: false, reason: toolEvidenceFailure(result), type: vtype };
     const lastTool = result.toolResults?.at(-1);
-    if (!lastTool) return { passed: false, reason: '缺少工具执行结果', type: vtype };
+    if (!lastTool?.ok || lastTool.truncated) return { passed: false, reason: '最后一条工具结果失败或被截断', type: vtype };
     return { passed: true, type: vtype };
   }
 
   if (vtype === 'file_exists') {
-    if (!result || !hasCleanToolEvidence(result)) return { passed: false, reason: toolEvidenceFailure(result), type: vtype };
+    if (!result?.success) return { passed: false, reason: toolEvidenceFailure(result), type: vtype };
     const target = normalizePath(step.verification.target ?? '');
     if (!target) return { passed: false, reason: 'file_exists 验证缺少目标路径', type: vtype };
     const exists = result.toolResults?.some((tool) => {
@@ -70,47 +70,48 @@ export function verifyStep(step: TaskStep, result?: ExecutionResult): VerifyResu
   }
 
   if (vtype === 'file_changed') {
-    if (!result || !hasCleanToolEvidence(result)) return { passed: false, reason: toolEvidenceFailure(result), type: vtype };
+    if (!result?.success) return { passed: false, reason: toolEvidenceFailure(result), type: vtype };
     const target = normalizePath(step.verification.target ?? '');
     if (!target) return { passed: false, reason: 'file_changed 验证缺少目标路径', type: vtype };
     const targetOperations = fileOperationsFor(result, target, ['edit_file', 'write_file']);
     const finalOperation = targetOperations.at(-1);
-    if (!finalOperation || finalOperation.changed !== true) {
+    if (!finalOperation || finalOperation.ok !== true || finalOperation.truncated || finalOperation.changed !== true) {
       return { passed: false, reason: `没有证据证明本步骤最终修改了目标文件: ${step.verification.target}`, type: vtype };
     }
     return { passed: true, type: vtype };
   }
 
   if (vtype === 'file_content') {
-    if (!result || !hasCleanToolEvidence(result)) return { passed: false, reason: toolEvidenceFailure(result), type: vtype };
+    if (!result?.success) return { passed: false, reason: toolEvidenceFailure(result), type: vtype };
     const target = normalizePath(step.verification.target ?? '');
     const expected = step.verification.expectedContent;
     if (!target) return { passed: false, reason: 'file_content 验证缺少目标路径', type: vtype };
     if (expected === undefined) return { passed: false, reason: 'file_content 验证缺少 expectedContent', type: vtype };
     const finalOperation = fileOperationsFor(result, target, ['read_file', 'edit_file', 'write_file']).at(-1);
     const expectedHash = sha256(expected);
-    if (!finalOperation || finalOperation.contentComplete !== true || finalOperation.contentHash !== expectedHash) {
+    if (!finalOperation || finalOperation.ok !== true || finalOperation.truncated || finalOperation.contentComplete !== true || finalOperation.contentHash !== expectedHash) {
       return { passed: false, reason: `目标文件完整内容与预期不一致或缺少完整证据: ${step.verification.target}`, type: vtype };
     }
     return { passed: true, type: vtype };
   }
 
   if (vtype === 'command_exit_zero') {
-    if (!result || !hasCleanToolEvidence(result)) return { passed: false, reason: toolEvidenceFailure(result), type: vtype };
+    if (!result?.success) return { passed: false, reason: toolEvidenceFailure(result), type: vtype };
     const commands = result.toolResults!.filter((tool) => tool.toolName === 'run_command');
-    const allExitedZero = commands.length > 0 && commands.every((tool) => {
-      if (!tool.data || typeof tool.data !== 'object' || Array.isArray(tool.data)) return false;
-      const data = tool.data as Record<string, unknown>;
+    const finalCommand = commands.at(-1);
+    const finalExitedZero = finalCommand !== undefined && finalCommand.ok && !finalCommand.truncated && (() => {
+      if (!finalCommand.data || typeof finalCommand.data !== 'object' || Array.isArray(finalCommand.data)) return false;
+      const data = finalCommand.data as Record<string, unknown>;
       return (data.exitCode ?? data.code) === 0;
-    });
-    if (!allExitedZero) return { passed: false, reason: '没有 run_command 结果，或存在非零/缺失退出码', type: vtype };
+    })();
+    if (!finalExitedZero) return { passed: false, reason: '最后一条 run_command 结果失败、被截断或退出码非零', type: vtype };
     return { passed: true, type: vtype };
   }
 
   if (vtype === 'git_no_conflict') {
-    if (!result || !hasCleanToolEvidence(result)) return { passed: false, reason: toolEvidenceFailure(result), type: vtype };
-    const statusResult = result?.toolResults?.find((tool) => tool.toolName === 'git_status' && tool.ok);
-    if (!statusResult || statusResult.truncated || !statusResult.data || typeof statusResult.data !== 'object' || Array.isArray(statusResult.data)) {
+    if (!result?.success) return { passed: false, reason: toolEvidenceFailure(result), type: vtype };
+    const statusResult = result?.toolResults?.filter((tool) => tool.toolName === 'git_status').at(-1);
+    if (!statusResult || !statusResult.ok || statusResult.truncated || !statusResult.data || typeof statusResult.data !== 'object' || Array.isArray(statusResult.data)) {
       return { passed: false, reason: '缺少完整的 git_status 结果，无法验证冲突状态', type: vtype };
     }
     const entries = (statusResult.data as Record<string, unknown>).entries;
@@ -122,8 +123,8 @@ export function verifyStep(step: TaskStep, result?: ExecutionResult): VerifyResu
     });
     if (hasUnmergedPath) return { passed: false, reason: 'Git 状态中存在未合并文件', type: vtype };
 
-    const diffResult = result?.toolResults?.find((tool) => tool.toolName === 'git_diff' && tool.ok);
-    if (!diffResult || diffResult.truncated || !diffResult.data || typeof diffResult.data !== 'object' || Array.isArray(diffResult.data)) {
+    const diffResult = result?.toolResults?.filter((tool) => tool.toolName === 'git_diff').at(-1);
+    if (!diffResult || !diffResult.ok || diffResult.truncated || !diffResult.data || typeof diffResult.data !== 'object' || Array.isArray(diffResult.data)) {
       return { passed: false, reason: '缺少完整的 git_diff 结果，无法验证冲突标记', type: vtype };
     }
     const diffData = diffResult.data as Record<string, unknown>;
@@ -144,12 +145,23 @@ function fileOperationsFor(
   result: ExecutionResult,
   target: string,
   allowedTools: readonly string[],
-): Array<{ changed?: boolean; contentHash?: string; contentComplete?: boolean }> {
+): Array<{ ok: boolean; truncated: boolean; changed?: boolean; contentHash?: string; contentComplete?: boolean }> {
   return (result.toolResults ?? []).flatMap((tool) => {
-    if (!allowedTools.includes(tool.toolName) || !tool.data || typeof tool.data !== 'object' || Array.isArray(tool.data)) return [];
+    if (!allowedTools.includes(tool.toolName)) return [];
+    if (!tool.data || typeof tool.data !== 'object' || Array.isArray(tool.data)) {
+      const details = tool.error?.details;
+      const errorPath = details && typeof details === 'object' && !Array.isArray(details)
+        ? (details as Record<string, unknown>).path
+        : undefined;
+      return typeof errorPath === 'string' && normalizePath(errorPath) === target
+        ? [{ ok: false, truncated: tool.truncated }]
+        : [];
+    }
     const data = tool.data as Record<string, unknown>;
     if (typeof data.path !== 'string' || normalizePath(data.path) !== target) return [];
     return [{
+      ok: tool.ok,
+      truncated: tool.truncated,
       ...(typeof data.changed === 'boolean' ? { changed: data.changed } : {}),
       ...(typeof data.contentHash === 'string' ? { contentHash: data.contentHash } : {}),
       ...(typeof data.contentComplete === 'boolean' ? { contentComplete: data.contentComplete } : {}),
@@ -159,14 +171,6 @@ function fileOperationsFor(
 
 function sha256(value: string): string {
   return createHash('sha256').update(value.replace(/\r\n?/g, '\n'), 'utf8').digest('hex');
-}
-
-function hasCleanToolEvidence(result?: ExecutionResult): boolean {
-  return Boolean(
-    result?.success
-    && result.toolResults?.length
-    && result.toolResults.every((tool) => tool.ok && !tool.truncated),
-  );
 }
 
 function toolEvidenceFailure(result?: ExecutionResult): string {

@@ -24,6 +24,7 @@ export function createHashlineEditTool(): ToolDefinition<Input> {
     timeoutMs: 15_000,
     maxOutputBytes: 200 * 1024,
     tags: ['coding', 'write'],
+    getResourceAccess: (input) => [{ resource: input.path, mode: 'write' }],
     async execute(input: Input, ctx: ToolContext): Promise<ToolOutcome<JsonValue>> {
       try {
         const absPath = await ctx.workspace.resolve(input.path, 'write', ctx.cwd);

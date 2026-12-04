@@ -51,6 +51,12 @@ export interface BuildResult {
   externalized: number;
   /** 当前估算 token */
   estimatedTokens: number;
+  withinBudget: boolean;
+}
+
+export interface RequestContext {
+  additionalMessages?: ReadonlyArray<ChatMessage>;
+  tools?: ReadonlyArray<unknown>;
 }
 
 const DEFAULT_SAFETY_MARGIN = 512;
@@ -128,28 +134,30 @@ export class ContextManager {
     return this.compressionCount;
   }
 
-  get needsCompaction(): boolean { return this.estimatedTokens() > this.budgetTokens(); }
+  needsCompaction(request: RequestContext = {}): boolean {
+    return this.estimatedTokens(request) > this.budgetTokens();
+  }
 
-  /** A bounded transcript of complete history preceding the current user input. */
+  /** A bounded transcript of the current session and task history. */
   compactionSource(maxChars = 48_000): { text: string; messageCount: number } | null {
-    const currentUser = this.history.findLastIndex((message) => message.role === 'user');
-    if (currentUser <= 0) return null;
-    const earlier = this.history.slice(0, currentUser);
-    const text = earlier.map((message) => {
+    if (this.history.length === 0) return null;
+    const text = this.history.map((message) => {
       const role = message.role === 'tool' ? `tool:${message.name ?? ''}` : message.role;
       const calls = message.tool_calls?.map((call) => `${call.function.name}(${call.function.arguments})`).join('\n') ?? '';
       return `${role}: ${message.content ?? ''}${calls ? `\n${calls}` : ''}`;
     }).join('\n\n');
-    return { text: text.length > maxChars ? `[旧记录已截短]\n${text.slice(-maxChars)}` : text, messageCount: earlier.length };
+    return { text: text.length > maxChars ? `[旧记录已截短]\n${text.slice(-maxChars)}` : text, messageCount: this.history.length };
   }
 
   /** Insert the compacted summary as a synthetic user context entry; raw messages stay in persistence. */
   compactWithSummary(summary: string): boolean {
+    if (this.history.length === 0 || !summary.trim()) return false;
+    // 摘要替代的是历史，不是当前轮输入：当前用户目标必须原样留在请求里。
     const currentUser = this.history.findLastIndex((message) => message.role === 'user');
-    if (currentUser <= 0 || !summary.trim()) return false;
+    const currentTurn = currentUser >= 0 ? this.history.slice(currentUser) : [];
     this.history = [
-      { role: 'user', content: `[历史摘要（原始会话仍保存在事件日志中）]\n${summary.trim()}` },
-      ...this.history.slice(currentUser),
+      { role: 'user', content: `[会话与任务摘要（原始记录仍保存在事件日志中）]\n${summary.trim()}` },
+      ...currentTurn,
     ];
     this.compressionCount += 1;
     return true;
@@ -160,15 +168,17 @@ export class ContextManager {
     return Math.max(512, this.contextWindow - this.maxOutputTokens - this.safetyMargin);
   }
 
-  estimatedTokens(): number {
-    return estimateMessagesTokens([this.systemMessage, ...this.history]);
+  estimatedTokens(request: RequestContext = {}): number {
+    const messageTokens = estimateMessagesTokens([this.systemMessage, ...this.history, ...(request.additionalMessages ?? [])]);
+    const toolTokens = request.tools && request.tools.length > 0 ? estimateTokens(JSON.stringify(request.tools)) : 0;
+    return messageTokens + toolTokens;
   }
 
   /**
    * 构建一次请求的 messages。
    * 注意：本方法会就地压缩内部历史，避免上下文无限增长。
    */
-  build(): BuildResult {
+  build(request: RequestContext = {}): BuildResult {
     const budget = this.budgetTokens();
     let working = this.history.map((message) => ({ ...message }));
     let compressed = false;
@@ -182,7 +192,8 @@ export class ContextManager {
       compressed = true;
     }
 
-    const total = (): number => estimateMessagesTokens([this.systemMessage, ...working]);
+    const total = (): number => estimateMessagesTokens([this.systemMessage, ...working, ...(request.additionalMessages ?? [])])
+      + (request.tools && request.tools.length > 0 ? estimateTokens(JSON.stringify(request.tools)) : 0);
 
     if (total() > budget && this.evidenceStore !== undefined) {
       // 第 0 步：证据外置——把超长工具输出整体搬进证据库，消息里留引用。
@@ -269,12 +280,14 @@ export class ContextManager {
       this.history = working;
     }
 
+    const estimatedTokens = total();
     return {
       messages: [this.systemMessage, ...working],
       compressed,
       dropped,
       externalized,
-      estimatedTokens: total(),
+      estimatedTokens,
+      withinBudget: estimatedTokens <= budget,
     };
   }
 }

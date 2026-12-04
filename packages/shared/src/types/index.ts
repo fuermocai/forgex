@@ -73,6 +73,7 @@ export interface ToolErrorInfo {
   message: string;
   /** 是否允许 Agent 在受限次数内重试 */
   retryable?: boolean;
+  outcomeUnknown?: boolean;
   /** 结构化补充信息 */
   details?: JsonValue;
 }
@@ -110,6 +111,7 @@ export interface ToolResult<T = JsonValue> {
   bytes: number;
   /** 审计事件 id */
   auditId: string;
+  executionState?: 'completed' | 'cancelled' | 'timed_out' | 'outcome_unknown';
 }
 
 /** 工具执行上下文（由调度器注入，工具不得自行创建） */
@@ -168,11 +170,18 @@ export interface ToolDefinition<Input = unknown, Output = JsonValue> {
   /** 输出字节上限，超限必须截断而不是抛错 */
   readonly maxOutputBytes: number;
   readonly tags?: readonly string[];
+  /** Optional resource locks used to serialize conflicting calls in one batch. */
+  getResourceAccess?(input: Input): readonly ResourceAccess[];
   /**
    * 执行体。
    * 约定：不要在这里抛异常给 Agent；调度器会兜底捕获，但工具应尽量返回结构化错误。
    */
   execute(input: Input, ctx: ToolContext): Promise<ToolOutcome<Output>>;
+}
+
+export interface ResourceAccess {
+  resource: string;
+  mode: 'read' | 'write' | 'exclusive';
 }
 
 /* ------------------------------------------------------------------ */

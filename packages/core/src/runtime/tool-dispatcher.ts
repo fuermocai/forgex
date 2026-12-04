@@ -24,6 +24,7 @@ import {
   type JsonValue,
   type Logger,
   type PolicySettings,
+  type ResourceAccess,
   type ToolCall,
   type ToolContext,
   type ToolErrorInfo,
@@ -41,6 +42,7 @@ import {
 } from '@forgex/security';
 import type { RegisteredTool, ToolRegistry } from '@forgex/tools';
 import type { EventBus } from '../events/event-bus.js';
+import { resolve as resolvePath } from 'node:path';
 
 export interface ToolDispatcherOptions {
   registry: ToolRegistry;
@@ -87,6 +89,7 @@ export class ToolDispatcher {
   private readonly maxConcurrency: number;
   private readonly logger: Logger | undefined;
   private readonly onApproval: (() => void) | undefined;
+  private readonly unresolvedResources = new Set<string>();
   private readonly policy = new PolicyEngine();
   private readonly commandGuard = new CommandGuard();
 
@@ -106,19 +109,46 @@ export class ToolDispatcher {
   /** 执行一批工具调用；返回顺序与入参 calls 一致 */
   async executeMany(calls: ReadonlyArray<ToolCall>, options: ExecuteOptions): Promise<ToolResult[]> {
     const results = new Array<ToolResult>(calls.length);
-    let cursor = 0;
-    const worker = async (): Promise<void> => {
-      for (;;) {
-        const index = cursor;
-        cursor += 1;
-        if (index >= calls.length) return;
-        results[index] = await this.execute(calls[index]!, options);
-      }
+    let active = 0;
+    const waiters: Array<() => void> = [];
+    const acquire = async (): Promise<void> => {
+      while (active >= this.maxConcurrency) await new Promise<void>((resolve) => waiters.push(resolve));
+      active += 1;
     };
-    const workers = Array.from({ length: Math.min(this.maxConcurrency, calls.length) }, () => worker());
-    await Promise.all(workers);
+    const release = (): void => {
+      active -= 1;
+      waiters.shift()?.();
+    };
+    const scheduled: Array<{ accesses: ResourceAccess[]; promise: Promise<void> }> = [];
+    for (let index = 0; index < calls.length; index += 1) {
+      const accesses = await this.resourceAccesses(calls[index]!);
+      const blockers = scheduled.filter((prior) => accessesConflict(prior.accesses, accesses)).map((prior) => prior.promise);
+      const promise = (async (): Promise<void> => {
+        await Promise.all(blockers);
+        await acquire();
+        try {
+          results[index] = await this.execute(calls[index]!, options);
+        } finally {
+          release();
+        }
+      })();
+      scheduled.push({ accesses, promise });
+    }
+    await Promise.all(scheduled.map((item) => item.promise));
     // 所有 index 都会被填充；若 workers 为空（calls 为空）直接返回空数组
     return results;
+  }
+
+  private async resourceAccesses(call: ToolCall): Promise<ResourceAccess[]> {
+    const tool = this.registry.get(call.function.name);
+    if (!tool?.getResourceAccess) return [];
+    try {
+      const parsed = this.registry.parseInput(tool, parseArguments(call.function.arguments));
+      if (!parsed.ok) return [];
+      return this.resolveResourceAccesses(tool, parsed.data);
+    } catch {
+      return [];
+    }
   }
 
   async execute(call: ToolCall, options: ExecuteOptions): Promise<ToolResult> {
@@ -202,6 +232,14 @@ export class ToolDispatcher {
         started,
         tool,
         outcome: { ok: false, summary: parsed.error.message, error: parsed.error },
+      });
+    }
+
+    const resourceAccesses = await this.executionResourceAccesses(tool, parsed.data);
+    if (accessesConflict(resourceAccesses, [...this.unresolvedResources].map((resource) => ({ resource, mode: 'read' as const })))) {
+      return this.finalize({
+        call, sessionId, auditId, started, tool,
+        outcome: { ok: false, summary: '同一资源存在尚未确认结束的工具操作，已阻止本次调用；请先核对副作用状态。', error: { code: 'TOOL_FAILED', message: 'Resource outcome is unknown', retryable: false, outcomeUnknown: true } },
       });
     }
 
@@ -435,21 +473,60 @@ export class ToolDispatcher {
     });
     // 防止超时/取消后工具仍 reject 造成 unhandledRejection
     execution.catch(() => undefined);
+    let settledOutcome: ToolOutcome<JsonValue> | undefined;
+    execution.then((outcome) => { settledOutcome = outcome; }, () => undefined);
 
     try {
       return await Promise.race([execution, timeoutPromise, abortPromise]);
     } catch (err) {
       const code = err instanceof ForgeError ? err.code : 'TOOL_FAILED';
       const message = err instanceof Error ? err.message : String(err);
+      if (code === 'TOOL_TIMEOUT' || code === 'ABORTED') {
+        toolController.abort();
+        await waitForSettlement(execution, 1_000);
+        const confirmedCancelled = settledOutcome?.ok === false && settledOutcome.error.code === 'ABORTED';
+        const outcomeUnknown = !confirmedCancelled;
+        if (outcomeUnknown) {
+          const accesses = await this.executionResourceAccesses(tool, input);
+          for (const access of accesses) this.unresolvedResources.add(access.resource);
+        }
+        return {
+          ok: false,
+          summary: outcomeUnknown
+            ? `${tool.name} 已超时或取消，但无法确认副作用是否完成；请先核对状态再重试。`
+            : `${tool.name} 已确认取消。`,
+          error: { code, message, retryable: false, outcomeUnknown },
+        };
+      }
       return {
         ok: false,
         summary: `${tool.name} 执行失败: ${message}`,
-        error: { code, message, ...(code === 'TOOL_TIMEOUT' ? { retryable: true } : {}) },
+        error: { code, message },
       };
     } finally {
       if (timer) clearTimeout(timer);
       if (onAbort) signal.removeEventListener('abort', onAbort);
     }
+  }
+
+  private async resolveResourceAccesses(tool: RegisteredTool, input: unknown): Promise<ResourceAccess[]> {
+    if (!tool.getResourceAccess) return [];
+    try {
+      return await Promise.all(tool.getResourceAccess(input as never).map(async (access) => {
+        if (access.resource === '*') return access;
+        const mode = access.mode === 'read' ? 'read' : 'write';
+        const resolved = await this.workspace.resolve(access.resource, mode, this.cwd).catch(() => resolvePath(this.cwd, access.resource));
+        return { ...access, resource: process.platform === 'win32' ? resolved.toLowerCase() : resolved };
+      }));
+    } catch {
+      return [{ resource: '*', mode: 'exclusive' }];
+    }
+  }
+
+  private async executionResourceAccesses(tool: RegisteredTool, input: unknown): Promise<ResourceAccess[]> {
+    const accesses = await this.resolveResourceAccesses(tool, input);
+    if (accesses.length > 0 || tool.riskLevel === 'read') return accesses;
+    return [{ resource: '*', mode: 'exclusive' }];
   }
 
   /** 统一出口：限流截断、审计、事件、结果封装 */
@@ -473,6 +550,10 @@ export class ToolDispatcher {
       summary: limited.summary,
       ...(limited.ok && limited.data !== undefined ? { data: limited.data } : {}),
       ...(!limited.ok ? { error: limited.error } : {}),
+      ...(!limited.ok && limited.error?.outcomeUnknown ? { executionState: 'outcome_unknown' as const }
+        : !limited.ok && limited.error?.code === 'ABORTED' ? { executionState: 'cancelled' as const }
+        : !limited.ok && limited.error?.code === 'TOOL_TIMEOUT' ? { executionState: 'timed_out' as const }
+        : { executionState: 'completed' as const }),
       truncated: limited.truncated,
       durationMs,
       bytes,
@@ -657,8 +738,32 @@ function limitOutcome(outcome: ToolOutcome<JsonValue>, maxBytes: number): Limite
       code: outcome.error.code,
       message: ellipsis(outcome.error.message, 1000),
       retryable: outcome.error.retryable,
+      outcomeUnknown: outcome.error.outcomeUnknown,
       details: { preview: detailPreview, truncated: true } as JsonValue,
     },
     truncated: true,
   };
+}
+
+function accessesConflict(left: ReadonlyArray<ResourceAccess>, right: ReadonlyArray<ResourceAccess>): boolean {
+  return left.some((a) => right.some((b) => (
+    resourceOverlap(a.resource, b.resource)
+    && (a.mode !== 'read' || b.mode !== 'read')
+  )));
+}
+
+async function waitForSettlement(promise: Promise<unknown>, timeoutMs: number): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([
+    promise.then(() => undefined, () => undefined),
+    new Promise<void>((resolve) => { timer = setTimeout(resolve, timeoutMs); }),
+  ]);
+  if (timer) clearTimeout(timer);
+}
+
+function resourceOverlap(left: string, right: string): boolean {
+  if (left === '*' || right === '*' || left === right) return true;
+  const leftPrefix = left.endsWith(process.platform === 'win32' ? '\\' : '/') ? left : `${left}${process.platform === 'win32' ? '\\' : '/'}`;
+  const rightPrefix = right.endsWith(process.platform === 'win32' ? '\\' : '/') ? right : `${right}${process.platform === 'win32' ? '\\' : '/'}`;
+  return left.startsWith(rightPrefix) || right.startsWith(leftPrefix);
 }

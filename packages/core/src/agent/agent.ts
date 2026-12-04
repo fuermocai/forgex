@@ -11,6 +11,7 @@
  * 便于测试（可注入假模型、临时数据库、只读策略）。
  */
 import { createHash } from 'node:crypto';
+import { z } from 'zod';
 import {
   ForgeError,
   sessionId as newSessionId,
@@ -37,6 +38,7 @@ import { MetricsCollector } from '../runtime/metrics.js';
 import { ToolDispatcher } from '../runtime/tool-dispatcher.js';
 import type { SessionStore } from '../session/session-store.js';
 import type { MemoryManager } from '../memory/memory-manager.js';
+import type { EvidenceStore } from '../context/evidence-store.js';
 
 const MEMORY_CONTEXT_RULE = [
   '## 项目记忆边界',
@@ -84,6 +86,7 @@ export interface AgentOptions {
   advisor?: Advisor;
   /** Workspace-scoped project memory; no store is opened unless explicitly enabled by the caller. */
   memory?: { manager: MemoryManager; autoRecall: boolean; autoSave: boolean };
+  evidenceStore?: EvidenceStore;
 }
 
 export interface AgentRunOptions {
@@ -150,6 +153,25 @@ export class Agent {
     const workspaceRoot = options.settings.workspaceRoots[0] ?? options.cwd ?? process.cwd();
     this.workspaceRoot = workspaceRoot;
     this.sessionId = options.sessionId ?? newSessionId();
+    const evidenceStore = options.evidenceStore;
+    if (evidenceStore && options.registry.has('read_evidence')) {
+      throw new ForgeError('CONFIG_INVALID', 'read_evidence is reserved for the session-scoped evidence reader');
+    }
+    if (evidenceStore) {
+      options.registry.register({
+        name: 'read_evidence',
+        description: 'Read full text stored under an evidence ID from this conversation session.',
+        parameters: z.object({ evidence_id: z.string().min(1).max(128) }).strict(),
+        riskLevel: 'read',
+        timeoutMs: 5_000,
+        maxOutputBytes: 64 * 1024,
+        execute: async ({ evidence_id }, context) => {
+          const evidence = evidenceStore.getForSession(evidence_id, context.sessionId);
+          if (!evidence) return { ok: false, summary: 'Evidence was not found in this session.', error: { code: 'EVIDENCE_NOT_FOUND', message: 'Evidence was not found in this session.' } };
+          return { ok: true, summary: `Read ${evidence.byteLen} bytes of ${evidence.kind} evidence.`, data: { evidence_id: evidence.id, kind: evidence.kind, content: evidence.content } };
+        },
+      });
+    }
 
     // 会话：存在则恢复，不存在则创建（指定 id 也允许用于固定会话）
     let restored: ChatMessage[] = [];
@@ -188,6 +210,7 @@ export class Agent {
       systemPrompt: this.baseSystemPrompt,
       contextWindow: options.provider.config.contextWindow,
       maxOutputTokens: options.provider.config.maxOutputTokens,
+      ...(options.evidenceStore ? { evidenceStore: options.evidenceStore, evidenceSessionId: this.sessionId } : {}),
     });
     if (restored.length > 0) {
       this.context.replace(restored);

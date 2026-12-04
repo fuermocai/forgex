@@ -31,6 +31,7 @@ export function createGitStatusTool(): ToolDefinition<Input> {
     timeoutMs: 20_000,
     maxOutputBytes: 64 * 1024,
     tags: ['coding', 'read', 'git'],
+    getResourceAccess: (input) => [{ resource: input.path, mode: 'read' }],
     async execute(input: Input, ctx: ToolContext): Promise<ToolOutcome<JsonValue>> {
       try {
         const repoDir = await ctx.workspace.resolve(input.path, 'read', ctx.cwd);
