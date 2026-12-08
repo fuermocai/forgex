@@ -78,7 +78,7 @@ async function main(argv: string[]): Promise<number> {
     case 'tools':
       return toolsCommand();
     case 'sessions':
-      return sessionsCommand(args, { cwd });
+      return await sessionsCommand(args, { cwd });
     case 'config':
       return configCommand(args, { cwd });
     case 'connect':
@@ -118,8 +118,8 @@ function printHelp(): void {
       '      检查 Node、工作区、数据库、rg/git、系统诊断能力',
       '  tools',
       '      列出内置工具及风险等级',
-      '  sessions [--limit <n>]',
-      '      查看历史会话',
+      '  sessions [--limit <n>] [--tree]',
+      '      查看历史会话（默认扁平列表；--tree 显示轮换链、分支与孤立会话）',
       '  config [--config <path>] [--mode <模式>]',
       '      打印最终生效配置（API Key 脱敏）',
       '  sandbox [--json] [--config <path>]',

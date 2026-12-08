@@ -41,6 +41,8 @@ const BOOLEAN_FLAGS = new Set([
   'yes',
   'full',
   'connect',
+  // `--tree`：sessions 以会话树展示轮换链 / 分支 / 孤立会话（默认仍为扁平列表）
+  'tree',
   // `--plan`：一次性任务也走计划模式（只读分析 + 只输出计划），供 CI / 管道做 dry-run
   'plan',
   // `--worktree`：把编码任务放进独立 Git worktree + 分支执行，产物可审阅（v0.5.6）
