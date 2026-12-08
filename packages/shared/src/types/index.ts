@@ -216,6 +216,8 @@ export interface WorkerUsage {
 
 export type AgentEvent =
   | { type: 'session:start'; sessionId: string; ts: number }
+  /** 上下文使用达到阈值后，轮次结束时自动切换会话（旧会话与消息保持不变） */
+  | { type: 'session:rotated'; fromSessionId: string; toSessionId: string; usageRatio: number; threshold: number; ts: number }
   | { type: 'user:message'; text: string; ts: number }
   | { type: 'input:queued'; id: string; mode: 'steer' | 'followup'; text: string; position: number; ts: number }
   | { type: 'input:dequeued'; id: string; mode: 'steer' | 'followup'; ts: number }

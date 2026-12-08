@@ -216,7 +216,6 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
   const [paletteIndex, setPaletteIndex] = useState(0);
   const [modePicker, setModePicker] = useState(false);
   const [modePickerIndex, setModePickerIndex] = useState(0);
-  const [spinnerFrame, setSpinnerFrame] = useState(0);
   const [width, setWidth] = useState(stdout?.columns ?? 80);
   const [height, setHeight] = useState(stdout?.rows ?? 24);
 
@@ -238,14 +237,6 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
       stdout.off('resize', onResize);
     };
   }, [stdout]);
-
-  useEffect(() => {
-    if (!busy && !connecting) return;
-    const timer = setInterval(() => {
-      setSpinnerFrame((frame) => (frame + 1) % SPINNER.length);
-    }, 80);
-    return () => clearInterval(timer);
-  }, [busy, connecting]);
 
   /* ---------------- 消息与事件 ---------------- */
 
@@ -305,6 +296,13 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
           push('tool', event.name, { detail, status: ok ? 'ok' : 'fail' });
           break;
         }
+        case 'session:rotated':
+          push(
+            'notice',
+            `上下文已占用 ${Math.round(event.usageRatio * 100)}% ≥ ${Math.round(event.threshold * 100)}%：` +
+              `已交接至新会话 ${event.toSessionId}（父会话 ${event.fromSessionId} 记录保留）`,
+          );
+          break;
         case 'notice':
           push(event.level === 'error' ? 'error' : 'notice', event.message);
           break;
@@ -670,7 +668,15 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
         case '/context': {
           const tokens = agent.contextTokens();
           setContextTokens(tokens);
-          push('notice', `当前上下文估算: ${tokens} tokens`);
+          const status = agent.rotationStatus();
+          push(
+            'notice',
+            `当前上下文估算: ${tokens} tokens（占用 ${Math.round(status.usageRatio * 100)}%，` +
+              `轮换阈值 ${Math.round(status.threshold * 100)}%）\n` +
+              (status.lastRotation
+                ? `最近轮换: ${status.lastRotation.fromSessionId} → ${status.lastRotation.toSessionId}`
+                : '最近轮换: 无'),
+          );
           return;
         }
         case '/plan': {
@@ -1105,7 +1111,7 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
 
       {activeTools.map((tool) => (
         <Box key={tool.callId} paddingLeft={2}>
-          <Text color={THEME.accent}>{SPINNER[spinnerFrame]} </Text>
+          <AnimatedSpinner />
           <Text bold>{tool.name}</Text>
           {tool.detail ? <Text dimColor>  {tool.detail}</Text> : null}
         </Box>
@@ -1174,7 +1180,7 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
       <Box marginTop={1}>
         <Text wrap="truncate-end">
           {busy || connecting ? (
-            <Text color={THEME.accent}>{SPINNER[spinnerFrame]} </Text>
+            <AnimatedSpinner />
           ) : (
             <Text color={THEME.accent}>◆ </Text>
           )}
@@ -1204,6 +1210,20 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
 /* ------------------------------------------------------------------ */
 /* 组件                                                                */
 /* ------------------------------------------------------------------ */
+
+/** 动画状态限制在 spinner 子组件内，避免每帧都重绘整个 TUI。 */
+function AnimatedSpinner(): React.ReactElement {
+  const [frame, setFrame] = useState(0);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setFrame((current) => (current + 1) % SPINNER.length);
+    }, 120);
+    return () => clearInterval(timer);
+  }, []);
+
+  return <Text color={THEME.accent}>{SPINNER[frame]} </Text>;
+}
 
 function LineView({ line }: { line: Line }): React.ReactElement {
   switch (line.kind) {

@@ -63,6 +63,35 @@ const DEFAULT_SAFETY_MARGIN = 512;
 const DEFAULT_TOOL_RESULT_TOKENS = 900;
 const DEFAULT_EVIDENCE_MIN_TOKENS = 600;
 
+/**
+ * 会话轮换阈值：上下文使用达到窗口的 90% 时，在轮次结束后交接给新会话。
+ * 固定值，不开放用户配置（与设计约定一致）。
+ */
+export const CONTEXT_ROTATION_THRESHOLD = 0.9;
+
+/** 交接材料的默认 token 上限（超出后按 UTF-8 安全截断） */
+const DEFAULT_HANDOFF_MAX_TOKENS = 1200;
+
+export interface HandoffBriefOptions {
+  /** 父会话 id，写入交接材料便于追溯 */
+  parentSessionId?: string;
+  /** 交接材料 token 上限，默认 1200 */
+  maxTokens?: number;
+  /** 保留最近多少条用户指令，默认 3 */
+  maxUserEntries?: number;
+}
+
+export interface HandoffBrief {
+  /** 交接材料正文（确定性生成，不含模型推测） */
+  text: string;
+  /** 生成材料时源会话的消息条数 */
+  messageCount: number;
+  /** 交接消息自身的 token 估算（不含 system） */
+  estimatedTokens: number;
+  /** 是否因超长被截断 */
+  truncated: boolean;
+}
+
 export class ContextManager {
   private systemMessage: ChatMessage;
   private contextWindow: number;
@@ -70,7 +99,7 @@ export class ContextManager {
   private readonly safetyMargin: number;
   private readonly toolResultMaxTokens: number;
   private readonly evidenceStore?: EvidenceStore;
-  private readonly evidenceSessionId?: string;
+  private evidenceSessionId?: string;
   private readonly evidenceMinTokens: number;
   private history: ChatMessage[] = [];
   private compressionCount = 0;
@@ -120,10 +149,12 @@ export class ContextManager {
   /** 用一组消息替换历史（不含 system），用于会话恢复或协议修复 */
   replace(messages: ReadonlyArray<ChatMessage>): void {
     this.history = messages.filter((message) => message.role !== 'system').map((message) => ({ ...message }));
+    this.peakTokens = 0;
   }
 
   reset(): void {
     this.history = [];
+    this.peakTokens = 0;
   }
 
   get raw(): ReadonlyArray<ChatMessage> {
@@ -134,34 +165,120 @@ export class ContextManager {
     return this.compressionCount;
   }
 
+  /** 模型上下文窗口（token），供轮换状态展示 */
+  get windowTokens(): number {
+    return this.contextWindow;
+  }
+
+  /** 当前会话上下文使用比例：0-1（分子含 system、历史与工具声明，分母为上下文窗口） */
+  usageRatio(request: RequestContext = {}): number {
+    return this.estimatedTokens(request) / this.contextWindow;
+  }
+
+  /** 本次会话观测到的峰值占用比例（压缩前） */
+  get peakUsageRatio(): number {
+    return this.peakTokens / this.contextWindow;
+  }
+
+  /** 轮换判据使用的占用比例：当前值与峰值取大 */
+  rotationUsageRatio(request: RequestContext = {}): number {
+    return Math.max(this.usageRatio(request), this.peakUsageRatio);
+  }
+
+  /** 是否已达到会话轮换阈值（默认上下文窗口的 90%） */
+  shouldRotate(request: RequestContext = {}): boolean {
+    return this.rotationUsageRatio(request) >= CONTEXT_ROTATION_THRESHOLD;
+  }
+
+  /** 新会话只保留交接材料时的估算 token（含 system） */
+  estimateHandoffTokens(handoff: string): number {
+    return estimateMessagesTokens([this.systemMessage, { role: 'user', content: handoff }]);
+  }
+
+  /**
+   * 生成确定性交接材料。
+   *
+   * 为什么不再调用模型做摘要：轮换发生在轮次结束后，额外一次模型请求会拖长响应、
+   * 增加成本，并且可能把推测写进新会话。这里只摘录日志中可直接验证的事实
+   * （最近用户目标、最近指令、工具执行次数、最近助手结论），长度受预算约束，
+   * 保证新会话不会因为交接材料过长而立刻再次触发轮换。
+   */
+  handoffBrief(options: HandoffBriefOptions = {}): HandoffBrief {
+    const users = this.history.filter((message) => message.role === 'user' && message.content?.trim());
+    const assistants = this.history.filter((message) => message.role === 'assistant' && message.content?.trim());
+    const tools = this.history.filter((message) => message.role === 'tool');
+    const maxUserEntries = Math.max(1, options.maxUserEntries ?? 3);
+    const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max)}…` : text);
+
+    const lines: string[] = [
+      '[会话交接材料]',
+      '说明：本材料由本地规则从会话事件生成，未调用模型；原始记录完整保留在父会话事件日志中。',
+    ];
+    if (options.parentSessionId) lines.push(`父会话：${options.parentSessionId}`);
+    lines.push(`源会话消息条数：${this.history.length}（用户 ${users.length} / 助手 ${assistants.length} / 工具 ${tools.length}）`);
+
+    const goal = users.at(-1);
+    if (goal?.content) lines.push(`最近用户目标：${clip(goal.content.trim(), 600)}`);
+
+    const recentUsers = users.slice(-maxUserEntries);
+    if (recentUsers.length > 0) {
+      lines.push('最近用户指令：');
+      for (const message of recentUsers) lines.push(`- ${clip(message.content!.trim(), 200)}`);
+    }
+
+    const lastAssistant = assistants.at(-1);
+    if (lastAssistant?.content) lines.push(`最近助手结论：${clip(lastAssistant.content.trim(), 500)}`);
+
+    const toolCounts = new Map<string, number>();
+    for (const message of tools) {
+      const name = message.name ?? 'unknown';
+      toolCounts.set(name, (toolCounts.get(name) ?? 0) + 1);
+    }
+    if (toolCounts.size > 0) {
+      lines.push('已执行工具（名称 × 次数）：');
+      for (const [name, count] of [...toolCounts.entries()].slice(0, 12)) lines.push(`- ${name} × ${count}`);
+    }
+
+    lines.push('继续要求：基于以上事实推进；不确定的内容必须用工具重新核实，不要假设。');
+
+    const systemTokens = estimateMessagesTokens([this.systemMessage]);
+    // 双重上限：既要塞得进请求预算，也要远低于轮换阈值，避免新会话连续轮换。
+    const budgetCap = this.budgetTokens() - systemTokens - 64;
+    const rotationCap = Math.floor(this.contextWindow * CONTEXT_ROTATION_THRESHOLD * 0.5);
+    const cap = Math.max(
+      128,
+      Math.min(options.maxTokens ?? DEFAULT_HANDOFF_MAX_TOKENS, budgetCap, rotationCap),
+    );
+    const limited = truncateToTokens(lines.join('\n'), cap);
+    return {
+      text: limited.text,
+      messageCount: this.history.length,
+      estimatedTokens: estimateMessagesTokens([{ role: 'user', content: limited.text }]),
+      truncated: limited.truncated,
+    };
+  }
+
+  /** 用交接材料重置上下文：旧历史已完整持久化在父会话，这里不再保留。 */
+  resetForHandoff(handoff: string): void {
+    if (!handoff.trim()) throw new Error('交接材料不能为空');
+    this.history = [{ role: 'user', content: handoff }];
+    // 新会话从交接材料重新起算峰值，避免沿用旧会话的占用导致连续轮换。
+    this.peakTokens = 0;
+  }
+
+  /** 轮换后同步证据归属会话（新会话写入的证据可被新会话读取） */
+  setEvidenceSessionId(sessionId: string): void {
+    this.evidenceSessionId = sessionId;
+  }
+
   needsCompaction(request: RequestContext = {}): boolean {
     return this.estimatedTokens(request) > this.budgetTokens();
   }
 
-  /** A bounded transcript of the current session and task history. */
-  compactionSource(maxChars = 48_000): { text: string; messageCount: number } | null {
-    if (this.history.length === 0) return null;
-    const text = this.history.map((message) => {
-      const role = message.role === 'tool' ? `tool:${message.name ?? ''}` : message.role;
-      const calls = message.tool_calls?.map((call) => `${call.function.name}(${call.function.arguments})`).join('\n') ?? '';
-      return `${role}: ${message.content ?? ''}${calls ? `\n${calls}` : ''}`;
-    }).join('\n\n');
-    return { text: text.length > maxChars ? `[旧记录已截短]\n${text.slice(-maxChars)}` : text, messageCount: this.history.length };
-  }
-
-  /** Insert the compacted summary as a synthetic user context entry; raw messages stay in persistence. */
-  compactWithSummary(summary: string): boolean {
-    if (this.history.length === 0 || !summary.trim()) return false;
-    // 摘要替代的是历史，不是当前轮输入：当前用户目标必须原样留在请求里。
-    const currentUser = this.history.findLastIndex((message) => message.role === 'user');
-    const currentTurn = currentUser >= 0 ? this.history.slice(currentUser) : [];
-    this.history = [
-      { role: 'user', content: `[会话与任务摘要（原始记录仍保存在事件日志中）]\n${summary.trim()}` },
-      ...currentTurn,
-    ];
-    this.compressionCount += 1;
-    return true;
-  }
+  /**
+   * 旧的"模型摘要式压缩"入口已移除：摘要会额外调用一次模型，
+   * 与本方案（确定性压缩 + 90% 阈值交接）冲突。历史裁剪统一走 build()。
+   */
 
   /** 可用输入预算（token） */
   budgetTokens(): number {
@@ -194,6 +311,9 @@ export class ContextManager {
 
     const total = (): number => estimateMessagesTokens([this.systemMessage, ...working, ...(request.additionalMessages ?? [])])
       + (request.tools && request.tools.length > 0 ? estimateTokens(JSON.stringify(request.tools)) : 0);
+
+    // 记录压缩前的峰值占用：会话轮换用它判断是否达到 90% 阈值。
+    this.peakTokens = Math.max(this.peakTokens, total());
 
     if (total() > budget && this.evidenceStore !== undefined) {
       // 第 0 步：证据外置——把超长工具输出整体搬进证据库，消息里留引用。

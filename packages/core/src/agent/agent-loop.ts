@@ -66,8 +66,8 @@ export interface AgentLoopOptions {
   beforeToolCalls?: (count: number) => boolean;
   /** 取出已排队的 steering 指令；只在一批工具执行完成后消费 */
   takeSteering?: () => Array<{ id: string; text: string }>;
-  onContextCompacted?: (summary: string, sourceMessages: number) => void;
-  onContextCompactionFailed?: (reason: string, sourceMessages: number) => void;
+  /** 确定性压缩触发时的回调（摘要不再额外调用模型） */
+  onDeterministicCompaction?: (info: { usageRatio: number; sourceMessages: number }) => void;
   advisor?: Advisor;
 }
 
@@ -103,7 +103,7 @@ export class AgentLoop {
   private readonly dispatcher: ToolDispatcher;
   private readonly context: ContextManager;
   private readonly events: EventBus;
-  private readonly sessionId: string;
+  private sessionId: string;
   private readonly maxIterations: number | undefined;
   private readonly repeatThreshold: number;
   private readonly maxTokens: number;
@@ -117,8 +117,7 @@ export class AgentLoop {
   private readonly onModelResponse: ((response: ChatResponse) => void) | undefined;
   private readonly beforeToolCalls: ((count: number) => boolean) | undefined;
   private readonly takeSteering: (() => Array<{ id: string; text: string }>) | undefined;
-  private readonly onContextCompacted: ((summary: string, sourceMessages: number) => void) | undefined;
-  private readonly onContextCompactionFailed: ((reason: string, sourceMessages: number) => void) | undefined;
+  private readonly onDeterministicCompaction: ((info: { usageRatio: number; sourceMessages: number }) => void) | undefined;
   private readonly advisor: Advisor | undefined;
 
   constructor(options: AgentLoopOptions) {
@@ -143,14 +142,21 @@ export class AgentLoop {
     this.onModelResponse = options.onModelResponse;
     this.beforeToolCalls = options.beforeToolCalls;
     this.takeSteering = options.takeSteering;
-    this.onContextCompacted = options.onContextCompacted;
-    this.onContextCompactionFailed = options.onContextCompactionFailed;
+    this.onDeterministicCompaction = options.onDeterministicCompaction;
     this.advisor = options.advisor;
   }
 
   /** 运行时切换模型（Provider 实例整体替换，下一轮请求生效） */
   setProvider(provider: ModelProvider): void {
     this.provider = provider;
+  }
+
+  /**
+   * 会话轮换后同步会话 id。
+   * 只影响后续工具调用/审计事件的归属，不重建循环、不中断正在执行的工具。
+   */
+  setSessionId(sessionId: string): void {
+    this.sessionId = sessionId;
   }
 
   async run(userText: string, options: LoopRunOptions): Promise<LoopResult> {
@@ -218,42 +224,21 @@ export class AgentLoop {
         return { text: lastText, reason: 'aborted', iterations: iteration - 1, toolCalls: totalToolCalls, toolResults: allToolResults };
       }
 
-      // 2. Prefer a reviewable summary while preserving the original session log.
+      // 2. 上下文接近预算：只走确定性压缩，不再为摘要额外调用模型。
+      //    会话轮换由 Agent 在本轮正常结束后按 90% 阈值执行，不打断这里的工具调用。
       if (!compactionAttempted && this.context.needsCompaction({ additionalMessages: contextMessages, tools: toolSpecs })) {
         compactionAttempted = true;
-        const source = this.context.compactionSource(Math.min(48_000, this.context.budgetTokens() * 2));
-        if (source) {
-          const compactionStarted = Date.now();
-          try {
-            const compacted = await this.provider.chat({
-              messages: [
-                { role: 'system', content: '压缩编码任务会话历史。只保留可确认的信息，不要推测。按固定标题输出：当前目标、约束、已确认事实、已完成工作、未完成工作、证据引用。' },
-                { role: 'user', content: source.text },
-              ],
-              tools: [],
-              signal,
-            });
-            metrics.recordModelCall({ durationMs: Date.now() - compactionStarted, firstTokenMs: null, ...compacted.usage });
-            this.onModelUsage?.(compacted.usage.totalTokens);
-            progress.addTokens(compacted.usage.totalTokens);
-            this.recordModelResponse(compacted);
-            const summary = compacted.message.content?.trim() ?? '';
-            if (isStructuredSummary(summary) && this.context.compactWithSummary(summary)) {
-              this.onContextCompacted?.(summary, source.messageCount);
-              this.events.emit({ type: 'context:compacted', summary, sourceMessages: source.messageCount, ts: Date.now() });
-            } else {
-              const reason = summary ? '摘要缺少必需字段' : '模型返回空摘要';
-              this.onContextCompactionFailed?.(reason, source.messageCount);
-              this.logger?.warn('摘要压缩失败，回退到确定性压缩', { reason });
-              this.events.emit({ type: 'notice', level: 'warn', message: '上下文摘要格式无效，已回退到确定性压缩', ts: Date.now() });
-            }
-          } catch (err) {
-            const reason = describeError(err);
-            this.onContextCompactionFailed?.(reason, source.messageCount);
-            this.logger?.warn('摘要压缩失败，回退到确定性压缩', { error: reason });
-            this.events.emit({ type: 'notice', level: 'warn', message: '上下文摘要失败，已回退到确定性压缩', ts: Date.now() });
-          }
-        }
+        const sourceMessages = this.context.raw.length;
+        this.onDeterministicCompaction?.({
+          usageRatio: this.context.usageRatio({ additionalMessages: contextMessages, tools: toolSpecs }),
+          sourceMessages,
+        });
+        this.events.emit({
+          type: 'notice',
+          level: 'info',
+          message: `上下文接近预算，本轮使用确定性压缩（不额外调用模型），历史 ${sourceMessages} 条`,
+          ts: Date.now(),
+        });
       }
 
       // 3. 构建上下文（必要时确定性兜底压缩）并做协议修复
@@ -665,10 +650,7 @@ function insertContextMessages(messages: ChatMessage[], contextMessages: Readonl
   ];
 }
 
-function isStructuredSummary(summary: string): boolean {
-  const required = ['当前目标', '约束', '已确认事实', '已完成工作', '未完成工作', '证据引用'];
-  return required.every((heading) => new RegExp(`(?:^|\\n)\\s*[#* -]*${heading}\\s*[:：]?`, 'm').test(summary));
-}
+/* 会话轮换：确定性交接材料由 ContextManager.handoffBrief 生成，不再有模型摘要校验。 */
 
 /* ------------------------------------------------------------------ */
 /* 协议修复                                                            */

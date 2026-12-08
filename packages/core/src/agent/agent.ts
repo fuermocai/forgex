@@ -16,6 +16,7 @@ import {
   ForgeError,
   sessionId as newSessionId,
   takeChars,
+  truncateUtf8,
   redactValue,
   type ChatMessage,
   type JsonValue,
@@ -32,7 +33,7 @@ import { AgentLoop, type LoopResult } from './agent-loop.js';
 import type { Advisor } from './advisor.js';
 import { ExtensionRegistry, type ExtensionCommand, type ForgeExtension } from './extensions.js';
 import { buildSystemPrompt } from './system-prompt.js';
-import { ContextManager } from '../context/context-manager.js';
+import { CONTEXT_ROTATION_THRESHOLD, ContextManager } from '../context/context-manager.js';
 import { EventBus } from '../events/event-bus.js';
 import { MetricsCollector } from '../runtime/metrics.js';
 import { ToolDispatcher } from '../runtime/tool-dispatcher.js';
@@ -107,10 +108,37 @@ export interface QueuedAgentInput {
 export interface AgentRunResult extends LoopResult {
   sessionId: string;
   metrics: RunMetrics;
+  /** 本轮结束后触发的会话轮换（未轮换时不设置） */
+  rotation?: SessionRotationInfo;
+}
+
+/** 一次会话轮换的结果（旧会话只追加轮换记录，记录与消息不被覆盖） */
+export interface SessionRotationInfo {
+  fromSessionId: string;
+  toSessionId: string;
+  /** 触发时的上下文使用比例（0-1） */
+  usageRatio: number;
+  /** 触发阈值（固定 0.9） */
+  threshold: number;
+  /** 交接材料来源消息条数 */
+  handoffMessages: number;
+  /** 交接材料 token 估算 */
+  handoffTokens: number;
+}
+
+/** 供 CLI/TUI 展示的轮换状态快照 */
+export interface AgentRotationStatus {
+  sessionId: string;
+  threshold: number;
+  /** 当前占用比例（压缩后） */
+  usageRatio: number;
+  /** 本次会话峰值占用比例（压缩前） */
+  peakUsageRatio: number;
+  shouldRotate: boolean;
+  lastRotation: SessionRotationInfo | null;
 }
 
 export class Agent {
-  readonly sessionId: string;
   readonly events: EventBus;
 
   private provider: ModelProvider;
@@ -137,6 +165,9 @@ export class Agent {
   private readonly memory: AgentOptions['memory'];
   private readonly approvals: ApprovalManager;
   private readonly workspaceRoot: string;
+  /** 当前会话 id：上下文轮换后会指向新会话（旧会话记录保持原样） */
+  private _sessionId: string;
+  private lastSessionRotation: SessionRotationInfo | null = null;
 
   constructor(options: AgentOptions) {
     this.provider = options.provider;
@@ -152,7 +183,7 @@ export class Agent {
 
     const workspaceRoot = options.settings.workspaceRoots[0] ?? options.cwd ?? process.cwd();
     this.workspaceRoot = workspaceRoot;
-    this.sessionId = options.sessionId ?? newSessionId();
+    this._sessionId = options.sessionId ?? newSessionId();
     const evidenceStore = options.evidenceStore;
     if (evidenceStore && options.registry.has('read_evidence')) {
       throw new ForgeError('CONFIG_INVALID', 'read_evidence is reserved for the session-scoped evidence reader');
@@ -242,11 +273,13 @@ export class Agent {
       persistMessage: (message) => this.persist(message),
       getContextMessages: (userText) => this.recallMemoryContext(userText),
       takeSteering: () => this.takeInputs('steer'),
-      onContextCompacted: (summary, sourceMessages) => {
-        this.store?.appendEvent('context.compacted', { sessionId: this.sessionId, summary, sourceMessages });
-      },
-      onContextCompactionFailed: (reason, sourceMessages) => {
-        this.store?.appendEvent('context.compaction_failed', { sessionId: this.sessionId, reason, sourceMessages });
+      onDeterministicCompaction: (info) => {
+        this.store?.appendEvent('context.compacted', {
+          sessionId: this.sessionId,
+          mode: 'deterministic',
+          usageRatio: info.usageRatio,
+          sourceMessages: info.sourceMessages,
+        });
       },
       onModelResponse: (response) => this.persistModelResponse(response),
       ...(options.advisor ? { advisor: options.advisor } : {}),
@@ -334,7 +367,132 @@ export class Agent {
       this.logger?.error('指标写入失败', { error: err instanceof Error ? err.message : String(err) });
     }
 
-    return { ...result, sessionId: this.sessionId, metrics: snapshot };
+    // 会话轮换：只在本轮正常结束后判断，取消/失败/未完成的轮次不切换。
+    const rotation = result.reason === 'completed' && !signal.aborted
+      ? this.rotateSessionIfNeeded()
+      : undefined;
+
+    return {
+      ...result,
+      sessionId: this.sessionId,
+      metrics: snapshot,
+      ...(rotation ? { rotation } : {}),
+    };
+  }
+
+  /**
+   * 上下文使用达到阈值（上下文窗口的 90%）时，把本次对话交接给新会话。
+   *
+   * 设计约束：
+   *  - 只在轮次结束后调用，不打断正在进行的工具调用与协议配对；
+   *  - 旧会话的记录与消息只追加、不删除、不覆盖（轮换只写一条 session.rotated 事件）；
+   *  - 新会话记录 parentSessionId = 旧会话 id，首条消息是确定性交接材料；
+   *  - 若交接后仍达到阈值（极小的上下文窗口），放弃本次轮换并给出提示，
+   *    避免出现"连续轮换"风暴。
+   */
+  private rotateSessionIfNeeded(): SessionRotationInfo | undefined {
+    if (!this.context.shouldRotate()) return undefined;
+    try {
+      return this.rotateSession();
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      this.logger?.error('会话轮换失败', { sessionId: this.sessionId, error: reason });
+      this.events.emit({ type: 'notice', level: 'error', message: `会话轮换失败：${reason}`, ts: Date.now() });
+      return undefined;
+    }
+  }
+
+  /**
+   * 手动/自动共用：把当前上下文交接给一个新会话。
+   * 返回值包含新会话 id，调用方（CLI/TUI）可直接展示。
+   */
+  rotateSession(options: { reason?: string } = {}): SessionRotationInfo {
+    const fromSessionId = this._sessionId;
+    const usageRatio = this.context.rotationUsageRatio();
+    const windowTokens = this.context.windowTokens;
+    const brief = this.context.handoffBrief({ parentSessionId: fromSessionId });
+
+    // 预先验证：交接材料必须让新会话回到阈值以下，否则放弃（见方法注释）。
+    let handoff = brief.text;
+    for (let guard = 0; guard < 8; guard += 1) {
+      const ratio = this.context.estimateHandoffTokens(handoff) / windowTokens;
+      if (ratio < CONTEXT_ROTATION_THRESHOLD || handoff.length <= 64) break;
+      const bytes = Buffer.byteLength(handoff, 'utf8');
+      handoff = truncateUtf8(handoff, Math.max(64, Math.floor(bytes / 2))).text;
+    }
+    const projectedRatio = this.context.estimateHandoffTokens(handoff) / windowTokens;
+    if (projectedRatio >= CONTEXT_ROTATION_THRESHOLD) {
+      this.events.emit({
+        type: 'notice',
+        level: 'warn',
+        message: `上下文窗口过小（${windowTokens} tokens），交接后仍超过 ${Math.round(CONTEXT_ROTATION_THRESHOLD * 100)}%，已放弃本次会话轮换`,
+        ts: Date.now(),
+      });
+      throw new ForgeError('CONTEXT_ROTATION_UNSAFE', `交接后上下文仍占用 ${Math.round(projectedRatio * 100)}%`);
+    }
+
+    const toSessionId = newSessionId();
+    const handoffMessage: ChatMessage = { role: 'user', content: handoff };
+
+    if (this.store) {
+      const parent = this.store.getSession(fromSessionId);
+      this.store.createSession({
+        id: toSessionId,
+        workspace: this.workspaceRoot,
+        model: this.provider.config.model,
+        ...(this.provider.currentModelId ? { modelId: this.provider.currentModelId } : {}),
+        ...(this.provider.currentModelRole ? { modelRole: this.provider.currentModelRole } : {}),
+        ...(parent?.title ? { title: parent.title } : {}),
+        parentSessionId: fromSessionId,
+      });
+      // 交接消息写入新会话，保证新会话从事件日志可完整恢复。
+      this.store.appendMessage(toSessionId, handoffMessage);
+      this.store.recordRotation({
+        parentSessionId: fromSessionId,
+        sessionId: toSessionId,
+        usageRatio,
+        threshold: CONTEXT_ROTATION_THRESHOLD,
+        handoffMessages: brief.messageCount,
+        handoffTokens: brief.estimatedTokens,
+        ...(options.reason ? { reason: options.reason } : {}),
+      });
+    }
+
+    this._sessionId = toSessionId;
+    this.loop.setSessionId(toSessionId);
+    this.context.setEvidenceSessionId(toSessionId);
+    this.context.resetForHandoff(handoff);
+
+    const info: SessionRotationInfo = {
+      fromSessionId,
+      toSessionId,
+      usageRatio,
+      threshold: CONTEXT_ROTATION_THRESHOLD,
+      handoffMessages: brief.messageCount,
+      handoffTokens: brief.estimatedTokens,
+    };
+    this.lastSessionRotation = info;
+    this.logger?.info('会话已轮换', {
+      fromSessionId,
+      toSessionId,
+      usageRatio: Number(usageRatio.toFixed(3)),
+      handoffMessages: brief.messageCount,
+    });
+    this.events.emit({
+      type: 'session:rotated',
+      fromSessionId,
+      toSessionId,
+      usageRatio,
+      threshold: CONTEXT_ROTATION_THRESHOLD,
+      ts: Date.now(),
+    });
+    this.events.emit({
+      type: 'notice',
+      level: 'info',
+      message: `上下文已占用 ${Math.round(usageRatio * 100)}%，超过 ${Math.round(CONTEXT_ROTATION_THRESHOLD * 100)}% 阈值：已交接至新会话 ${toSessionId}（父会话 ${fromSessionId} 的记录与消息保留）`,
+      ts: Date.now(),
+    });
+    return info;
   }
 
   /** 排队输入；steer 在当前工具批次后插入，followup 在当前任务完成后执行。 */
@@ -531,9 +689,36 @@ export class Agent {
     }
   }
 
-  /** 当前上下文估算（供 CLI 状态栏使用） */
+  /** 当前会话估算（供 CLI 状态栏使用） */
   contextTokens(): number {
     return this.context.estimatedTokens();
+  }
+
+  /** 当前会话 id（上下文轮换后为新会话 id） */
+  get sessionId(): string {
+    return this._sessionId;
+  }
+
+  /** 当前会话上下文使用比例（0-1，按模型上下文窗口计算） */
+  contextUsageRatio(): number {
+    return this.context.usageRatio();
+  }
+
+  /** 轮换判据使用的占用比例（当前值与本会话峰值取大） */
+  rotationUsageRatio(): number {
+    return this.context.rotationUsageRatio();
+  }
+
+  /** 轮换状态快照：当前会话、使用比例、阈值与最近一次轮换结果 */
+  rotationStatus(): AgentRotationStatus {
+    return {
+      sessionId: this._sessionId,
+      threshold: CONTEXT_ROTATION_THRESHOLD,
+      usageRatio: this.contextUsageRatio(),
+      peakUsageRatio: this.context.peakUsageRatio,
+      shouldRotate: this.context.shouldRotate(),
+      lastRotation: this.lastSessionRotation,
+    };
   }
 
   /** 当前上下文的只读快照（供 CLI / 测试断言） */

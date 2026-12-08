@@ -519,18 +519,21 @@ describe('循环与取消', () => {
 });
 
 describe('上下文管理', () => {
-  it('摘要压缩保留最新用户输入，并把摘要写成独立上下文记录', () => {
+  it('交接材料保留最近用户目标，并能重置为新会话的上下文', () => {
     const manager = new ContextManager({ systemPrompt: 'system', contextWindow: 8192, maxOutputTokens: 1024 });
     manager.append({ role: 'user', content: '旧目标：实现导出功能' });
     manager.append({ role: 'assistant', content: '已定位导出入口' });
     manager.append({ role: 'user', content: '当前输入：修复 CSV 转义' });
-    const source = manager.compactionSource();
+    const brief = manager.handoffBrief({ parentSessionId: 's_parent' });
 
-    expect(source?.text).toContain('旧目标');
-    expect(manager.compactWithSummary('当前目标：修复 CSV 转义\n约束：兼容旧格式')).toBe(true);
-    expect(manager.raw).toHaveLength(2);
-    expect(manager.raw[0]!.content).toContain('当前目标');
-    expect(manager.raw[1]!.content).toBe('当前输入：修复 CSV 转义');
+    expect(brief.text).toContain('旧目标');
+    expect(brief.text).toContain('当前输入：修复 CSV 转义');
+
+    manager.resetForHandoff(brief.text);
+    expect(manager.raw).toHaveLength(1);
+    expect(manager.raw[0]!.content).toContain('[会话交接材料]');
+    // 新会话从交接材料重新起算，不会继承旧会话的峰值占用
+    expect(manager.peakUsageRatio).toBe(0);
   });
 
   it('超预算时压缩历史，且不破坏 tool_call 与 tool_result 配对', () => {

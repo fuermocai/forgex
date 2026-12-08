@@ -147,6 +147,55 @@ export class SessionStore implements AuditSink {
     );
   }
 
+  /**
+   * 记录一次会话轮换（上下文达到阈值后交接给新会话）。
+   * 只追加事件：父会话记录与消息不删除、不覆盖。
+   */
+  recordRotation(input: {
+    parentSessionId: string;
+    sessionId: string;
+    usageRatio: number;
+    threshold: number;
+    handoffMessages: number;
+    handoffTokens: number;
+    reason?: string;
+  }): JsonlEvent {
+    return this.appendEvent('session.rotated', {
+      parentSessionId: input.parentSessionId,
+      sessionId: input.sessionId,
+      usageRatio: input.usageRatio,
+      threshold: input.threshold,
+      handoffMessages: input.handoffMessages,
+      handoffTokens: input.handoffTokens,
+      reason: input.reason ?? 'context_threshold',
+      createdAt: new Date().toISOString(),
+    });
+  }
+
+  /** 查询轮换记录；不传 parentSessionId 时返回全部 */
+  getRotations(parentSessionId?: string): Array<{
+    parentSessionId: string;
+    sessionId: string;
+    usageRatio: number;
+    threshold: number;
+    handoffMessages: number;
+    handoffTokens: number;
+    reason: string;
+  }> {
+    return this.latestEvents()
+      .filter((event) => event.type === 'session.rotated')
+      .filter((event) => parentSessionId === undefined || event.data.parentSessionId === parentSessionId)
+      .map((event) => ({
+        parentSessionId: String(event.data.parentSessionId),
+        sessionId: String(event.data.sessionId),
+        usageRatio: Number(event.data.usageRatio),
+        threshold: Number(event.data.threshold),
+        handoffMessages: Number(event.data.handoffMessages),
+        handoffTokens: Number(event.data.handoffTokens),
+        reason: String(event.data.reason),
+      }));
+  }
+
   /** Used by the task/checkpoint JSONL adapters to share this same event stream. */
   appendEvent(type: string, data: Row, parentId: string | null = null): JsonlEvent {
     const sessionId = typeof data.sessionId === 'string' ? data.sessionId : null;

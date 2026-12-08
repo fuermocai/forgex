@@ -113,7 +113,16 @@ export async function runPlainChat(runtime: ForgeRuntime, bridge: ApprovalBridge
       continue;
     }
     if (text === '/context') {
-      stdout.write(`当前上下文估算: ${agent.contextTokens()} tokens\n`);
+      const status = agent.rotationStatus();
+      stdout.write(
+        `当前上下文估算: ${agent.contextTokens()} tokens ` +
+          `（占用 ${Math.round(status.usageRatio * 100)}%，轮换阈值 ${Math.round(status.threshold * 100)}%）\n`,
+      );
+      stdout.write(
+        status.lastRotation
+          ? `最近轮换: ${status.lastRotation.fromSessionId} → ${status.lastRotation.toSessionId}\n`
+          : '最近轮换: 无\n',
+      );
       continue;
     }
     if (text === '/plan') {
@@ -241,6 +250,14 @@ export async function runPlainChat(runtime: ForgeRuntime, bridge: ApprovalBridge
         `\n[${status}] 结束原因=${result.reason} 用时=${formatMs(metrics.totalMs)} ` +
           `模型=${metrics.modelCalls} 次 工具=${metrics.toolCalls} 次 tokens=${metrics.totalTokens}\n`,
       );
+      // 上下文达到阈值后已交接给新会话：明确显示新会话 id（旧会话记录保留）
+      if (result.rotation) {
+        stdout.write(
+          `[会话轮换] 上下文已占用 ${Math.round(result.rotation.usageRatio * 100)}% ≥ ` +
+            `${Math.round(result.rotation.threshold * 100)}%，新会话 id: ${result.rotation.toSessionId}` +
+            `（父会话 ${result.rotation.fromSessionId} 记录与消息保留）\n`,
+        );
+      }
       if (result.reason !== 'completed') {
         if (result.error) stdout.write(`[错误] ${result.error.code}: ${result.error.message}\n`);
         else stdout.write('[提示] 本轮没有完成，请根据结束原因决定是否继续。\n');
