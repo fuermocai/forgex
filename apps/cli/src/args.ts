@@ -45,6 +45,8 @@ const BOOLEAN_FLAGS = new Set([
   'plan',
   // `--worktree`：把编码任务放进独立 Git worktree + 分支执行，产物可审阅（v0.5.6）
   'worktree',
+  // `--repair`：显式启用质量门禁失败后的修复闭环（最多一次修复 + 一次重跑）
+  'repair',
   'requirements',
   // task reconcile 用（v0.5.7 中断恢复）
   'confirm-done',

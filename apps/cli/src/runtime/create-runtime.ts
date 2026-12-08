@@ -17,7 +17,7 @@ import {
   type ApprovalHandler,
 } from '@forgex/security';
 import { BrowserSessionManager, CodeExecutionSessionManager, DapSessionManager, ToolRegistry, createBuiltinTools } from '@forgex/tools';
-import { Advisor, Agent, MemoryManager, SessionStore, type AdvisorStage, type ForgeExtension } from '@forgex/core';
+import { Advisor, Agent, EvidenceStore, MemoryManager, SessionStore, type AdvisorStage, type ForgeExtension } from '@forgex/core';
 import { createIsolatedCommandExecutor } from './isolated-command.js';
 import type { LoadedConfig, ResolvedConfig } from '../config/load-config.js';
 import { SubagentManager } from './subagent-manager.js';
@@ -84,6 +84,7 @@ export function createRuntime(options: CreateRuntimeOptions): ForgeRuntime {
 
   // 主 JSONL 事件流同时保存会话与审计事件。
   const store = new SessionStore(config.session.dbPath);
+  const evidenceStore = new EvidenceStore(`${config.session.dbPath}.evidence.jsonl`);
   const audit = new AuditLogger({
     sinks: [store],
     logger,
@@ -187,6 +188,7 @@ export function createRuntime(options: CreateRuntimeOptions): ForgeRuntime {
     audit,
     store,
     advisor,
+    evidenceStore,
     ...(memory ? { memory: { manager: memory, autoRecall: config.memory.autoRecall, autoSave: config.memory.autoSave } } : {}),
     cwd: workspaceCwd,
     ...(config.agent.maxIterations !== undefined ? { maxIterations: config.agent.maxIterations } : {}),
@@ -216,6 +218,7 @@ export function createRuntime(options: CreateRuntimeOptions): ForgeRuntime {
       if (dapSessions) void dapSessions.closeAll();
       if (browserSessions) void browserSessions.closeAll();
       store.close();
+      evidenceStore.close();
     },
   };
 }

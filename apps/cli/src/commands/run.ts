@@ -57,7 +57,8 @@ import { createRuntime, type ForgeRuntime } from '../runtime/create-runtime.js';
 import { TaskPlanGenerator, TaskPlanGeneratorError } from '../task-run/task-plan-generator.js';
 import { getWorkflow } from '../task-run/workflow-catalog.js';
 import { createRequirementReport, type RequirementReport } from '../task-run/requirement-report.js';
-import { ProductionQualityGate } from '../task-run/production-quality-gate.js';
+import { ProductionQualityGate, type QGResult } from '../task-run/production-quality-gate.js';
+import { assessGateRepair, buildGateRepairPrompt, type GateRepairSummary } from '../task-run/gate-repair.js';
 import { TaskRunStore, type TaskRunStatus } from '../task-run/task-run-store.js';
 import { analyzeTaskRun, assertResumable, verifyWorktreeForResume } from '../task-run/recovery.js';
 import {
@@ -558,30 +559,83 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string }): Pr
     emitText(stderr, json, '\n🔍 运行质量门禁...\n');
 
     const gate = new ProductionQualityGate(runtime);
-    const gateResult = await gate.run({
+    const gateOptions = {
       cwd: runtime.settings.workspaceRoots[0] ?? options.cwd,
       sessionId: runtime.agent.sessionId,
       signal: abort.signal,
-    });
-    taskMetrics.toolCalls += gateResult.run_count;
-
-    if (abort.signal.aborted) {
+    };
+    const printGateStages = (result: QGResult): void => {
+      for (const s of result.stages) {
+        if (s.note) {
+          emitText(stderr, json, `  ➖ ${s.name}: ${s.note}\n`);
+        } else {
+          emitText(stderr, json, `  ${s.passed ? '✅' : '❌'} ${s.name}: ${s.command} → exit=${s.exit_code} (${s.duration_ms}ms)${s.failure_summary ? '\n     ' + s.failure_summary.split('\n').join('\n     ') : ''}\n`);
+        }
+      }
+    };
+    const abortAtGate = (result: QGResult, repair?: GateRepairSummary): number => {
       updateRequirementTrace('abandoned');
-      store.updateRun(runId, {
+      store.updateRun(runId!, {
         status: 'aborted', duration_ms: priorDurationMs + Date.now() - taskStartedAt, exit_code: 1,
         tool_calls: taskMetrics.toolCalls, model_calls: taskMetrics.modelCalls, total_tokens: taskMetrics.totalTokens,
         final_message: abortReason || '用户中断',
       });
-      emitResult({ runId, plan, execution: execResult, gateResult, finalStatus: 'aborted', exitCode: 1 }, json, 'aborted', 1);
+      emitResult({ runId, plan, execution: execResult, gateResult: result, ...(repair ? { repair } : {}), finalStatus: 'aborted', exitCode: 1 }, json, 'aborted', 1);
       return 1;
-    }
+    };
 
-    for (const s of gateResult.stages) {
-      if (s.note) {
-        emitText(stderr, json, `  ➖ ${s.name}: ${s.note}\n`);
+    let gateResult = await gate.run(gateOptions);
+    taskMetrics.toolCalls += gateResult.run_count;
+
+    if (abort.signal.aborted) return abortAtGate(gateResult);
+    printGateStages(gateResult);
+
+    // 门禁会跑项目自定义脚本：只有用户显式 opt-in 才把失败交给 Agent 修一次。
+    const repairRequested = flagBool(args.flags, 'repair');
+    const assessment = assessGateRepair(gateResult, { enabled: repairRequested, aborted: abort.signal.aborted });
+    const repair: GateRepairSummary = {
+      requested: repairRequested,
+      eligible: assessment.eligible,
+      reason: assessment.reason,
+      first_verdict: gateResult.verdict,
+      attempted: false,
+    };
+
+    if (assessment.eligible) {
+      emitText(stderr, json, '\n🔧 已启用 --repair：把失败证据交给 Agent 修复一次（限一次）...\n');
+      const repairStarted = Date.now();
+      const repairResult = await runtime.agent.run(
+        buildGateRepairPrompt(assessment, { task: prompt, workspace: gateOptions.cwd }),
+        { signal: abort.signal },
+      );
+      repair.attempted = true;
+      repair.duration_ms = Date.now() - repairStarted;
+      repair.agent_reason = repairResult.reason;
+      taskMetrics.toolCalls += repairResult.toolCalls;
+      taskMetrics.modelCalls += repairResult.metrics?.modelCalls ?? 0;
+      taskMetrics.totalTokens += repairResult.metrics?.totalTokens ?? 0;
+
+      if (!abort.signal.aborted && repairResult.reason === 'completed') {
+        emitText(stderr, json, '\n🔁 修复回合结束，重跑质量门禁（仅一次）...\n');
+        gateResult = await gate.run(gateOptions);
+        taskMetrics.toolCalls += gateResult.run_count;
+        repair.rerun_verdict = gateResult.verdict;
+      } else if (abort.signal.aborted) {
+        repair.reason = '修复过程中任务被取消';
       } else {
-        emitText(stderr, json, `  ${s.passed ? '✅' : '❌'} ${s.name}: ${s.command} → exit=${s.exit_code} (${s.duration_ms}ms)${s.failure_summary ? '\n     ' + s.failure_summary.split('\n').join('\n     ') : ''}\n`);
+        repair.reason = `Agent 未正常完成（${repairResult.reason}），不重跑门禁`;
       }
+
+      if (abort.signal.aborted) return abortAtGate(gateResult, repair);
+
+      if (repair.rerun_verdict) {
+        printGateStages(gateResult);
+        emitText(stderr, json, `  门禁重跑结果: ${gateResult.verdict}\n`);
+      } else {
+        emitText(stderr, json, `  跳过门禁重跑：${repair.reason}\n`);
+      }
+    } else if (repairRequested) {
+      emitText(stderr, json, `\n  跳过自动修复：${assessment.reason}\n`);
     }
 
     store.insertGateResult(runId, 'production', {
@@ -612,6 +666,11 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string }): Pr
       : gateResult.verdict === 'unverified' ? 'unverified'
       : 'failed';
     const exitCode = finalStatus === 'completed' ? 0 : 1;
+    const finalMessage = finalStatus === 'completed'
+      ? repair.attempted ? '任务完成：修复后质量门禁通过' : '任务完成，质量门禁通过'
+      : finalStatus === 'unverified' ? '无可用测试/门禁脚本，结果未验证'
+      : repair.attempted ? `质量门禁失败（已尝试一次修复，重跑结果 ${gateResult.verdict}）`
+      : '质量门禁失败';
 
     store.updateRun(runId, {
       status: finalStatus,
@@ -620,7 +679,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string }): Pr
       model_calls: taskMetrics.modelCalls,
       total_tokens: taskMetrics.totalTokens,
       exit_code: exitCode,
-      final_message: finalStatus === 'completed' ? '任务完成，质量门禁通过' : finalStatus === 'unverified' ? '无可用测试/门禁脚本，结果未验证' : '质量门禁失败',
+      final_message: finalMessage,
     });
 
     emitResult(
@@ -629,6 +688,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string }): Pr
         plan,
         execution: execResult,
         gateResult,
+        ...(repairRequested ? { repair } : {}),
         finalStatus,
         exitCode,
         ...(workflow ? { workflowId: workflow.id } : {}),
@@ -705,6 +765,7 @@ interface EmitPayload {
   plan?: unknown;
   execution?: unknown;
   gateResult?: unknown;
+  repair?: unknown;
   planError?: string;
   cancellationReason?: string;
   finalStatus?: TaskRunStatus;

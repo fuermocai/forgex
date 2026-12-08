@@ -19,6 +19,7 @@ import { MODEL_CAPABILITIES, MODEL_ROLES, type ConfiguredModel, type ModelConfig
 import type { BrowserAutomationConfig, DebugAdapterConfig, LspServerConfig } from '@forgex/tools';
 import { PROVIDERS } from './providers.js';
 import { parsePermissionMode, permissionModeList } from './permission-mode.js';
+import { VerificationConfigSchema, type VerificationConfig } from './verification.js';
 
 const DEFAULT_BASE_URL = 'http://127.0.0.1:8000/v1';
 const DEFAULT_MODEL = 'local-model';
@@ -184,6 +185,8 @@ const ConfigSchema = z.object({
   advisor: AdvisorSchema,
   memory: MemorySchema,
   tools: ToolsSchema.default({}),
+  /** 质量门禁验收命令：自动探测 + 自定义覆盖 */
+  verification: VerificationConfigSchema,
 }).superRefine((value, ctx) => {
   const ids = new Set<string>();
   for (const [index, model] of (value.models ?? []).entries()) {
@@ -243,6 +246,8 @@ export interface ResolvedConfig {
   };
   memory: { enabled: boolean; path: string; autoRecall: boolean; autoSave: boolean };
   worktree: { root: string };
+  /** 质量门禁验收命令（已应用默认值） */
+  verification: VerificationConfig;
   tools: {
     languageServers: LspServerConfig[];
     codeExecution: {
@@ -506,6 +511,7 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
         autoSave: value.memory.autoSave,
       },
       worktree: { root: resolveWorktreeRoot(value.worktree.root, cwd, env) },
+      verification: value.verification,
       tools: {
         languageServers: value.tools.languageServers,
         codeExecution: value.tools.codeExecution,
