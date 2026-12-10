@@ -663,46 +663,6 @@ describe('会话恢复', () => {
     assertProtocolComplete(secondResult, second);
   });
 
-  it('上下文超预算时先生成结构化摘要，并保留原始消息记录', async () => {
-    const isCompactionRequest = (body: { messages: Array<{ role: string; content?: string | null }> }): boolean =>
-      body.messages.some((message) => message.role === 'system' && (message.content ?? '').includes('压缩编码任务会话历史'));
-    fake = await startFakeModel((body) => ({
-      content: isCompactionRequest(body)
-        ? '当前目标：保留旧目标\n约束：只总结事实\n已确认事实：旧事实存在\n已完成工作：读取历史\n未完成工作：继续当前任务\n证据引用：消息历史'
-        : '已处理',
-    }));
-    // 预算已计入工具 schema：2048 窗口连基础请求都承载不下，改用正常窗口 + 超长历史触发压缩。
-    const fixture = createAgent({ baseUrl: fake.baseUrl, contextWindow: 8192 });
-    const first = await fixture.agent.run(`历史目标：${'旧事实 '.repeat(6000)}`);
-    expect(first.reason).toBe('completed');
-    const second = await fixture.agent.run('继续处理当前工作');
-
-    expect(second.reason).toBe('completed');
-    expect(fake.requests.length).toBe(3);
-    const compactionRequest = fake.requests.find(isCompactionRequest);
-    expect(compactionRequest?.tools ?? []).toHaveLength(0);
-    expect(fake.requests.some((request) => request.messages.some((message) => message.role === 'system' && message.content?.includes('证据引用')))).toBe(true);
-    expect(fixture.events.some((event) => event.type === 'context:compacted')).toBe(true);
-    expect(store.getMessages(second.sessionId).some((message) => message.content?.includes('历史目标'))).toBe(true);
-    expect(store.readEvents('context.compacted')).toHaveLength(1);
-  });
-
-  it('摘要格式无效时记录原因并回退到确定性压缩', async () => {
-    fake = await startFakeModel((body) => ({
-      content: body.messages.some((message) => message.role === 'system' && (message.content ?? '').includes('压缩编码任务会话历史'))
-        ? '只给一个不完整摘要'
-        : '已处理',
-    }));
-    const fixture = createAgent({ baseUrl: fake.baseUrl, contextWindow: 8192 });
-    await fixture.agent.run(`历史目标：${'旧事实 '.repeat(6000)}`);
-    const result = await fixture.agent.run('继续处理当前工作');
-
-    expect(result.reason).toBe('completed');
-    expect(fake.requests).toHaveLength(3);
-    expect(store.readEvents('context.compaction_failed')[0]?.data.reason).toBe('摘要缺少必需字段');
-    expect(fixture.events.some((event) => event.type === 'notice' && event.message.includes('回退到确定性压缩'))).toBe(true);
-  });
-
   it('扩展命令执行，扩展事件订阅收到 Agent 生命周期事件', async () => {
     fake = await startFakeModel(() => ({ content: '完成' }));
     const observed: AgentEvent[] = [];

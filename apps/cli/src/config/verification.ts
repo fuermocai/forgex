@@ -21,6 +21,15 @@ export const VerificationConfigSchema = z.object({
   auto: z.boolean().default(true),
   /** 自定义验收命令列表；与自动阶段同名时覆盖后者 */
   commands: z.array(VerificationCommandSchema).default([]),
+  /**
+   * 交互式聊天（plain/TUI）一轮改动了源码后是否验证：
+   *  - off：不验证；
+   *  - confirm：每轮先问一次再验证（默认，避免把对话拖成 build/test 循环）；
+   *  - auto：改了就自动验证（命令仍走现有审批/策略）。
+   */
+  chat: z.enum(['off', 'confirm', 'auto']).default('confirm'),
+  /** 交互式验证通过后是否再跑一次只读代码审查补刀（默认关闭，避免额外模型开销） */
+  reviewOnPass: z.boolean().default(false),
 }).strict().default({});
 
 export type VerificationCommand = z.infer<typeof VerificationCommandSchema>;

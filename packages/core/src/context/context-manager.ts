@@ -103,6 +103,8 @@ export class ContextManager {
   private readonly evidenceMinTokens: number;
   private history: ChatMessage[] = [];
   private compressionCount = 0;
+  /** 本次会话观测到的 token 峰值（压缩前），用于会话轮换判据 */
+  private peakTokens = 0;
 
   constructor(options: ContextManagerOptions) {
     if (!options.systemPrompt.trim()) {
@@ -344,7 +346,7 @@ export class ContextManager {
       // 第一步：截断历史工具输出
       for (const message of working) {
         if (message.role !== 'tool' || !message.content) continue;
-        const truncated = truncateToTokens(message.content, this.toolResultMaxTokens);
+        const truncated = truncateToolOutputToTokens(message.content, this.toolResultMaxTokens);
         if (truncated.truncated) {
           message.content = truncated.text;
           compressed = true;
@@ -428,4 +430,18 @@ function truncateToTokens(text: string, maxTokens: number): { text: string; trun
   const ratio = maxTokens / tokens;
   // 0.9 系数用于抵消估算误差，宁短勿超
   return truncateUtf8(text, Math.max(64, Math.floor(bytes * ratio * 0.9)));
+}
+
+/** Keeps the beginning and end of oversized tool output during budget compression. */
+function truncateToolOutputToTokens(text: string, maxTokens: number): { text: string; truncated: boolean } {
+  const tokens = estimateTokens(text);
+  if (tokens <= maxTokens) return { text, truncated: false };
+
+  const maxBytes = Math.max(128, Math.floor(Buffer.byteLength(text, 'utf8') * maxTokens / tokens * 0.85));
+  const marker = '\n…[tool output middle omitted]…\n';
+  const contentBudget = Math.max(64, maxBytes - Buffer.byteLength(marker, 'utf8'));
+  const head = truncateUtf8(text, Math.ceil(contentBudget / 2)).text;
+  const reversed = [...text].reverse().join('');
+  const tail = [...truncateUtf8(reversed, Math.floor(contentBudget / 2)).text].reverse().join('');
+  return { text: `${head}${marker}${tail}`, truncated: true };
 }

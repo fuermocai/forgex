@@ -88,6 +88,8 @@ export interface AgentOptions {
   /** Workspace-scoped project memory; no store is opened unless explicitly enabled by the caller. */
   memory?: { manager: MemoryManager; autoRecall: boolean; autoSave: boolean };
   evidenceStore?: EvidenceStore;
+  /** Optional default tool allowlist used when a run does not provide its own. */
+  defaultAllowedTools?: ReadonlySet<string>;
 }
 
 export interface AgentRunOptions {
@@ -163,6 +165,7 @@ export class Agent {
   private readonly extensions = new ExtensionRegistry();
   private readonly advisor: Advisor | undefined;
   private readonly memory: AgentOptions['memory'];
+  private readonly defaultAllowedTools: AgentOptions['defaultAllowedTools'];
   private readonly approvals: ApprovalManager;
   private readonly workspaceRoot: string;
   /** 当前会话 id：上下文轮换后会指向新会话（旧会话记录保持原样） */
@@ -170,6 +173,7 @@ export class Agent {
   private lastSessionRotation: SessionRotationInfo | null = null;
 
   constructor(options: AgentOptions) {
+    this.defaultAllowedTools = options.defaultAllowedTools;
     this.provider = options.provider;
     this.advisor = options.advisor;
     this.memory = options.memory;
@@ -325,7 +329,11 @@ export class Agent {
     try {
       for (;;) {
         this.context.setSystemPrompt(this.activeSystemPrompt());
-        result = await this.loop.run(nextText, { signal, metrics, allowedTools: options.allowedTools });
+        result = await this.loop.run(nextText, {
+          signal,
+          metrics,
+          allowedTools: options.allowedTools ?? this.defaultAllowedTools,
+        });
         totalIterations += result.iterations;
         totalToolCalls += result.toolCalls;
         allToolResults = allToolResults.concat(result.toolResults ?? []);

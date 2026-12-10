@@ -225,7 +225,7 @@ describe('会话轮换（Agent）', () => {
     const { agent, events } = createAgent({ baseUrl: fake.baseUrl });
     const fromSessionId = agent.sessionId;
 
-    const result = await agent.run(hugeInput());
+    const result = await agent.run(hugeInput(30000));
 
     expect(result.reason).toBe('completed');
     expect(result.rotation).toBeDefined();
@@ -250,7 +250,7 @@ describe('会话轮换（Agent）', () => {
     const { agent } = createAgent({ baseUrl: fake.baseUrl });
     const fromSessionId = agent.sessionId;
 
-    await agent.run(hugeInput());
+    await agent.run(hugeInput(30000));
     const toSessionId = agent.sessionId;
     expect(toSessionId).not.toBe(fromSessionId);
 
@@ -312,7 +312,7 @@ describe('会话轮换（Agent）', () => {
     fake = await startFakeModel({ content: '分析完成' });
     const { agent } = createAgent({ baseUrl: fake.baseUrl });
     const fromSessionId = agent.sessionId;
-    await agent.run(hugeInput());
+    await agent.run(hugeInput(30000));
     const toSessionId = agent.sessionId;
     const parentCountBefore = store.getMessages(fromSessionId).length;
 
@@ -373,8 +373,9 @@ describe('会话轮换（Agent）', () => {
 describe('摘要压缩不再调用模型', () => {
   it('超预算请求由确定性压缩兜底，模型调用次数不增加', async () => {
     fake = await startFakeModel({ content: '分析完成' });
-    // 上下文窗口 4096 + 输出 1024：超长输入必然触发确定性压缩
-    const { agent, events } = createAgent({ baseUrl: fake.baseUrl, contextWindow: 4096, maxOutputTokens: 1024 });
+    // 内置工具 schema 约 3556 token，窗口太小预算装不下 schema 会直接 CONTEXT_OVERFLOW；
+    // 16384 窗口足以容纳 schema，同时超长输入仍会触发确定性压缩。
+    const { agent, events } = createAgent({ baseUrl: fake.baseUrl, contextWindow: 16384, maxOutputTokens: 1024 });
 
     const result = await agent.run(hugeInput(30000));
 

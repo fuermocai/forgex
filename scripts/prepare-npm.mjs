@@ -63,6 +63,8 @@ const manifest = {
   },
   publishConfig: {
     access: 'public',
+    // 发布必须指向官方 registry：npmmirror 等镜像只读，不接受 publish。
+    registry: 'https://registry.npmjs.org/',
   },
   repository: {
     type: 'git',

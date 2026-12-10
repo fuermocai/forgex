@@ -16,6 +16,9 @@ import { MODEL_PRESETS } from '../runtime/connect-core.js';
 import { checkModelConnectivity, formatConfiguredModels, switchModel, switchModelRole } from '../runtime/model-switch.js';
 import { applyApiKey, currentApiKeyEnv } from '../runtime/api-key.js';
 import { parsePermissionMode, permissionModeHelp, permissionModeList } from '../config/permission-mode.js';
+import { ProductionQualityGate } from '../task-run/production-quality-gate.js';
+import { EDIT_TOOLS, runChatVerification } from '../task-run/chat-verification.js';
+import { REVIEW_TOOLS, buildReviewPrompt } from '../runtime/review-prompt.js';
 import type { ApprovalBridge } from './approval-bridge.js';
 
 export async function runPlainChat(runtime: ForgeRuntime, bridge: ApprovalBridge): Promise<void> {
@@ -243,7 +246,11 @@ export async function runPlainChat(runtime: ForgeRuntime, bridge: ApprovalBridge
     busy = true;
     controller = new AbortController();
     const signal = controller.signal;
-    activeRun = agent.run(text, { signal }).then((result) => {
+    let editedThisTurn = false;
+    const untrackEdits = agent.events.on((event) => {
+      if (event.type === 'tool:start' && EDIT_TOOLS.has(event.name)) editedThisTurn = true;
+    });
+    activeRun = agent.run(text, { signal }).then(async (result) => {
       const metrics = result.metrics;
       const status = result.reason === 'completed' ? '完成' : result.reason === 'aborted' ? '已取消' : '未完成';
       stdout.write(
@@ -261,10 +268,44 @@ export async function runPlainChat(runtime: ForgeRuntime, bridge: ApprovalBridge
       if (result.reason !== 'completed') {
         if (result.error) stdout.write(`[错误] ${result.error.code}: ${result.error.message}\n`);
         else stdout.write('[提示] 本轮没有完成，请根据结束原因决定是否继续。\n');
+        return;
+      }
+      // 本轮改动了源码 → 确定性验证；失败交给同一 Agent 定点修复一次后重跑门禁。
+      const workspace = runtime.settings.workspaceRoots[0];
+      if (!editedThisTurn || !workspace) return;
+      const mode = runtime.config.verification.chat;
+      try {
+        await runChatVerification({
+          mode,
+          signal,
+          task: text,
+          workspace,
+          sessionId: agent.sessionId,
+          gate: new ProductionQualityGate(runtime),
+          repairTurn: (prompt) => agent.run(prompt, { signal }).then((r) => ({ reason: r.reason })),
+          ...(runtime.config.verification.reviewOnPass
+            ? {
+                review: () =>
+                  agent
+                    .run(buildReviewPrompt('本轮自动验证相关的改动'), { signal, allowedTools: REVIEW_TOOLS })
+                    .then((r) => ({ reason: r.reason })),
+              }
+            : {}),
+          ...(mode === 'confirm'
+            ? {
+                confirm: async () =>
+                  /^y(es)?$/i.test((await rl.question('\n[验证] 本轮改动了源码，运行 build/typecheck/test？(y/N) ')).trim()),
+              }
+            : {}),
+          log: (line) => stdout.write(line),
+        });
+      } catch (err) {
+        stdout.write(`[验证] 执行异常：${err instanceof Error ? err.message : String(err)}\n`);
       }
     }).catch((err: unknown) => {
       stdout.write(`[错误] ${err instanceof Error ? err.message : String(err)}\n`);
     }).finally(() => {
+      untrackEdits();
       busy = false;
       controller = null;
     });
