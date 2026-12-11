@@ -1239,6 +1239,12 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
             <>
               <Text dimColor>  ·  </Text>
               <Text color={THEME.muted}>↑{formatTokens(metrics.promptTokens)}</Text>
+              {(metrics.cachedPromptTokens ?? 0) > 0 || (metrics.cacheCreationPromptTokens ?? 0) > 0 ? (
+                <Text color={THEME.muted}>
+                  {' '}cache {formatTokens(metrics.cachedPromptTokens ?? 0)} ({Math.round((metrics.cachedPromptTokens ?? 0) / Math.max(1, metrics.promptTokens) * 100)}%)
+                  {(metrics.cacheCreationPromptTokens ?? 0) > 0 ? ` / write ${formatTokens(metrics.cacheCreationPromptTokens ?? 0)}` : ''}
+                </Text>
+              ) : null}
               <Text dimColor> </Text>
               <Text color={THEME.muted}>↓{formatTokens(metrics.completionTokens)}</Text>
             </>

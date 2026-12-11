@@ -18,6 +18,10 @@ export interface TokenUsage {
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
+  /** Prompt tokens the provider reports as served from cache. */
+  cachedPromptTokens?: number;
+  /** Prompt tokens the provider reports as written to cache. */
+  cacheCreationPromptTokens?: number;
 }
 
 /** 提供给模型的工具声明（OpenAI function calling 形态） */
@@ -52,6 +56,8 @@ export interface ModelConfig {
   stream: boolean;
   /** 额外请求头（企业网关常见需求） */
   headers?: Record<string, string>;
+  /** Optional OpenAI-compatible prompt cache routing key; only sent when configured. */
+  promptCacheKey?: string;
   /** provider 展示名，仅用于日志 */
   name?: string;
 }

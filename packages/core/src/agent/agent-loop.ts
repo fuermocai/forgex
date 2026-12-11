@@ -334,6 +334,8 @@ export class AgentLoop {
         promptTokens: response.usage.promptTokens,
         completionTokens: response.usage.completionTokens,
         totalTokens: response.usage.totalTokens,
+        cachedPromptTokens: response.usage.cachedPromptTokens,
+        cacheCreationPromptTokens: response.usage.cacheCreationPromptTokens,
       });
       this.onModelUsage?.(response.usage.totalTokens);
       if (options.budgetLedger && !options.budgetLedger.recordTokens(response.usage.totalTokens)) {

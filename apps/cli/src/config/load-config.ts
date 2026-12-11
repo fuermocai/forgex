@@ -37,6 +37,7 @@ const ModelSchema = z.object({
   maxRetries: z.number().int().min(0).max(5).default(2),
   stream: z.boolean().default(true),
   headers: z.record(z.string()).optional(),
+  promptCacheKey: z.string().trim().min(1).max(256).optional(),
   name: z.string().optional(),
 });
 
@@ -52,6 +53,7 @@ const ModelCatalogEntrySchema = z.object({
   timeoutMs: z.number().int().min(1000).max(600_000).default(120_000),
   maxRetries: z.number().int().min(0).max(5).default(2),
   stream: z.boolean().default(true),
+  promptCacheKey: z.string().trim().min(1).max(256).optional(),
   name: z.string().optional(),
   capabilities: z.array(z.enum(MODEL_CAPABILITIES)).min(1).default(['chat']),
   costTier: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]).default(3),
@@ -428,6 +430,7 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
     ...(apiKey ? { apiKey } : {}),
     ...(envKeyName ? { apiKeyEnv: envKeyName } : {}),
     ...(value.model.headers ? { headers: value.model.headers } : {}),
+    ...(value.model.promptCacheKey ? { promptCacheKey: value.model.promptCacheKey } : {}),
     ...(value.model.name ? { name: value.model.name } : {}),
   };
 
@@ -447,6 +450,7 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
           timeoutMs: entry.timeoutMs,
           maxRetries: entry.maxRetries,
           stream: entry.stream,
+          ...(entry.promptCacheKey ? { promptCacheKey: entry.promptCacheKey } : {}),
           ...(apiKey ? { apiKey } : {}),
           ...(entry.name ? { name: entry.name } : {}),
         };

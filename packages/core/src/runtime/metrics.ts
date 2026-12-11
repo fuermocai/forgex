@@ -13,6 +13,8 @@ export interface ModelCallMetrics {
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
+  cachedPromptTokens?: number;
+  cacheCreationPromptTokens?: number;
 }
 
 export class MetricsCollector {
@@ -26,6 +28,8 @@ export class MetricsCollector {
       promptTokens: 0,
       completionTokens: 0,
       totalTokens: 0,
+      cachedPromptTokens: 0,
+      cacheCreationPromptTokens: 0,
       firstTokenMs: null,
       modelMs: 0,
       toolMs: 0,
@@ -43,6 +47,8 @@ export class MetricsCollector {
     this.metrics.promptTokens += input.promptTokens;
     this.metrics.completionTokens += input.completionTokens;
     this.metrics.totalTokens += input.totalTokens;
+    this.metrics.cachedPromptTokens = (this.metrics.cachedPromptTokens ?? 0) + (input.cachedPromptTokens ?? 0);
+    this.metrics.cacheCreationPromptTokens = (this.metrics.cacheCreationPromptTokens ?? 0) + (input.cacheCreationPromptTokens ?? 0);
     if (input.firstTokenMs !== null) {
       // 取本会话首个 token 延迟（只记录第一次成功收到增量）
       this.metrics.firstTokenMs ??= input.firstTokenMs;

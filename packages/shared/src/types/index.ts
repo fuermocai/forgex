@@ -281,6 +281,10 @@ export interface RunMetrics {
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
+  /** Cached prompt tokens reported by the active model provider, when available. */
+  cachedPromptTokens?: number;
+  /** Prompt tokens written to provider cache, when reported. */
+  cacheCreationPromptTokens?: number;
   /** 首 Token 延迟（毫秒），无流式或未收到则为 null */
   firstTokenMs: number | null;
   /** 模型累计耗时 */

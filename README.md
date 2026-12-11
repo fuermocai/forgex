@@ -101,6 +101,8 @@ forgex task resume <runId>
 
 设置对应凭据环境变量，例如 `FORGEX_API_KEY`。配置加载器会校验字段；无效配置会报错，不会静默降级。CLI、Agent、工具和审批应使用同一工作区配置及策略边界。
 
+需要指定 OpenAI-compatible 服务的缓存路由分组时，可在 `model` 或 `models[]` 对应项中配置 `promptCacheKey`。ForgeX 会将它作为 `prompt_cache_key` 发送；默认不发送该字段。只有确认服务支持此参数时才配置。缓存命中 Token 会在 TUI 指标中单独显示，但仍计入上下文和任务 Token 预算。
+
 ## 安全与隔离
 
 - 工具参数先经 Schema 校验，再进入权限策略、审批和审计流程。

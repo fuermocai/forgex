@@ -257,6 +257,12 @@ export async function runPlainChat(runtime: ForgeRuntime, bridge: ApprovalBridge
         `\n[${status}] 结束原因=${result.reason} 用时=${formatMs(metrics.totalMs)} ` +
           `模型=${metrics.modelCalls} 次 工具=${metrics.toolCalls} 次 tokens=${metrics.totalTokens}\n`,
       );
+      if ((metrics.cachedPromptTokens ?? 0) > 0 || (metrics.cacheCreationPromptTokens ?? 0) > 0) {
+        const cached = metrics.cachedPromptTokens ?? 0;
+        const ratio = Math.round((cached / Math.max(1, metrics.promptTokens)) * 100);
+        const writes = metrics.cacheCreationPromptTokens ?? 0;
+        stdout.write(`[缓存] 命中 ${cached} tokens (${ratio}%)${writes > 0 ? ` · 写入 ${writes} tokens` : ''}\n`);
+      }
       // 上下文达到阈值后已交接给新会话：明确显示新会话 id（旧会话记录保留）
       if (result.rotation) {
         stdout.write(

@@ -216,6 +216,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
       max_tokens: request.maxOutputTokens ?? this.config.maxOutputTokens,
       stream,
     };
+    if (this.config.promptCacheKey) body.prompt_cache_key = this.config.promptCacheKey;
     if (request.tools && request.tools.length > 0) {
       body.tools = request.tools;
       body.tool_choice = 'auto';
@@ -435,13 +436,31 @@ export function flushToolCalls(accs: Map<number, AccumulatedToolCall>): ToolCall
 function normalizeUsage(input: unknown): TokenUsage | undefined {
   if (!input || typeof input !== 'object') return undefined;
   const usage = input as Record<string, unknown>;
-  const promptTokens = num(usage.prompt_tokens);
+  const promptDetails = usage.prompt_tokens_details && typeof usage.prompt_tokens_details === 'object'
+    ? usage.prompt_tokens_details as Record<string, unknown>
+    : undefined;
+  const cachedPromptTokens = num(promptDetails?.cached_tokens)
+    ?? num(usage.cached_tokens)
+    ?? num(usage.cache_read_input_tokens);
+  const cacheCreationPromptTokens = num(usage.cache_creation_input_tokens)
+    ?? num(usage.cache_creation_tokens);
+  const openAiPromptTokens = num(usage.prompt_tokens);
+  const inputTokens = num(usage.input_tokens);
+  const promptTokens = openAiPromptTokens
+    ?? (inputTokens !== undefined
+      ? inputTokens + (cachedPromptTokens ?? 0) + (cacheCreationPromptTokens ?? 0)
+      : cachedPromptTokens !== undefined || cacheCreationPromptTokens !== undefined
+        ? (cachedPromptTokens ?? 0) + (cacheCreationPromptTokens ?? 0)
+        : undefined);
   const completionTokens = num(usage.completion_tokens);
-  if (promptTokens === undefined && completionTokens === undefined) return undefined;
+  const normalizedCompletionTokens = completionTokens ?? num(usage.output_tokens);
+  if (promptTokens === undefined && normalizedCompletionTokens === undefined) return undefined;
   return {
     promptTokens: promptTokens ?? 0,
-    completionTokens: completionTokens ?? 0,
-    totalTokens: num(usage.total_tokens) ?? (promptTokens ?? 0) + (completionTokens ?? 0),
+    completionTokens: normalizedCompletionTokens ?? 0,
+    totalTokens: num(usage.total_tokens) ?? (promptTokens ?? 0) + (normalizedCompletionTokens ?? 0),
+    ...(cachedPromptTokens !== undefined ? { cachedPromptTokens } : {}),
+    ...(cacheCreationPromptTokens !== undefined ? { cacheCreationPromptTokens } : {}),
   };
 }
 
