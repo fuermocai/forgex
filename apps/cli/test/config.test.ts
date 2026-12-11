@@ -41,6 +41,28 @@ describe('loadConfig', () => {
     expect(loaded.config.memory.enabled).toBe(true);
     expect(loaded.config.memory.autoRecall).toBe(true);
     expect(loaded.config.memory.autoSave).toBe(false);
+    expect(loaded.config.agent.taskBudget).toEqual({
+      maxDurationMs: 90 * 60 * 1000,
+      maxTokens: 250_000,
+      maxToolCalls: 500,
+      maxIterations: 120,
+      maxConcurrentWorkers: 4,
+    });
+  });
+
+  it('loads explicit task budget limits from project config', async () => {
+    await writeFile(join(dir, 'forgex.config.json'), JSON.stringify({
+      agent: { taskBudget: { maxDurationMs: 180_000, maxTokens: 8_000, maxToolCalls: 40, maxIterations: 20, maxConcurrentWorkers: 2 } },
+    }), 'utf8');
+
+    const loaded = loadConfig({ cwd: dir, env: {}, skipGlobal: true, skipCredentials: true, logger: silent });
+    expect(loaded.config.agent.taskBudget).toEqual({
+      maxDurationMs: 180_000,
+      maxTokens: 8_000,
+      maxToolCalls: 40,
+      maxIterations: 20,
+      maxConcurrentWorkers: 2,
+    });
   });
 
   it('allows selecting WSL Bubblewrap as the Windows sandbox backend', async () => {

@@ -49,6 +49,16 @@ export class TaskRunStore {
     this.log.append('task.budget.snapshot', { run_id: runId, snapshot }, this.lastForRun(runId)?.id ?? null);
   }
 
+  saveHarnessSnapshot(runId: string, snapshot: unknown): void {
+    this.log.append('task.harness.snapshot', { run_id: runId, snapshot }, this.lastForRun(runId)?.id ?? null);
+  }
+
+  loadHarnessSnapshot<T>(runId: string): T | null {
+    const event = this.log.readAll().findLast((item) => item.type === 'task.harness.snapshot' && item.data.run_id === runId);
+    if (!event || !('snapshot' in event.data)) return null;
+    return event.data.snapshot as T;
+  }
+
   loadBudgetSnapshot(runId: string): TaskBudgetSnapshot | null {
     const event = this.log.readAll().findLast((item) => item.type === 'task.budget.snapshot' && item.data.run_id === runId);
     if (!event?.data.snapshot || typeof event.data.snapshot !== 'object') return null;

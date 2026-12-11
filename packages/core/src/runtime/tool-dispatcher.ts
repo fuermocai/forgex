@@ -27,6 +27,7 @@ import {
   type ResourceAccess,
   type ToolCall,
   type ToolContext,
+  type TaskBudgetController,
   type ToolErrorInfo,
   type ToolOutcome,
   type ToolResult,
@@ -73,6 +74,7 @@ interface ExecuteOptions {
    *      让模型只能调用本步骤明确允许的工具。
    */
   allowedTools?: ReadonlySet<string>;
+  taskBudget?: TaskBudgetController;
 }
 
 const MAX_ARGUMENTS_BYTES = 64 * 1024;
@@ -253,6 +255,7 @@ export class ToolDispatcher {
         auditId,
         workspace: this.workspace,
         policy: this.settings,
+        ...(options.taskBudget ? { taskBudget: options.taskBudget } : {}),
       };
       const facts = collectFacts(tool.name, parsed.data);
       const approvalPaths = tool.getApprovalPaths?.(parsed.data, ctx);

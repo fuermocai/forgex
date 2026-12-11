@@ -54,6 +54,23 @@ afterEach(() => {
   }
 });
 
+describe('durable task runtime snapshots', () => {
+  it('persists and reloads budget usage and the latest harness phase', () => {
+    const runId = makeRun('snapshot-plan');
+    store.saveBudgetSnapshot(runId, {
+      tokensUsed: 500,
+      toolCallsUsed: 4,
+      iterationsUsed: 3,
+      elapsedMs: 1200,
+      workersStarted: 1,
+    });
+    store.saveHarnessSnapshot(runId, { phase: 'gate', goal: 'recover me' });
+
+    expect(store.loadBudgetSnapshot(runId)?.tokensUsed).toBe(500);
+    expect(store.loadHarnessSnapshot<{ phase: string; goal: string }>(runId)).toEqual({ phase: 'gate', goal: 'recover me' });
+  });
+});
+
 /** 用真实 PlanManager + CheckpointManager 建一个三步计划并落快照 */
 function makePlan(opts?: { planId?: string }) {
   const planManager = new PlanManager({ checkpoint: store.createCheckpointManager() });

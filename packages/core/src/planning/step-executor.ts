@@ -21,15 +21,15 @@
 import type { LoopResult } from '../agent/agent-loop.js';
 import type { JsonValue, RunMetrics } from '@forgex/shared';
 import type { PlanManager } from './plan-manager.js';
-import type { BudgetLedger } from '../runtime/budget-ledger.js';
+import type { TaskBudgetController } from '@forgex/shared';
 import { verifyStep } from './task-verifier.js';
 import type { ExecutionResult, TaskPlan, TaskStep } from './types.js';
 
 export interface StepExecutorOptions {
   planManager: PlanManager;
   /** Agent 实例——用于执行单个步骤（可选，不传时 StepExecutor 只做状态推进测试用） */
-  agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: BudgetLedger }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
-  budgetLedger?: BudgetLedger;
+  agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: TaskBudgetController }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
+  budgetLedger?: TaskBudgetController;
   /** 最大重试次数上限（默认 2，每个 step 的 max_attempts 覆盖） */
   globalMaxAttempts?: number;
   /** 全局 AbortSignal（用户取消整个计划） */
@@ -57,8 +57,8 @@ export interface StepExecResult {
 }
 
 export class StepExecutor {
-  private readonly agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: BudgetLedger }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
-  private readonly budgetLedger?: BudgetLedger;
+  private readonly agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: TaskBudgetController }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
+  private readonly budgetLedger?: TaskBudgetController;
   private readonly planManager: PlanManager;
   private readonly globalMaxAttempts: number;
   private readonly signal?: AbortSignal;

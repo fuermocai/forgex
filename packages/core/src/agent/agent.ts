@@ -37,10 +37,11 @@ import { CONTEXT_ROTATION_THRESHOLD, ContextManager } from '../context/context-m
 import { EventBus } from '../events/event-bus.js';
 import { MetricsCollector } from '../runtime/metrics.js';
 import { ToolDispatcher } from '../runtime/tool-dispatcher.js';
+import { BudgetLedger } from '../runtime/budget-ledger.js';
 import type { SessionStore } from '../session/session-store.js';
 import type { MemoryManager } from '../memory/memory-manager.js';
 import type { EvidenceStore } from '../context/evidence-store.js';
-import type { BudgetLedger } from '../runtime/budget-ledger.js';
+import type { TaskBudgetController, TaskBudgetLimits } from '@forgex/shared';
 
 const MEMORY_CONTEXT_RULE = [
   '## 项目记忆边界',
@@ -91,11 +92,12 @@ export interface AgentOptions {
   evidenceStore?: EvidenceStore;
   /** Optional default tool allowlist used when a run does not provide its own. */
   defaultAllowedTools?: ReadonlySet<string>;
+  defaultTaskBudget?: TaskBudgetLimits;
 }
 
 export interface AgentRunOptions {
   signal?: AbortSignal;
-  budgetLedger?: BudgetLedger;
+  budgetLedger?: TaskBudgetController;
   /**
    * 本轮运行的严格工具白名单（v0.5.0 P3 加固）。
    * 让模型只能在这个工具集合里选择，不在集合里的工具连调用尝试都会被事前拒绝。
@@ -168,6 +170,7 @@ export class Agent {
   private readonly advisor: Advisor | undefined;
   private readonly memory: AgentOptions['memory'];
   private readonly defaultAllowedTools: AgentOptions['defaultAllowedTools'];
+  private readonly defaultTaskBudget: TaskBudgetLimits;
   private readonly approvals: ApprovalManager;
   private readonly workspaceRoot: string;
   /** 当前会话 id：上下文轮换后会指向新会话（旧会话记录保持原样） */
@@ -176,6 +179,13 @@ export class Agent {
 
   constructor(options: AgentOptions) {
     this.defaultAllowedTools = options.defaultAllowedTools;
+    this.defaultTaskBudget = options.defaultTaskBudget ?? {
+      maxDurationMs: 90 * 60 * 1000,
+      maxTokens: 250_000,
+      maxToolCalls: 500,
+      maxIterations: 120,
+      maxConcurrentWorkers: 4,
+    };
     this.provider = options.provider;
     this.advisor = options.advisor;
     this.memory = options.memory;
@@ -322,6 +332,7 @@ export class Agent {
     }
 
     const signal = options.signal ?? new AbortController().signal;
+    const budgetLedger = options.budgetLedger ?? new BudgetLedger(this.defaultTaskBudget);
     const userMessageBaseline = this.store?.listUserMessageEntries(this.sessionId).length ?? this.context.raw.length;
     let result: LoopResult;
     let nextText = userText;
@@ -334,7 +345,7 @@ export class Agent {
         result = await this.loop.run(nextText, {
           signal,
           metrics,
-          ...(options.budgetLedger ? { budgetLedger: options.budgetLedger } : {}),
+          budgetLedger,
           allowedTools: options.allowedTools ?? this.defaultAllowedTools,
         });
         totalIterations += result.iterations;

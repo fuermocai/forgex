@@ -34,6 +34,13 @@ describe('parseArgs', () => {
     expect(flagString(args.flags, 'config')).toBe('a.json');
   });
 
+  it('parses the standard or extended run budget profile and reset switch', () => {
+    const args = parseArgs(['run', 'task', '--budget', 'extended', '--reset-budget']);
+    expect(flagString(args.flags, 'budget')).toBe('extended');
+    expect(flagBool(args.flags, 'reset-budget')).toBe(true);
+    expect(unknownFlags(args.flags)).toEqual([]);
+  });
+
   it('未知长参数不会被吞掉下一个位置参数', () => {
     const args = parseArgs(['run', '--doctor', 'task']);
     expect(flagBool(args.flags, 'doctor')).toBe(true);

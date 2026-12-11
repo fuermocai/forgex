@@ -74,6 +74,28 @@ describe('UnifiedHarness 正常闭环', () => {
     expect(snapshot.gate?.verdict).toBe('passed');
   });
 
+  it('does not replay an interrupted repair phase after resume', async () => {
+    const repair = vi.fn(async () => ({ ok: true }));
+    const deps = makeDeps({
+      runGate: vi.fn(async () => gate('failed')),
+      assessRepair: () => ({ eligible: true, reason: 'safe failure' }),
+      repair,
+    });
+    const result = await new UnifiedHarness(deps).run({
+      resumeFrom: {
+        goal: 'task', phase: 'repair',
+        plan: { steps: ['a'] },
+        execution: okExecution(),
+        gate: gate('failed'),
+      },
+      repairEnabled: true,
+    });
+
+    expect(result.status).toBe('blocked');
+    expect(result.reason).toContain('核对修复副作用');
+    expect(repair).not.toHaveBeenCalled();
+  });
+
   it('未传审批钩子时自动批准，传入时拒绝即 aborted 且不执行', async () => {
     const deps = makeDeps();
     const harness = new UnifiedHarness(deps);

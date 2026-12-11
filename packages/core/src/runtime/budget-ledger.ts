@@ -1,12 +1,6 @@
-import { monotonicNow } from '@forgex/shared';
+import { monotonicNow, type TaskBudgetController, type TaskBudgetLimits } from '@forgex/shared';
 
-export interface BudgetLimits {
-  maxDurationMs: number;
-  maxTokens: number;
-  maxToolCalls: number;
-  maxIterations: number;
-  maxConcurrentWorkers: number;
-}
+export interface BudgetLimits extends TaskBudgetLimits {}
 
 export interface TaskBudgetSnapshot {
   tokensUsed: number;
@@ -22,6 +16,8 @@ interface SharedState {
   readonly restoredElapsedMs: number;
   readonly usage: TaskBudgetSnapshot;
   activeWorkers: number;
+  readonly onChange?: (snapshot: TaskBudgetSnapshot) => void;
+  readonly workerWaiters: Array<() => void>;
   exceededReason?: string;
 }
 
@@ -34,27 +30,36 @@ const EMPTY_USAGE = (): TaskBudgetSnapshot => ({
 });
 
 /** A hierarchical, synchronous budget ledger shared by a task and its workers. */
-export class BudgetLedger {
+export class BudgetLedger implements TaskBudgetController {
   private readonly shared: SharedState;
   private readonly limits: BudgetLimits;
+  private readonly localStartTime = monotonicNow();
+  private localRestoredElapsedMs = 0;
   private readonly localUsage = EMPTY_USAGE();
+  private localExceededReason?: string;
 
-  constructor(limits: BudgetLimits, shared?: SharedState) {
+  constructor(limits: BudgetLimits, shared?: SharedState, onChange?: (snapshot: TaskBudgetSnapshot) => void) {
     this.shared = shared ?? {
       limits,
       startTime: monotonicNow(),
       restoredElapsedMs: 0,
       usage: EMPTY_USAGE(),
       activeWorkers: 0,
+      workerWaiters: [],
+      ...(onChange ? { onChange } : {}),
     };
     this.limits = limits;
   }
 
-  static restore(limits: BudgetLimits, usage: TaskBudgetSnapshot): BudgetLedger {
-    const ledger = new BudgetLedger(limits);
+  static restore(limits: BudgetLimits, usage: TaskBudgetSnapshot, onChange?: (snapshot: TaskBudgetSnapshot) => void): BudgetLedger {
+    if (!usage || Object.values(usage).some((value) => !Number.isFinite(value) || value < 0)) {
+      throw new Error('invalid task budget snapshot; refusing to resume with untrusted usage');
+    }
+    const ledger = new BudgetLedger(limits, undefined, onChange);
     Object.assign(ledger.shared.usage, usage);
     Object.assign(ledger.localUsage, usage);
     Object.defineProperty(ledger.shared, 'restoredElapsedMs', { value: usage.elapsedMs });
+    ledger.localRestoredElapsedMs = usage.elapsedMs;
     return ledger;
   }
 
@@ -70,7 +75,7 @@ export class BudgetLedger {
 
   get exceededReason(): string | undefined {
     this.checkDuration();
-    return this.shared.exceededReason;
+    return this.localExceededReason ?? this.shared.exceededReason;
   }
 
   recordTokens(count: number): boolean {
@@ -87,14 +92,35 @@ export class BudgetLedger {
 
   tryAcquireWorker(): boolean {
     this.checkDuration();
-    if (this.shared.exceededReason || this.shared.activeWorkers >= this.shared.limits.maxConcurrentWorkers) return false;
+    if (this.exceededReason || this.shared.activeWorkers >= this.shared.limits.maxConcurrentWorkers) return false;
     this.shared.activeWorkers += 1;
     this.shared.usage.workersStarted += 1;
+    this.changed();
     return true;
+  }
+
+  async acquireWorker(signal?: AbortSignal): Promise<boolean> {
+    if (this.tryAcquireWorker()) return true;
+    if (this.exceededReason || signal?.aborted) return false;
+    return new Promise<boolean>((resolve) => {
+      const waiter = (): void => {
+        signal?.removeEventListener('abort', abort);
+        resolve(this.tryAcquireWorker());
+      };
+      const abort = (): void => {
+        const index = this.shared.workerWaiters.indexOf(waiter);
+        if (index >= 0) this.shared.workerWaiters.splice(index, 1);
+        resolve(false);
+      };
+      this.shared.workerWaiters.push(waiter);
+      signal?.addEventListener('abort', abort, { once: true });
+    });
   }
 
   releaseWorker(): void {
     this.shared.activeWorkers = Math.max(0, this.shared.activeWorkers - 1);
+    this.shared.workerWaiters.shift()?.();
+    this.changed();
   }
 
   snapshot(): TaskBudgetSnapshot {
@@ -110,19 +136,36 @@ export class BudgetLedger {
     if (!Number.isFinite(count) || count < 0) return false;
     const nextLocal = this.localUsage[key] + count;
     const nextGlobal = this.shared.usage[key] + count;
-    if (this.shared.exceededReason) return false;
-    if (nextLocal > max || nextGlobal > this.shared.limits[key === 'tokensUsed' ? 'maxTokens' : key === 'toolCallsUsed' ? 'maxToolCalls' : 'maxIterations']) {
+    if (this.exceededReason) return false;
+    if (nextLocal > max) {
+      this.localExceededReason = `${label} budget exceeded`;
+      return false;
+    }
+    if (nextGlobal > this.shared.limits[key === 'tokensUsed' ? 'maxTokens' : key === 'toolCallsUsed' ? 'maxToolCalls' : 'maxIterations']) {
       this.shared.exceededReason = `${label} budget exceeded`;
       return false;
     }
     this.localUsage[key] = nextLocal;
     this.shared.usage[key] = nextGlobal;
+    this.changed();
     return true;
   }
 
+  private changed(): void {
+    this.shared.onChange?.(this.snapshot());
+  }
+
   private checkDuration(): void {
-    const elapsed = this.shared.restoredElapsedMs + monotonicNow() - this.shared.startTime;
+    const now = monotonicNow();
+    const elapsed = this.shared.restoredElapsedMs + now - this.shared.startTime;
+    const localElapsed = this.localRestoredElapsedMs + now - this.localStartTime;
     this.shared.usage.elapsedMs = elapsed;
-    if (elapsed > this.shared.limits.maxDurationMs) this.shared.exceededReason = 'duration budget exceeded';
+    if (localElapsed > this.limits.maxDurationMs && !this.localExceededReason) {
+      this.localExceededReason = 'duration budget exceeded';
+    }
+    if (elapsed > this.shared.limits.maxDurationMs && this.shared.exceededReason !== 'duration budget exceeded') {
+      this.shared.exceededReason = 'duration budget exceeded';
+      this.shared.onChange?.({ ...this.shared.usage });
+    }
   }
 }

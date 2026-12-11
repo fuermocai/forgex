@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Agent, SessionStore, type ForgeExtension } from '@forgex/core';
-import type { AgentEvent, ChatMessage, Logger, PolicySettings, ToolContext, WorkerUsage } from '@forgex/shared';
+import type { AgentEvent, ChatMessage, Logger, PolicySettings, TaskBudgetController, ToolContext, WorkerUsage } from '@forgex/shared';
 import { uuid } from '@forgex/shared';
 import type { ModelProvider } from '@forgex/models';
 import type { RunCommandToolOptions } from '@forgex/tools';
@@ -82,6 +82,7 @@ interface ManagedWorker extends Omit<WorkerSnapshot, 'transcript'> {
   promise?: Promise<DelegateTaskResult>;
   agent?: Agent;
   inFlight: boolean;
+  taskBudget?: TaskBudgetController;
 }
 
 export class SubagentManager {
@@ -133,6 +134,23 @@ export class SubagentManager {
           cursor += 1;
           const worker = workers[index];
           if (!worker) return;
+          const budget = context.taskBudget;
+          if (budget && !(await budget.acquireWorker(context.signal))) {
+            const status = context.signal.aborted ? 'cancelled' : 'failed';
+            const summary = context.signal.aborted ? 'parent task cancelled before worker started' : 'global worker budget exhausted';
+            this.finishUnstartedWorker(worker, status, summary);
+            results[index] = {
+              workerId: worker.id,
+              attempt: worker.attempt,
+              name: worker.name,
+              status,
+              summary,
+              changedPaths: [],
+              patch: '',
+              patchTruncated: false,
+            };
+            continue;
+          }
           try {
             worker.promise = this.launchWorker(worker, snapshot, artifactsDir);
             results[index] = await worker.promise;
@@ -147,6 +165,8 @@ export class SubagentManager {
               patch: '',
               patchTruncated: false,
             };
+          } finally {
+            budget?.releaseWorker();
           }
           if (results[index]?.worktreePath) retainedWorktree = true;
         }
@@ -246,7 +266,14 @@ export class SubagentManager {
     const worker = this.createWorker(previous.task, previous.sharedContext, previous.parentContext, batchId, previous.id, previous.attempt + 1);
     this.workers.set(worker.id, worker);
     this.publishWorkerState(worker);
-    worker.promise = this.launchWorker(worker, snapshot, artifactsDir);
+    const budget = previous.parentContext.taskBudget;
+    if (budget && !(await budget.acquireWorker(previous.parentContext.signal))) {
+      const reason = budget.exceededReason ?? 'global worker budget exhausted';
+      this.finishUnstartedWorker(worker, 'failed', reason);
+      await cleanupSubagentSnapshot(snapshot);
+      throw new Error(reason);
+    }
+    worker.promise = this.launchWorker(worker, snapshot, artifactsDir).finally(() => budget?.releaseWorker());
     void worker.promise.then(async (result) => {
       if (!result.worktreePath) await cleanupSubagentSnapshot(snapshot).catch((error: unknown) => {
         this.options.logger.warn('清理重试 worker 快照目录失败', { path: snapshot.root, error: errorMessage(error) });
@@ -343,6 +370,7 @@ export class SubagentManager {
           ? { maxIterations: this.options.config.agent.maxIterations }
           : {}),
         maxConcurrency: this.options.config.agent.maxConcurrency,
+        defaultTaskBudget: this.options.config.agent.taskBudget,
         parentSessionId: parentContext.sessionId,
         systemPromptSuffix: `You are a ForgeX child coding agent working only on the task assigned by the parent. The workspace is an isolated Git worktree. The parent already authorized this delegation, so do not expect per-action approval prompts. CommandGuard and PolicyEngine hard-deny rules still apply; file tools still enforce protected paths and WorkspaceGuard checks. Do not attempt to delegate or claim changes were merged into the parent workspace. Report concrete changed paths.`,
         logger: this.options.logger,
@@ -371,7 +399,10 @@ export class SubagentManager {
         `Task (${task.name}):`, task.task,
         ...(task.expectedOutput ? ['Expected output:', task.expectedOutput] : []),
       ].join('\n\n');
-      const run = await agent.run(prompt, { signal: controller.signal });
+      const run = await agent.run(prompt, {
+        signal: controller.signal,
+        ...(worker.taskBudget ? { budgetLedger: worker.taskBudget } : {}),
+      });
       summary = run.text.slice(0, SUMMARY_CHARS);
       status = run.reason === 'completed' ? 'completed' : run.reason === 'aborted' || controller.signal.aborted ? 'cancelled' : 'failed';
       usage = {
@@ -514,6 +545,14 @@ export class SubagentManager {
       completion,
       resolveCompletion,
       inFlight: false,
+      ...(parentContext.taskBudget ? {
+        taskBudget: parentContext.taskBudget.createChild({
+          maxDurationMs: 30 * 60 * 1000,
+          maxTokens: 150_000,
+          maxToolCalls: 200,
+          maxIterations: 80,
+        }),
+      } : {}),
     };
   }
 
@@ -557,6 +596,15 @@ export class SubagentManager {
       ...(worker.usage ? { usage: { ...worker.usage } } : {}),
       ...(includeTranscript ? { transcript: worker.sessionId ? this.options.store.getMessages(worker.sessionId) : [] } : {}),
     };
+  }
+
+  private finishUnstartedWorker(worker: ManagedWorker, status: 'failed' | 'cancelled', summary: string): void {
+    worker.status = status;
+    worker.progress = summary;
+    worker.summary = summary;
+    worker.finishedAt = new Date().toISOString();
+    this.publishWorkerState(worker);
+    worker.resolveCompletion();
   }
 
   private requireWorker(parentSessionId: string, workerId: string): ManagedWorker {

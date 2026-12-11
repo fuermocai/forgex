@@ -346,6 +346,18 @@ Key 的落盘位置在三个平台统一为 `~/.forgex/credentials.json`（权�
 └─────────────────────────────────────────────────────────────┘
 ```
 
+### 长任务预算与恢复
+
+`forgex run` 使用统一 Harness 编排获批计划、逐步执行、质量门禁和可选的一次修复。任务级预算在 Agent、工具和子 Agent 间共享，并随任务快照持久化；中断恢复会继续消耗已有预算。旧任务缺少预算快照时，先核对历史用量，再显式使用 `--reset-budget`。
+
+```bash
+forgex run "实现并验证功能" --budget standard
+forgex run "大型迁移任务" --budget extended
+forgex task resume <runId>
+```
+
+标准预算可在 `forgex.config.json` 的 `agent.taskBudget` 中设置时长、Token、工具调用、模型迭代和并发 Worker 上限。扩展档当前固定为 4 小时、100 万 Token、2000 次工具调用、480 次模型迭代和 6 个并发 Worker。
+
 ### 架构全景
 
 ```

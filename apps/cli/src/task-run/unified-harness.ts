@@ -276,6 +276,12 @@ export class UnifiedHarness<
       }
       if (ctx.isAborted) return result('aborted', '任务在门禁阶段被取消', { plan, execution, gate });
 
+      if (snapshot?.phase === 'repair') {
+        const reason = '恢复时发现修复阶段中断，需先核对修复副作用再继续';
+        ctx.emit('error', reason);
+        return result('blocked', reason, { plan, execution, gate });
+      }
+
       // --------------------------------------------------------------
       // [5] 可选修复闭环（一次修复 + 一次门禁重跑）
       // --------------------------------------------------------------
@@ -287,6 +293,7 @@ export class UnifiedHarness<
         if (assessment.eligible) {
           phase = 'repair';
           ctx.emit('warn', `准备修复：${assessment.reason}`);
+          await save();
           const outcome = await this.deps.repair({ goal, gate, ctx });
           repair.attempted = true;
           repair.reason = outcome.reason ?? (outcome.ok ? '修复回合完成' : '修复未正常完成');

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { BudgetLedger, type BudgetLimits } from '../src/runtime/budget-ledger.js';
 
 const limits: BudgetLimits = {
@@ -19,6 +19,24 @@ describe('BudgetLedger', () => {
     expect(parent.recordTokens(41)).toBe(false);
     expect(parent.snapshot().tokensUsed).toBe(60);
     expect(parent.snapshot().toolCallsUsed).toBe(3);
+  });
+
+  it('keeps a child limit local while enforcing the parent task limit globally', () => {
+    const parent = new BudgetLedger(limits);
+    const child = parent.createChild({ maxTokens: 10 });
+
+    expect(child.recordTokens(11)).toBe(false);
+    expect(child.exceededReason).toContain('token');
+    expect(parent.exceededReason).toBeUndefined();
+    expect(parent.recordTokens(20)).toBe(true);
+  });
+
+  it('starts a child duration budget when the child is created', () => {
+    const parent = new BudgetLedger(limits);
+    const child = parent.createChild({ maxDurationMs: 0 });
+
+    expect(child.exceededReason).toBe('duration budget exceeded');
+    expect(parent.exceededReason).toBeUndefined();
   });
 
   it('stops reservations after a budget is exhausted', () => {
@@ -50,5 +68,25 @@ describe('BudgetLedger', () => {
 
     expect(ledger.recordTokens(26)).toBe(false);
     expect(ledger.snapshot().tokensUsed).toBe(75);
+  });
+
+  it('persists updates from child scopes through the shared snapshot callback', () => {
+    const persist = vi.fn();
+    const ledger = new BudgetLedger(limits, undefined, persist);
+    const worker = ledger.createChild({ maxTokens: 50 });
+
+    expect(worker.recordTokens(12)).toBe(true);
+    expect(persist).toHaveBeenCalled();
+    expect(persist.mock.lastCall?.[0].tokensUsed).toBe(12);
+  });
+
+  it('refuses malformed persisted counters instead of resetting the budget', () => {
+    expect(() => BudgetLedger.restore(limits, {
+      tokensUsed: -1,
+      toolCallsUsed: 0,
+      iterationsUsed: 0,
+      elapsedMs: 0,
+      workersStarted: 0,
+    })).toThrow(/invalid task budget snapshot/);
   });
 });

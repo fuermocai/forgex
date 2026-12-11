@@ -115,6 +115,25 @@ export interface ToolResult<T = JsonValue> {
 }
 
 /** 工具执行上下文（由调度器注入，工具不得自行创建） */
+export interface TaskBudgetLimits {
+  maxDurationMs: number;
+  maxTokens: number;
+  maxToolCalls: number;
+  maxIterations: number;
+  maxConcurrentWorkers: number;
+}
+
+export interface TaskBudgetController {
+  readonly exceededReason?: string;
+  createChild(limits?: Partial<TaskBudgetLimits>): TaskBudgetController;
+  recordTokens(count: number): boolean;
+  recordToolCalls(count: number): boolean;
+  recordIteration(count?: number): boolean;
+  tryAcquireWorker(): boolean;
+  acquireWorker(signal?: AbortSignal): Promise<boolean>;
+  releaseWorker(): void;
+}
+
 export interface ToolContext {
   /** 当前调用所属会话，用于将委派任务关联到父会话。 */
   sessionId: string;
@@ -138,6 +157,8 @@ export interface ToolContext {
    * 任何工具都不得修改策略对象。
    */
   policy: Readonly<PolicySettings>;
+  /** Parent task budget shared with delegated workers. */
+  taskBudget?: TaskBudgetController;
 }
 
 /**

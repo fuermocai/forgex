@@ -61,6 +61,7 @@ import { ProductionQualityGate, type QGResult } from '../task-run/production-qua
 import { assessGateRepair, buildGateRepairPrompt, type GateRepairSummary } from '../task-run/gate-repair.js';
 import { TaskRunStore, type TaskRunStatus } from '../task-run/task-run-store.js';
 import { analyzeTaskRun, assertResumable, verifyWorktreeForResume } from '../task-run/recovery.js';
+import { UnifiedHarness, type HarnessSnapshot } from '../task-run/unified-harness.js';
 import {
   assertCleanRepo,
   createReviewWorktree,
@@ -475,11 +476,36 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string }): Pr
 
     // [P4] 把 process signal 转发给 StepExecutor 的 AbortController
     emitText(stderr, json, '\n🚀 开始执行计划...\n');
-    const taskBudgetLimits = loaded.config.agent.taskBudget;
+    const budgetProfile = flagString(args.flags, 'budget');
+    if (budgetProfile !== undefined && budgetProfile !== 'standard' && budgetProfile !== 'extended') {
+      throw new ForgeError('CONFIG_INVALID', '--budget 只能是 standard 或 extended');
+    }
+    const resetBudget = flagBool(args.flags, 'reset-budget');
+    const taskBudgetLimits = budgetProfile === 'extended'
+      ? { maxDurationMs: 4 * 60 * 60 * 1000, maxTokens: 1_000_000, maxToolCalls: 2_000, maxIterations: 480, maxConcurrentWorkers: 6 }
+      : loaded.config.agent.taskBudget;
     const priorBudget = store.loadBudgetSnapshot(runId!);
-    const budgetLedger = priorBudget
-      ? BudgetLedger.restore(taskBudgetLimits, priorBudget)
-      : new BudgetLedger(taskBudgetLimits);
+    if (priorBudget && resetBudget) throw new ForgeError('CONFIG_INVALID', '--reset-budget 仅用于没有预算快照的旧任务');
+    if (resumed && !priorBudget && !resetBudget && resumed.summary.metricsSource !== 'recorded') {
+      throw new ForgeError('CONFIG_INVALID', '旧任务缺少完整预算快照；请核对已记录用量后显式传入 --reset-budget');
+    }
+    const persistBudget = (snapshot: import('@forgex/core').TaskBudgetSnapshot): void => store.saveBudgetSnapshot(runId!, snapshot);
+    const restoredBudget = priorBudget ?? (resumed && !resetBudget ? {
+      tokensUsed: resumed.summary.totalTokens,
+      toolCallsUsed: resumed.summary.toolCalls,
+      iterationsUsed: resumed.summary.modelCalls,
+      elapsedMs: resumed.summary.durationMs ?? 0,
+      workersStarted: 0,
+    } : null);
+    const budgetLedger = restoredBudget
+      ? BudgetLedger.restore(taskBudgetLimits, restoredBudget, persistBudget)
+      : new BudgetLedger(taskBudgetLimits, undefined, persistBudget);
+    if (!resumed && !resetBudget) {
+      budgetLedger.recordTokens(taskMetrics.totalTokens);
+      budgetLedger.recordToolCalls(taskMetrics.toolCalls);
+      budgetLedger.recordIteration(taskMetrics.modelCalls);
+    }
+    persistBudget(budgetLedger.snapshot());
     const executor = new StepExecutor({
       planManager,
       agent: runtime.agent,
@@ -519,12 +545,67 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string }): Pr
       store.saveBudgetSnapshot(runId!, budgetLedger.snapshot());
     };
 
-    const execStart = Date.now();
-    const execResult = await planner.runSingle(plan.plan_id, {
-      maxSteps: plan.steps.length + 2,
-      onStepResult: persistStepResult,
+    const taskRuntime = runtime;
+    if (!taskRuntime) throw new ForgeError('INTERNAL', '运行时尚未初始化');
+    const gateOptions = {
+      cwd: taskRuntime.settings.workspaceRoots[0] ?? options.cwd,
+      sessionId: taskRuntime.agent.sessionId,
+      signal: abort.signal,
+    };
+    let execResult: Awaited<ReturnType<TaskPlanner['runSingle']>> | undefined;
+    let gateResult: QGResult | undefined;
+    let initialGateResult: QGResult | undefined;
+    let repairAgentReason: string | undefined;
+    const repairRequested = flagBool(args.flags, 'repair');
+    const harness = new UnifiedHarness<TaskPlan, Awaited<ReturnType<TaskPlanner['runSingle']>> & { total: number }, QGResult>({
+      generatePlan: async () => plan,
+      executePlan: async () => {
+        const startedAt = Date.now();
+        const result = await planner.runSingle(plan.plan_id, {
+          maxSteps: plan.steps.length + 2,
+          onStepResult: persistStepResult,
+        });
+        execResult = result;
+        return { ...result, total: result.total_steps, durationMs: Date.now() - startedAt };
+      },
+      runGate: async () => {
+        const result = await new ProductionQualityGate(taskRuntime).run(gateOptions);
+        initialGateResult ??= result;
+        gateResult = result;
+        taskMetrics.toolCalls += result.run_count;
+        return result;
+      },
+      assessRepair: (result) => assessGateRepair(result, { enabled: repairRequested, aborted: abort.signal.aborted }),
+      repair: async ({ gate: result }) => {
+        const assessment = assessGateRepair(result, { enabled: repairRequested, aborted: abort.signal.aborted });
+        const startedAt = Date.now();
+        const repaired = await taskRuntime.agent.run(
+          buildGateRepairPrompt(assessment, { task: prompt, workspace: gateOptions.cwd }),
+          { signal: abort.signal, budgetLedger },
+        );
+        taskMetrics.toolCalls += repaired.toolCalls;
+        taskMetrics.modelCalls += repaired.metrics?.modelCalls ?? 0;
+        taskMetrics.totalTokens += repaired.metrics?.totalTokens ?? 0;
+        store.saveBudgetSnapshot(runId!, budgetLedger.snapshot());
+        repairAgentReason = repaired.reason;
+        return { ok: !abort.signal.aborted && repaired.reason === 'completed', reason: `Agent ${repaired.reason}, ${Date.now() - startedAt}ms` };
+      },
+      persistSnapshot: async (snapshot) => store.saveHarnessSnapshot(runId!, snapshot),
     });
-    const execDurationMs = Date.now() - execStart;
+    const harnessResult = await harness.run({
+      goal: prompt,
+      workspace: gateOptions.cwd,
+      signal: abort.signal,
+      repairEnabled: repairRequested,
+      ...(resumed ? { resumeFrom: store.loadHarnessSnapshot<HarnessSnapshot<TaskPlan, QGResult>>(runId!) ?? undefined } : {}),
+      emit: (event) => {
+        if (event.phase === 'gate' && event.kind === 'start') emitText(stderr, json, '\n🔍 运行质量门禁...\n');
+        if (event.phase === 'repair' && event.kind === 'warn') emitText(stderr, json, '\n🔧 --repair 已启用：开始一次受限修复...\n');
+      },
+    });
+    execResult ??= harnessResult.execution as typeof execResult;
+    const execDurationMs = execResult?.duration_ms ?? 0;
+    if (!execResult) throw new ForgeError('INTERNAL', `UnifiedHarness 未执行计划：${harnessResult.reason}`);
 
     emitText(stderr, json, `\n✅ 执行完成：${execResult.completed}/${execResult.total_steps} 步成功，${execResult.failed} 失败，${execResult.cancelled} 取消（${execDurationMs}ms）\n`);
 
@@ -565,12 +646,6 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string }): Pr
     // ==============================================================
     emitText(stderr, json, '\n🔍 运行质量门禁...\n');
 
-    const gate = new ProductionQualityGate(runtime);
-    const gateOptions = {
-      cwd: runtime.settings.workspaceRoots[0] ?? options.cwd,
-      sessionId: runtime.agent.sessionId,
-      signal: abort.signal,
-    };
     const printGateStages = (result: QGResult): void => {
       for (const s of result.stages) {
         if (s.note) {
@@ -591,59 +666,25 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string }): Pr
       return 1;
     };
 
-    let gateResult = await gate.run(gateOptions);
-    taskMetrics.toolCalls += gateResult.run_count;
+    if (!gateResult && harnessResult.status !== 'aborted') {
+      throw new ForgeError('INTERNAL', `UnifiedHarness 未生成质量门禁结果：${harnessResult.reason}`);
+    }
+    if (!gateResult) gateResult = initialGateResult;
+    if (!gateResult) throw new ForgeError('INTERNAL', 'UnifiedHarness 结束时没有质量门禁结果');
 
     if (abort.signal.aborted) return abortAtGate(gateResult);
     printGateStages(gateResult);
 
     // 门禁会跑项目自定义脚本：只有用户显式 opt-in 才把失败交给 Agent 修一次。
-    const repairRequested = flagBool(args.flags, 'repair');
-    const assessment = assessGateRepair(gateResult, { enabled: repairRequested, aborted: abort.signal.aborted });
     const repair: GateRepairSummary = {
       requested: repairRequested,
-      eligible: assessment.eligible,
-      reason: assessment.reason,
-      first_verdict: gateResult.verdict,
-      attempted: false,
+      eligible: harnessResult.repair?.eligible ?? false,
+      reason: harnessResult.repair?.reason ?? (repairRequested ? '门禁未触发修复' : '未启用 --repair'),
+      first_verdict: initialGateResult?.verdict ?? gateResult.verdict,
+      attempted: harnessResult.repair?.attempted ?? false,
+      ...(repairAgentReason ? { agent_reason: repairAgentReason } : {}),
+      ...(harnessResult.repair?.rerunVerdict ? { rerun_verdict: harnessResult.repair.rerunVerdict } : {}),
     };
-
-    if (assessment.eligible) {
-      emitText(stderr, json, '\n🔧 已启用 --repair：把失败证据交给 Agent 修复一次（限一次）...\n');
-      const repairStarted = Date.now();
-      const repairResult = await runtime.agent.run(
-        buildGateRepairPrompt(assessment, { task: prompt, workspace: gateOptions.cwd }),
-        { signal: abort.signal },
-      );
-      repair.attempted = true;
-      repair.duration_ms = Date.now() - repairStarted;
-      repair.agent_reason = repairResult.reason;
-      taskMetrics.toolCalls += repairResult.toolCalls;
-      taskMetrics.modelCalls += repairResult.metrics?.modelCalls ?? 0;
-      taskMetrics.totalTokens += repairResult.metrics?.totalTokens ?? 0;
-
-      if (!abort.signal.aborted && repairResult.reason === 'completed') {
-        emitText(stderr, json, '\n🔁 修复回合结束，重跑质量门禁（仅一次）...\n');
-        gateResult = await gate.run(gateOptions);
-        taskMetrics.toolCalls += gateResult.run_count;
-        repair.rerun_verdict = gateResult.verdict;
-      } else if (abort.signal.aborted) {
-        repair.reason = '修复过程中任务被取消';
-      } else {
-        repair.reason = `Agent 未正常完成（${repairResult.reason}），不重跑门禁`;
-      }
-
-      if (abort.signal.aborted) return abortAtGate(gateResult, repair);
-
-      if (repair.rerun_verdict) {
-        printGateStages(gateResult);
-        emitText(stderr, json, `  门禁重跑结果: ${gateResult.verdict}\n`);
-      } else {
-        emitText(stderr, json, `  跳过门禁重跑：${repair.reason}\n`);
-      }
-    } else if (repairRequested) {
-      emitText(stderr, json, `\n  跳过自动修复：${assessment.reason}\n`);
-    }
 
     store.insertGateResult(runId, 'production', {
       passed: gateResult.verdict === 'passed',
@@ -669,11 +710,13 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string }): Pr
     // [6] 最终状态
     // ==============================================================
     const finalStatus: TaskRunStatus =
-      gateResult.verdict === 'passed' ? 'completed'
+      harnessResult.status === 'blocked' ? 'blocked'
+      : gateResult.verdict === 'passed' ? 'completed'
       : gateResult.verdict === 'unverified' ? 'unverified'
       : 'failed';
     const exitCode = finalStatus === 'completed' ? 0 : 1;
-    const finalMessage = finalStatus === 'completed'
+    const finalMessage = harnessResult.status === 'blocked' ? harnessResult.reason
+      : finalStatus === 'completed'
       ? repair.attempted ? '任务完成：修复后质量门禁通过' : '任务完成，质量门禁通过'
       : finalStatus === 'unverified' ? '无可用测试/门禁脚本，结果未验证'
       : repair.attempted ? `质量门禁失败（已尝试一次修复，重跑结果 ${gateResult.verdict}）`

@@ -200,6 +200,7 @@ export function createRuntime(options: CreateRuntimeOptions): ForgeRuntime {
     cwd: workspaceCwd,
     ...(config.agent.maxIterations !== undefined ? { maxIterations: config.agent.maxIterations } : {}),
     maxConcurrency: config.agent.maxConcurrency,
+    defaultTaskBudget: config.agent.taskBudget,
     logger,
     ...(options.sessionId ? { sessionId: options.sessionId } : {}),
     ...(options.extensions ? { extensions: options.extensions } : {}),

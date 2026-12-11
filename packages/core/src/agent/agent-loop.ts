@@ -31,7 +31,7 @@ import type { ContextManager } from '../context/context-manager.js';
 import type { EventBus } from '../events/event-bus.js';
 import type { MetricsCollector } from '../runtime/metrics.js';
 import type { ToolDispatcher } from '../runtime/tool-dispatcher.js';
-import type { BudgetLedger } from '../runtime/budget-ledger.js';
+import type { TaskBudgetController } from '@forgex/shared';
 import { Advisor, type AdvisorStage, type AdvisorReview } from './advisor.js';
 import { ProgressDetector, extractReadPaths } from './progress-detector.js';
 
@@ -75,7 +75,7 @@ export interface AgentLoopOptions {
 export interface LoopRunOptions {
   signal: AbortSignal;
   metrics: MetricsCollector;
-  budgetLedger?: BudgetLedger;
+  budgetLedger?: TaskBudgetController;
   /**
    * 本轮运行的严格工具白名单（v0.5.0 P3 加固）。
    * ToolDispatcher.execute 收到不在白名单里的工具名会事前拒绝。
@@ -513,7 +513,12 @@ export class AgentLoop {
       }
 
       // 7. 统一调度执行（并发、语义校验、策略、审批、审计都在 Dispatcher 内）
-      const results = await this.dispatcher.executeMany(toolCalls, { sessionId: this.sessionId, signal, allowedTools });
+      const results = await this.dispatcher.executeMany(toolCalls, {
+        sessionId: this.sessionId,
+        signal,
+        allowedTools,
+        ...(options.budgetLedger ? { taskBudget: options.budgetLedger } : {}),
+      });
       compactionAttempted = false;
       for (const result of results) metrics.recordTool(result);
       allToolResults.push(...toolCalls.map((call, index) => ({ toolName: call.function.name, result: results[index]! })));

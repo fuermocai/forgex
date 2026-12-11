@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { createLogger, type AgentEvent, type ToolContext } from '@forgex/shared';
 import { createProvider } from '@forgex/models';
 import { ApprovalManager, AuditLogger, WorkspaceGuard, createDefaultPolicySettings } from '@forgex/security';
-import { SessionStore } from '@forgex/core';
+import { BudgetLedger, SessionStore } from '@forgex/core';
 import { SubagentManager } from '../src/runtime/subagent-manager.js';
 import type { ResolvedConfig } from '../src/config/load-config.js';
 
@@ -120,6 +120,27 @@ afterEach(async () => {
 });
 
 describe('SubagentManager worker lifecycle', () => {
+  it('marks workers failed and resolves their lifecycle when the global budget denies launch', async () => {
+    parentContext = {
+      ...parentContext,
+      taskBudget: new BudgetLedger({
+        maxDurationMs: 0,
+        maxTokens: 100,
+        maxToolCalls: 10,
+        maxIterations: 10,
+        maxConcurrentWorkers: 1,
+      }),
+    };
+
+    const batch = await manager.runBatch(input(['denied']), parentContext);
+    const worker = manager.listWorkers('parent-one')[0]!;
+    const finished = await manager.waitWorker('parent-one', worker.id);
+
+    expect(batch.results[0]?.status).toBe('failed');
+    expect(finished.status).toBe('failed');
+    expect(finished.summary).toContain('budget');
+  });
+
   it('streams progress and final resource usage', async () => {
     const events: string[] = [];
     manager = createManager((event) => events.push(event.type));
