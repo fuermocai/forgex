@@ -27,6 +27,7 @@ export type { EvidenceRef as StoredEvidenceRef } from './context/evidence-store.
 export * from './session/session-store.js';
 export * from './session/jsonl-event-store.js';
 export * from './runtime/metrics.js';
+export * from './runtime/budget-ledger.js';
 export * from './runtime/tool-dispatcher.js';
 export * from './events/event-bus.js';
 

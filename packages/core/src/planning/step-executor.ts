@@ -21,13 +21,15 @@
 import type { LoopResult } from '../agent/agent-loop.js';
 import type { JsonValue, RunMetrics } from '@forgex/shared';
 import type { PlanManager } from './plan-manager.js';
+import type { BudgetLedger } from '../runtime/budget-ledger.js';
 import { verifyStep } from './task-verifier.js';
 import type { ExecutionResult, TaskPlan, TaskStep } from './types.js';
 
 export interface StepExecutorOptions {
   planManager: PlanManager;
   /** Agent 实例——用于执行单个步骤（可选，不传时 StepExecutor 只做状态推进测试用） */
-  agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string> }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
+  agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: BudgetLedger }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
+  budgetLedger?: BudgetLedger;
   /** 最大重试次数上限（默认 2，每个 step 的 max_attempts 覆盖） */
   globalMaxAttempts?: number;
   /** 全局 AbortSignal（用户取消整个计划） */
@@ -55,7 +57,8 @@ export interface StepExecResult {
 }
 
 export class StepExecutor {
-  private readonly agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string> }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
+  private readonly agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: BudgetLedger }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
+  private readonly budgetLedger?: BudgetLedger;
   private readonly planManager: PlanManager;
   private readonly globalMaxAttempts: number;
   private readonly signal?: AbortSignal;
@@ -64,6 +67,7 @@ export class StepExecutor {
 
   constructor(options: StepExecutorOptions) {
     this.agent = options.agent;
+    this.budgetLedger = options.budgetLedger;
     this.planManager = options.planManager;
     this.globalMaxAttempts = options.globalMaxAttempts ?? 2;
     this.signal = options.signal;
@@ -262,7 +266,7 @@ export class StepExecutor {
         ? new Set(step.required_tools)
         : new Set<string>();
 
-      const result = await this.agent.run(prompt, { signal: this.signal, allowedTools });
+      const result = await this.agent.run(prompt, { signal: this.signal, allowedTools, ...(this.budgetLedger ? { budgetLedger: this.budgetLedger } : {}) });
       const toolCalls = result.toolCalls;
       const durationMs = result.metrics?.totalMs ?? Date.now() - startedAt;
       const modelCallCount = result.metrics?.modelCalls;

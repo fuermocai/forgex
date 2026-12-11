@@ -48,7 +48,7 @@ import { stdin, stdout, stderr } from 'node:process';
 import { ForgeError, JsonlEventStore, createLogger, type Logger } from '@forgex/shared';
 import { createProvider } from '@forgex/models';
 import { RequirementTraceStore } from '@forgex/requirement-engine';
-import { PlanManager, StepExecutor, TaskPlanner, type CheckpointRecord, type PlanManagerOptions, type StepExecResult, type TaskPlan } from '@forgex/core';
+import { BudgetLedger, PlanManager, StepExecutor, TaskPlanner, type CheckpointRecord, type PlanManagerOptions, type StepExecResult, type TaskPlan } from '@forgex/core';
 import type { ApprovalHandler } from '@forgex/security';
 import { flagBool, flagString, type ParsedArgs } from '../args.js';
 import { loadConfig } from '../config/load-config.js';
@@ -475,9 +475,15 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string }): Pr
 
     // [P4] 把 process signal 转发给 StepExecutor 的 AbortController
     emitText(stderr, json, '\n🚀 开始执行计划...\n');
+    const taskBudgetLimits = loaded.config.agent.taskBudget;
+    const priorBudget = store.loadBudgetSnapshot(runId!);
+    const budgetLedger = priorBudget
+      ? BudgetLedger.restore(taskBudgetLimits, priorBudget)
+      : new BudgetLedger(taskBudgetLimits);
     const executor = new StepExecutor({
       planManager,
       agent: runtime.agent,
+      budgetLedger,
       signal: abort.signal,
       // 每步 Agent.run() 前注入计划上下文
       contextBuilder: (p, step) => {
@@ -510,6 +516,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string }): Pr
       taskMetrics.toolCalls += metrics.toolCalls;
       taskMetrics.modelCalls += metrics.modelCalls;
       taskMetrics.totalTokens += metrics.totalTokens;
+      store.saveBudgetSnapshot(runId!, budgetLedger.snapshot());
     };
 
     const execStart = Date.now();

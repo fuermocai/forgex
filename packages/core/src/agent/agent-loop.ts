@@ -31,6 +31,7 @@ import type { ContextManager } from '../context/context-manager.js';
 import type { EventBus } from '../events/event-bus.js';
 import type { MetricsCollector } from '../runtime/metrics.js';
 import type { ToolDispatcher } from '../runtime/tool-dispatcher.js';
+import type { BudgetLedger } from '../runtime/budget-ledger.js';
 import { Advisor, type AdvisorStage, type AdvisorReview } from './advisor.js';
 import { ProgressDetector, extractReadPaths } from './progress-detector.js';
 
@@ -74,6 +75,7 @@ export interface AgentLoopOptions {
 export interface LoopRunOptions {
   signal: AbortSignal;
   metrics: MetricsCollector;
+  budgetLedger?: BudgetLedger;
   /**
    * 本轮运行的严格工具白名单（v0.5.0 P3 加固）。
    * ToolDispatcher.execute 收到不在白名单里的工具名会事前拒绝。
@@ -193,6 +195,10 @@ export class AgentLoop {
     const contextMessages = this.getContextMessages?.(userText) ?? [];
 
     for (let iteration = 1; ; iteration += 1) {
+      if (options.budgetLedger && !options.budgetLedger.recordIteration()) {
+        const error = new ForgeError('BUDGET_EXCEEDED', options.budgetLedger.exceededReason ?? '任务预算耗尽');
+        return { text: lastText, reason: 'error', iterations, toolCalls: totalToolCalls, toolResults: allToolResults, error: toToolErrorInfo(error) };
+      }
       const budgetStall = progress.checkBudget();
       if (budgetStall) {
         this.logger?.warn('执行预算耗尽，终止本轮', { dimension: budgetStall.dimension });
@@ -330,6 +336,10 @@ export class AgentLoop {
         totalTokens: response.usage.totalTokens,
       });
       this.onModelUsage?.(response.usage.totalTokens);
+      if (options.budgetLedger && !options.budgetLedger.recordTokens(response.usage.totalTokens)) {
+        const error = new ForgeError('BUDGET_EXCEEDED', options.budgetLedger.exceededReason ?? '任务 Token 预算耗尽');
+        return { text: lastText, reason: 'error', iterations, toolCalls: totalToolCalls, toolResults: allToolResults, error: toToolErrorInfo(error) };
+      }
       progress.addTokens(response.usage.totalTokens);
       this.recordModelResponse(response);
 
@@ -495,7 +505,7 @@ export class AgentLoop {
         return { text: lastText, reason: 'loop_detected', iterations, toolCalls: totalToolCalls, toolResults: allToolResults };
       }
 
-      if (this.beforeToolCalls && !this.beforeToolCalls(toolCalls.length)) {
+      if ((options.budgetLedger && !options.budgetLedger.recordToolCalls(toolCalls.length)) || (this.beforeToolCalls && !this.beforeToolCalls(toolCalls.length))) {
         const skipped = synthesizeResults(toolCalls, 'SUBAGENT_BUDGET_EXCEEDED', '工具调用预算不足，未执行');
         this.appendToolMessages(toolCalls, skipped);
         allToolResults.push(...toolCalls.map((call, index) => ({ toolName: call.function.name, result: skipped[index]! })));

@@ -102,6 +102,13 @@ const AgentSchema = z.object({
   maxConcurrency: z.number().int().min(1).max(8).default(3),
   /** 子 Agent 并发数；0 表示不设并发上限。 */
   subagentMaxConcurrency: z.number().int().min(0).max(32).default(3),
+  taskBudget: z.object({
+    maxDurationMs: z.number().int().min(1000).default(90 * 60 * 1000),
+    maxTokens: z.number().int().min(1).default(250_000),
+    maxToolCalls: z.number().int().min(1).default(500),
+    maxIterations: z.number().int().min(1).default(120),
+    maxConcurrentWorkers: z.number().int().min(1).max(32).default(4),
+  }).default({}),
 });
 
 const AdvisorSchema = z.object({
@@ -237,7 +244,7 @@ export interface ResolvedConfig {
     remoteHosts: RemoteHostConfig[];
   };
   session: { dbPath: string };
-  agent: { maxIterations?: number; maxConcurrency: number; subagentMaxConcurrency: number };
+  agent: { maxIterations?: number; maxConcurrency: number; subagentMaxConcurrency: number; taskBudget: { maxDurationMs: number; maxTokens: number; maxToolCalls: number; maxIterations: number; maxConcurrentWorkers: number } };
   advisor: {
     enabled: boolean;
     modelId?: string;
@@ -505,6 +512,7 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
         ...(value.agent.maxIterations !== undefined ? { maxIterations: value.agent.maxIterations } : {}),
         maxConcurrency: value.agent.maxConcurrency,
         subagentMaxConcurrency: value.agent.subagentMaxConcurrency,
+        taskBudget: value.agent.taskBudget,
       },
       advisor: value.advisor,
       memory: {

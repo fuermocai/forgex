@@ -40,6 +40,7 @@ import { ToolDispatcher } from '../runtime/tool-dispatcher.js';
 import type { SessionStore } from '../session/session-store.js';
 import type { MemoryManager } from '../memory/memory-manager.js';
 import type { EvidenceStore } from '../context/evidence-store.js';
+import type { BudgetLedger } from '../runtime/budget-ledger.js';
 
 const MEMORY_CONTEXT_RULE = [
   '## 项目记忆边界',
@@ -94,6 +95,7 @@ export interface AgentOptions {
 
 export interface AgentRunOptions {
   signal?: AbortSignal;
+  budgetLedger?: BudgetLedger;
   /**
    * 本轮运行的严格工具白名单（v0.5.0 P3 加固）。
    * 让模型只能在这个工具集合里选择，不在集合里的工具连调用尝试都会被事前拒绝。
@@ -332,6 +334,7 @@ export class Agent {
         result = await this.loop.run(nextText, {
           signal,
           metrics,
+          ...(options.budgetLedger ? { budgetLedger: options.budgetLedger } : {}),
           allowedTools: options.allowedTools ?? this.defaultAllowedTools,
         });
         totalIterations += result.iterations;

@@ -1,5 +1,5 @@
 /** Task execution records are persisted as events in the shared JSONL log. */
-import { JsonlEventStore, CheckpointManager, type CheckpointRecord, SessionStore } from '@forgex/core';
+import { JsonlEventStore, CheckpointManager, type CheckpointRecord, type TaskBudgetSnapshot, SessionStore } from '@forgex/core';
 import { uuid } from '@forgex/shared';
 import type { ForgeRuntime } from '../runtime/create-runtime.js';
 
@@ -44,6 +44,16 @@ export class TaskRunStore {
   createCheckpointManager(): CheckpointManager { return new CheckpointManager(this.log); }
   loadCheckpoint(planId: string): CheckpointRecord | null { return this.createCheckpointManager().load(planId); }
   saveCheckpoint(record: CheckpointRecord): void { this.createCheckpointManager().save(record); }
+
+  saveBudgetSnapshot(runId: string, snapshot: TaskBudgetSnapshot): void {
+    this.log.append('task.budget.snapshot', { run_id: runId, snapshot }, this.lastForRun(runId)?.id ?? null);
+  }
+
+  loadBudgetSnapshot(runId: string): TaskBudgetSnapshot | null {
+    const event = this.log.readAll().findLast((item) => item.type === 'task.budget.snapshot' && item.data.run_id === runId);
+    if (!event?.data.snapshot || typeof event.data.snapshot !== 'object') return null;
+    return event.data.snapshot as TaskBudgetSnapshot;
+  }
 
   static fromRuntime(runtime: ForgeRuntime): TaskRunStore { return new TaskRunStore(runtime.config.session.dbPath); }
 
