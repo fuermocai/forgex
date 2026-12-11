@@ -193,6 +193,8 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
   const counter = useRef(0);
   const controllerRef = useRef<AbortController | null>(null);
   const streamingRef = useRef('');
+  /** 流式输出节流定时器：控制 setStreaming 调用频率，避免 Ink 频繁重绘导致闪烁 */
+  const streamingThrottleTimer = useRef<NodeJS.Timeout | null>(null);
   const editedThisTurnRef = useRef(false);
   const workspace = runtime.settings.workspaceRoots[0] ?? process.cwd();
 
@@ -252,15 +254,28 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
             push('notice', `Worker ${event.workerId}: ${event.progress}${usage}`);
           }
           break;
-        case 'assistant:delta':
+        case 'assistant:delta': {
           streamingRef.current += event.text;
-          setStreaming(streamingRef.current);
+          // 节流：最多每 50ms 更新一次 UI，避免每个 delta 都触发全组件重渲染导致闪烁
+          if (!streamingThrottleTimer.current) {
+            streamingThrottleTimer.current = setTimeout(() => {
+              setStreaming(streamingRef.current);
+              streamingThrottleTimer.current = null;
+            }, 50);
+          }
           break;
-        case 'assistant:message':
+        }
+        case 'assistant:message': {
+          // 立即清理节流定时器并同步最终内容，避免尾部文本被节流延迟
+          if (streamingThrottleTimer.current) {
+            clearTimeout(streamingThrottleTimer.current);
+            streamingThrottleTimer.current = null;
+          }
           streamingRef.current = '';
           setStreaming('');
           if (event.text.trim().length > 0) push('assistant', event.text);
           break;
+        }
         case 'tool:start':
           setActiveTools((prev) => [
             ...prev,
@@ -298,6 +313,11 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
           setContextTokens(agent.contextTokens());
           break;
         case 'turn:end':
+          // 清理节流定时器，确保回合结束时状态同步
+          if (streamingThrottleTimer.current) {
+            clearTimeout(streamingThrottleTimer.current);
+            streamingThrottleTimer.current = null;
+          }
           if (streamingRef.current.trim().length > 0) push('assistant', streamingRef.current);
           streamingRef.current = '';
           setStreaming('');
@@ -329,6 +349,11 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
     return () => {
       offEvent();
       offApproval();
+      // 组件卸载时清理流式输出节流定时器
+      if (streamingThrottleTimer.current) {
+        clearTimeout(streamingThrottleTimer.current);
+        streamingThrottleTimer.current = null;
+      }
     };
   }, [agent, bridge, push, runtime]);
 
@@ -566,6 +591,11 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
           push('error', `代码审查失败：${err instanceof Error ? err.message : String(err)}`);
         })
         .finally(() => {
+          // 清理节流定时器
+          if (streamingThrottleTimer.current) {
+            clearTimeout(streamingThrottleTimer.current);
+            streamingThrottleTimer.current = null;
+          }
           if (streamingRef.current.trim().length > 0) push('assistant', streamingRef.current);
           streamingRef.current = '';
           setStreaming('');
@@ -874,6 +904,11 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
         push('error', err instanceof Error ? err.message : String(err));
       })
       .finally(() => {
+        // 清理节流定时器
+        if (streamingThrottleTimer.current) {
+          clearTimeout(streamingThrottleTimer.current);
+          streamingThrottleTimer.current = null;
+        }
         if (streamingRef.current.trim().length > 0) push('assistant', streamingRef.current);
         streamingRef.current = '';
         setStreaming('');
