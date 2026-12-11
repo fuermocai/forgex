@@ -52,11 +52,12 @@ const manifest = {
   bin: {
     forgex: 'main.js',
   },
-  files: ['main.js', 'README.md'],
+  files: ['main.js', 'windows-srt-helper.js', 'windows-srt-policy.js', 'README.md'],
   engines: {
     node: '>=22.13.0',
   },
   dependencies: {
+    '@anthropic-ai/sandbox-runtime': '0.0.83',
     ink: '5.2.1',
     react: '18.3.1',
     ssh2: '^1.17.0',
@@ -88,6 +89,8 @@ const manifest = {
 await mkdir(outDir, { recursive: true });
 await writeFile(join(outDir, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
 await copyFile(join(root, 'apps/cli/README.md'), join(outDir, 'README.md'));
+await copyFile(join(root, 'apps/cli/dist/runtime/windows-srt-helper.js'), join(outDir, 'windows-srt-helper.js'));
+await copyFile(join(root, 'apps/cli/dist/runtime/windows-srt-policy.js'), join(outDir, 'windows-srt-policy.js'));
 
 if (existsSync(join(root, 'LICENSE'))) {
   await copyFile(join(root, 'LICENSE'), join(outDir, 'LICENSE'));

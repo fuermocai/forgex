@@ -8,6 +8,22 @@ TUI-first 的 Coding + DevOps Agent。用自然语言让 Agent 读代码、改�
 - Git（使用 `git_status` / `git_diff` 时需要）
 - 可选：ripgrep（`grep_search` 会优先使用；没有则回退到 Node 搜索）
 
+### Windows YOLO 命令隔离
+
+Windows 的 YOLO 模式 `run_command` 使用锁定版本 `@anthropic-ai/sandbox-runtime@0.0.83`。首次使用前，在管理员 PowerShell 中安装 SRT 沙箱：
+
+```powershell
+npx --yes @anthropic-ai/sandbox-runtime@0.0.83 windows-install --skip-profile-grant
+```
+
+安装完成后 ForgeX 会为每次 `run_command` 启动独立的 SRT helper；未安装、初始化失败或 Rust Executor 不可用时会拒绝执行。此接入目前只覆盖 `run_command`，Windows SRT 仍处于 Alpha 阶段。
+
+如需显式使用现有 WSL 2 + Bubblewrap 后端，可在 `forgex.config.json` 的 `security` 中设置 `"windowsSandboxBackend": "wsl-bubblewrap"`，或设置环境变量 `FORGEX_WINDOWS_SANDBOX_BACKEND=wsl-bubblewrap`。
+
+SRT 会保留授权工作区的 Windows ACL 写入授权，供后续会话复用。授权范围是 ForgeX 配置中的工作区根目录；停止使用某个工作区前，应按 SRT 的 `srt-win acl forget <workspace>` 流程撤销其保留授权。避免在共享机器上授权不应被其他 SRT 会话读取的目录。
+
+由于这些保留授权允许其他 SRT 会话读取已授权根目录，Windows 默认 SRT 模式暂不注册 `delegate_task`，避免子 Agent 的独立 worktree 被同机其他子 Agent 读取。需要 Multi-Agent 时显式切换到 `wsl-bubblewrap` 后端。
+
 ## 安装
 
 ```bash

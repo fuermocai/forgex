@@ -554,6 +554,22 @@ fn kill_tree(child: &mut Child) {
 mod tests {
     use super::*;
 
+    fn rustc_binary() -> String {
+        let output = Command::new("rustup")
+            .args(["which", "rustc"])
+            .output()
+            .expect("rustup must be available in the Rust test environment");
+        assert!(
+            output.status.success(),
+            "rustup which rustc failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout)
+            .expect("rustup path must be UTF-8")
+            .trim()
+            .to_string()
+    }
+
     fn spec(program: &str, args: &[&str], timeout_ms: u64) -> ExecSpec {
         ExecSpec {
             program: program.to_string(),
@@ -570,7 +586,7 @@ mod tests {
 
     #[test]
     fn runs_rustc_version() {
-        let result = execute(&spec("rustc", &["--version"], 10_000));
+        let result = execute(&spec(&rustc_binary(), &["--version"], 10_000));
         assert!(result.spawn_error.is_none(), "spawn error: {:?}", result.spawn_error);
         assert_eq!(result.code, Some(0));
         assert!(result.stdout.to_lowercase().contains("rustc"));
@@ -613,7 +629,7 @@ mod tests {
     #[test]
     fn caller_token_mismatch_denied() {
         std::env::set_var("FORGEX_EXECUTOR_TOKEN", "expected-token-xyz");
-        let mut s = spec("rustc", &["--version"], 5_000);
+        let mut s = spec(&rustc_binary(), &["--version"], 5_000);
         s.caller_token = Some("wrong-token".to_string());
         let result = execute(&s);
         assert!(result.spawn_error.is_some());
@@ -624,7 +640,7 @@ mod tests {
     #[test]
     fn caller_token_match_allowed() {
         std::env::set_var("FORGEX_EXECUTOR_TOKEN", "expected-token-xyz");
-        let mut s = spec("rustc", &["--version"], 10_000);
+        let mut s = spec(&rustc_binary(), &["--version"], 10_000);
         s.caller_token = Some("expected-token-xyz".to_string());
         let result = execute(&s);
         assert!(result.spawn_error.is_none());
@@ -634,7 +650,7 @@ mod tests {
 
     #[test]
     fn cwd_out_of_whitelist_denied() {
-        let mut s = spec("rustc", &["--version"], 10_000);
+        let mut s = spec(&rustc_binary(), &["--version"], 10_000);
         s.cwd = Some(PathBuf::from("/etc"));
         s.allowed_cwd_roots = vec![PathBuf::from("/tmp")];
         let result = execute(&s);
@@ -644,7 +660,7 @@ mod tests {
 
     #[test]
     fn cwd_in_whitelist_allowed() {
-        let mut s = spec("rustc", &["--version"], 10_000);
+        let mut s = spec(&rustc_binary(), &["--version"], 10_000);
         s.cwd = Some(std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
         // 允许当前目录本身（子路径也算）
         let parent = s.cwd.as_ref().unwrap().clone();

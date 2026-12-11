@@ -49,7 +49,7 @@ export interface OsSandboxProviderOptions {
   runner?: SandboxRunner;
   /** Rust 执行器路径；未提供时按 workspaceRoot 自动解析 */
   executorBinary?: string | null;
-  /** 工作区根（用于解析 .forgex/bin/forgex-executor） */
+  /** 工作区根（用于解析 ForgeX 源码树中的 Cargo 执行器产物） */
   workspaceRoot?: string;
   callerToken?: string;
   allowedCwdRoots?: readonly string[];

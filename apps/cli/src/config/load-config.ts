@@ -78,6 +78,7 @@ const RemoteHostSchema = z.object({
 
 const SecuritySchema = z.object({
   mode: z.enum(['readonly', 'standard', 'trusted', 'yolo']).default('standard'),
+  windowsSandboxBackend: z.enum(['srt', 'wsl-bubblewrap']).default('srt'),
   toolPolicies: z.record(z.enum(['allow', 'ask', 'deny'])).default({}),
   workspaceRoots: z.array(z.string().min(1)).min(1).default(['.']),
   writableRoots: z.array(z.string().min(1)).optional(),
@@ -222,6 +223,7 @@ export interface ResolvedConfig {
   modelRoles: Partial<Record<ModelRole, string>>;
   security: {
     mode: 'readonly' | 'standard' | 'trusted' | 'yolo';
+    windowsSandboxBackend: 'srt' | 'wsl-bubblewrap';
     toolPolicies: Record<string, 'allow' | 'ask' | 'deny'>;
     workspaceRoots: string[];
     writableRoots: string[];
@@ -486,6 +488,7 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
       modelRoles,
       security: {
         mode: value.security.mode,
+        windowsSandboxBackend: value.security.windowsSandboxBackend,
         toolPolicies: value.security.toolPolicies,
         workspaceRoots,
         writableRoots,
@@ -597,6 +600,7 @@ function readEnvConfig(env: NodeJS.ProcessEnv): Record<string, unknown> {
   if (env.FORGEX_STREAM !== undefined) model.stream = env.FORGEX_STREAM !== '0' && env.FORGEX_STREAM !== 'false';
 
   if (env.FORGEX_PERMISSION_MODE) security.mode = env.FORGEX_PERMISSION_MODE;
+  if (env.FORGEX_WINDOWS_SANDBOX_BACKEND) security.windowsSandboxBackend = env.FORGEX_WINDOWS_SANDBOX_BACKEND;
   if (env.FORGEX_WORKSPACE) security.workspaceRoots = [env.FORGEX_WORKSPACE];
   if (env.FORGEX_ALLOWED_PROGRAMS) {
     security.allowedPrograms = env.FORGEX_ALLOWED_PROGRAMS.split(',')

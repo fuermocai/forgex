@@ -11,9 +11,13 @@
  *  - Rust 侧 `env_clear` 后只注入这些变量。
  */
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, realpathSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { ForgeError } from '@forgex/shared';
+
+const MODULE_DIRECTORY = dirname(fileURLToPath(import.meta.url));
 
 export interface ExecutorSpec {
   program: string;
@@ -45,16 +49,119 @@ const MAX_PROTOCOL_BYTES = 1024 * 1024;
 
 /**
  * 查找可用的 Rust 执行器。
- * 优先 FORGEX_EXECUTOR；其次工作区内的 .forgex/bin/forgex-executor。
- * 找不到返回 null，调用方降级到 Node 执行器。
+ * 优先显式配置，其次 ForgeX 安装目录、用户/系统安装目录，最后是 ForgeX 源码树内的 Cargo 产物。
+ * 不从当前项目的 `.forgex/bin` 加载可执行文件。
  */
 export function resolveExecutorBinary(workspaceRoot: string, env: NodeJS.ProcessEnv = process.env): string | null {
   const explicit = env.FORGEX_EXECUTOR;
   if (explicit) return existsSync(explicit) ? explicit : null;
 
   const name = process.platform === 'win32' ? 'forgex-executor.exe' : 'forgex-executor';
-  const candidate = join(workspaceRoot, '.forgex', 'bin', name);
-  return existsSync(candidate) ? candidate : null;
+  const home = env.HOME || env.USERPROFILE || homedir();
+  const candidates = [
+    join(MODULE_DIRECTORY, 'bin', name),
+    join(MODULE_DIRECTORY, '..', 'bin', name),
+    join(MODULE_DIRECTORY, '..', '..', 'bin', name),
+    join(home, '.forgex', 'bin', name),
+    ...(process.platform === 'win32'
+      ? [
+          ...(env.ProgramFiles ? [join(env.ProgramFiles, 'ForgeX', 'bin', name)] : []),
+          ...(env.ProgramData ? [join(env.ProgramData, 'ForgeX', 'bin', name)] : []),
+        ]
+      : [join(home, '.local', 'bin', name), join('/usr/local/bin', name), join('/usr/bin', name)]),
+    ...trustedPathCandidates(name, env.PATH),
+  ];
+
+  for (const candidate of candidates) {
+    if (isTrustedExecutorFile(candidate)) return candidate;
+  }
+
+  for (const candidate of cargoBuildCandidates(workspaceRoot, name)) {
+    if (isTrustedExecutorFile(candidate) || isWindowsDevelopmentCargoArtifact(candidate, workspaceRoot)) {
+      return candidate;
+    }
+  }
+
+  return null;
+}
+
+function trustedPathCandidates(name: string, pathValue: string | undefined): string[] {
+  if (!pathValue) return [];
+  return pathValue
+    .split(delimiter)
+    .filter((directory) => isAbsolute(directory) && isTrustedExecutorDirectory(directory))
+    .map((directory) => join(directory, name));
+}
+
+function cargoBuildCandidates(workspaceRoot: string, name: string): string[] {
+  if (!existsSync(join(workspaceRoot, 'crates', 'executor', 'Cargo.toml'))) return [];
+
+  return [
+    join(workspaceRoot, 'target', 'release', name),
+    join(workspaceRoot, 'target', 'debug', name),
+    join(workspaceRoot, 'crates', 'executor', 'target', 'release', name),
+    join(workspaceRoot, 'crates', 'executor', 'target', 'debug', name),
+  ];
+}
+
+function isWindowsDevelopmentCargoArtifact(candidate: string, workspaceRoot: string): boolean {
+  if (process.platform !== 'win32') return false;
+
+  try {
+    const realCandidate = realpathSync(candidate);
+    const relativePath = relative(resolve(workspaceRoot), realCandidate);
+    return (
+      existsSync(join(workspaceRoot, 'crates', 'executor', 'Cargo.toml')) &&
+      !relativePath.startsWith('..') &&
+      !isAbsolute(relativePath) &&
+      statSync(realCandidate).isFile()
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isTrustedExecutorFile(candidate: string): boolean {
+  try {
+    const realPath = realpathSync(candidate);
+    const file = statSync(realPath);
+    if (!file.isFile() || !isTrustedExecutorDirectory(dirname(realPath))) return false;
+
+    if (process.platform === 'win32') return true;
+    const currentUserId = typeof process.getuid === 'function' ? process.getuid() : null;
+    const ownedByTrustedUser = file.uid === 0 || (currentUserId !== null && file.uid === currentUserId);
+    return ownedByTrustedUser && (file.mode & 0o022) === 0;
+  } catch {
+    return false;
+  }
+}
+
+function isTrustedExecutorDirectory(directory: string): boolean {
+  try {
+    const realPath = realpathSync(directory);
+    const info = statSync(realPath);
+    if (!info.isDirectory()) return false;
+    if (process.platform === 'win32') return isTrustedWindowsInstallPath(realPath);
+
+    const currentUserId = typeof process.getuid === 'function' ? process.getuid() : null;
+    const ownedByTrustedUser = info.uid === 0 || (currentUserId !== null && info.uid === currentUserId);
+    return ownedByTrustedUser && (info.mode & 0o022) === 0;
+  } catch {
+    return false;
+  }
+}
+
+function isTrustedWindowsInstallPath(path: string): boolean {
+  const normalizedPath = resolve(path).toLowerCase();
+  const trustedRoots = [
+    MODULE_DIRECTORY,
+    homedir(),
+    process.env.ProgramFiles,
+    process.env['ProgramFiles(x86)'],
+    process.env.ProgramData,
+  ].filter((root): root is string => Boolean(root)).map((root) => resolve(root).toLowerCase());
+
+  return trustedRoots.some((root) => normalizedPath === root || normalizedPath.startsWith(`${root}${sep}`));
 }
 
 export function runViaExecutor(

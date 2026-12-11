@@ -41,7 +41,11 @@ export interface SubagentManagerOptions {
   logger: Logger;
   onEvent?: (event: AgentEvent) => void;
   extensions?: ReadonlyArray<ForgeExtension>;
-  createIsolatedExecutor?: (workspaceRoot: string, protectedPaths?: PolicySettings['protectedPaths']) => RunCommandToolOptions['executeIsolated'];
+  createIsolatedExecutor?: (
+    workspaceRoot: string,
+    protectedPaths?: PolicySettings['protectedPaths'],
+    windowsBackend?: ResolvedConfig['security']['windowsSandboxBackend'],
+  ) => RunCommandToolOptions['executeIsolated'];
 }
 
 export type WorkerStatus = 'queued' | 'starting' | 'running' | 'cancelling' | 'completed' | 'failed' | 'cancelled';
@@ -314,7 +318,17 @@ export class SubagentManager {
       const registry = new ToolRegistry(createBuiltinTools({
         remoteHosts: settings.remoteHosts,
         languageServers: this.options.config.tools.languageServers,
-        ...(this.options.createIsolatedExecutor ? { runCommand: { executeIsolated: this.options.createIsolatedExecutor(worktree.path, settings.protectedPaths) } } : {}),
+        ...(this.options.createIsolatedExecutor
+          ? {
+              runCommand: {
+                executeIsolated: this.options.createIsolatedExecutor(
+                  worktree.path,
+                  settings.protectedPaths,
+                  this.options.config.security.windowsSandboxBackend,
+                ),
+              },
+            }
+          : {}),
       }));
       const agent = new Agent({
         provider: this.options.getProvider(),

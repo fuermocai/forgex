@@ -19,6 +19,7 @@ import {
 import { BrowserSessionManager, CodeExecutionSessionManager, DapSessionManager, ToolRegistry, createBuiltinTools } from '@forgex/tools';
 import { Advisor, Agent, EvidenceStore, MemoryManager, SessionStore, type AdvisorStage, type ForgeExtension } from '@forgex/core';
 import { createIsolatedCommandExecutor } from './isolated-command.js';
+import { isWindowsSrtBackend } from './sandbox-backend.js';
 import type { LoadedConfig, ResolvedConfig } from '../config/load-config.js';
 import { SubagentManager } from './subagent-manager.js';
 
@@ -80,7 +81,11 @@ export function createRuntime(options: CreateRuntimeOptions): ForgeRuntime {
     protectedPaths: settings.protectedPaths,
   });
   const workspaceCwd = settings.workspaceRoots[0] ?? cwd;
-  const executeIsolated = createIsolatedCommandExecutor(workspaceCwd, settings.protectedPaths);
+  const executeIsolated = createIsolatedCommandExecutor(
+    workspaceCwd,
+    settings.protectedPaths,
+    config.security.windowsSandboxBackend,
+  );
 
   // 主 JSONL 事件流同时保存会话与审计事件。
   const store = new SessionStore(config.session.dbPath);
@@ -163,8 +168,10 @@ export function createRuntime(options: CreateRuntimeOptions): ForgeRuntime {
     logger,
     onEvent: (event) => agent.events.emit(event),
     ...(options.extensions ? { extensions: options.extensions } : {}),
-    createIsolatedExecutor: createIsolatedCommandExecutor,
+    createIsolatedExecutor: (root, protectedPaths) =>
+      createIsolatedCommandExecutor(root, protectedPaths, config.security.windowsSandboxBackend),
   });
+  const subagentDelegationEnabled = !isWindowsSrtBackend(process.platform, config.security.windowsSandboxBackend);
   // v0.2.0：根据 PolicySettings.remoteHosts 条件注册 ssh_inspect
   const registry = new ToolRegistry(createBuiltinTools({
     remoteHosts: settings.remoteHosts,
@@ -172,7 +179,7 @@ export function createRuntime(options: CreateRuntimeOptions): ForgeRuntime {
     ...(codeExecution && codeSessions ? { codeExecution, codeSessionManager: codeSessions } : {}),
     ...(dapSessions ? { debugAdapters: config.tools.debugAdapters, dapSessionManager: dapSessions } : {}),
     ...(browserConfig && browserSessions ? { browserAutomation: browserConfig, browserSessionManager: browserSessions } : {}),
-    delegateTask: subagents.execute,
+    ...(subagentDelegationEnabled ? { delegateTask: subagents.execute } : {}),
     ...(memory ? { memoryTools: memory } : {}),
     runCommand: { executeIsolated },
   }));

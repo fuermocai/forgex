@@ -31,6 +31,7 @@ describe('loadConfig', () => {
     expect(loaded.config.model.baseUrl).toBe('http://127.0.0.1:8000/v1');
     expect(loaded.config.model.model).toBe('local-model');
     expect(loaded.config.security.mode).toBe('standard');
+    expect(loaded.config.security.windowsSandboxBackend).toBe('srt');
     expect(loaded.config.security.workspaceRoots).toEqual([resolve(dir)]);
     expect(loaded.config.session.dbPath).toBe(resolve(dir, '.forgex', 'events.jsonl'));
     expect(loaded.config.security.auditLogPath).toBe(resolve(dir, '.forgex', 'audit.jsonl'));
@@ -40,6 +41,15 @@ describe('loadConfig', () => {
     expect(loaded.config.memory.enabled).toBe(true);
     expect(loaded.config.memory.autoRecall).toBe(true);
     expect(loaded.config.memory.autoSave).toBe(false);
+  });
+
+  it('allows selecting WSL Bubblewrap as the Windows sandbox backend', async () => {
+    await writeFile(join(dir, 'forgex.config.json'), JSON.stringify({
+      security: { windowsSandboxBackend: 'wsl-bubblewrap' },
+    }), 'utf8');
+
+    const loaded = loadConfig({ cwd: dir, env: {}, skipGlobal: true, skipCredentials: true, logger: silent });
+    expect(loaded.config.security.windowsSandboxBackend).toBe('wsl-bubblewrap');
   });
 
   it('解析 Advisor 模型、检查阶段与运行上限，并拒绝未知模型', async () => {
