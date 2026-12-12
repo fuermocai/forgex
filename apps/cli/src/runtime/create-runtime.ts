@@ -17,7 +17,7 @@ import {
   type ApprovalHandler,
 } from '@forgex/security';
 import { BrowserSessionManager, CodeExecutionSessionManager, DapSessionManager, ToolRegistry, createBuiltinTools } from '@forgex/tools';
-import { Advisor, Agent, EvidenceStore, MemoryManager, SessionStore, type AdvisorStage, type ForgeExtension } from '@forgex/core';
+import { Advisor, Agent, EvidenceStore, MemoryManager, SessionStore, ToolDispatcher, type AdvisorStage, type ForgeExtension } from '@forgex/core';
 import { createIsolatedCommandExecutor } from './isolated-command.js';
 import { isWindowsSrtBackend } from './sandbox-backend.js';
 import type { LoadedConfig, ResolvedConfig } from '../config/load-config.js';
@@ -36,6 +36,14 @@ export interface CreateRuntimeOptions {
 
 export interface ForgeRuntime {
   agent: Agent;
+  /**
+   * 质量门禁用调度器：只注册 run_command，且该实例允许在 yolo 下走非沙箱执行器。
+   * 门禁运行的是项目 package.json 里的脚本（确定性、非模型生成），与模型任意命令
+   * 的可信级别不同；Windows SRT 严格沙箱会拒绝回环网络、WMI 与临时目录写入，
+   * 使 `pnpm test` 必然失败。策略、审批、审计链路保持不变，模型侧 run_command
+   * 仍强制 OS 沙箱（两个注册表互不相通，模型无法调用这个实例）。
+   */
+  gateDispatcher: ToolDispatcher;
   /** 直连模型的 provider（TaskPlanGenerator 用它纯 JSON 生成计划，不经过 AgentLoop/ToolDispatcher） */
   provider: ModelProvider;
   /** Role aware provider router used by the primary Agent. */
@@ -200,14 +208,31 @@ export function createRuntime(options: CreateRuntimeOptions): ForgeRuntime {
     cwd: workspaceCwd,
     ...(config.agent.maxIterations !== undefined ? { maxIterations: config.agent.maxIterations } : {}),
     maxConcurrency: config.agent.maxConcurrency,
-    defaultTaskBudget: config.agent.taskBudget,
+    ...(config.agent.taskBudget ? { defaultTaskBudget: config.agent.taskBudget } : {}),
     logger,
     ...(options.sessionId ? { sessionId: options.sessionId } : {}),
     ...(options.extensions ? { extensions: options.extensions } : {}),
   });
 
+  // 质量门禁专用调度器（见 ForgeRuntime.gateDispatcher 注释）：独立注册表，
+  // 模型看不到也调不到；策略判定、审批与审计复用同一批协作者。
+  const gateRegistry = new ToolRegistry(
+    createBuiltinTools({ runCommand: { allowUnisolatedExecution: true } }),
+  );
+  const gateDispatcher = new ToolDispatcher({
+    registry: gateRegistry,
+    settings,
+    workspace,
+    approvals,
+    audit,
+    events: agent.events,
+    cwd: workspaceCwd,
+    logger,
+  });
+
   return {
     agent,
+    gateDispatcher,
     provider,
     modelRouter,
     workers: subagents,

@@ -78,6 +78,100 @@ export function registerShellIpcHandlers(owner: BrowserWindow, runtime: DesktopR
     runtime.cancelTurn();
   };
 
+  const startTask = (event: IpcMainInvokeEvent, input: unknown) => {
+    assertTrustedSender(event, owner);
+    if (!isRecord(input) || typeof input.prompt !== 'string') throw new Error('任务参数无效');
+    if (input.prompt.length > 100_000) throw new Error('任务描述超出长度限制');
+    let options: {
+      planOnly?: boolean;
+      workflowId?: string;
+      worktree?: boolean;
+      requirements?: boolean;
+      repair?: boolean;
+      budget?: 'default' | 'standard' | 'extended';
+    } | undefined;
+    if (input.options !== undefined) {
+      if (!isRecord(input.options)) throw new Error('任务选项无效');
+      const value = input.options;
+      if (value.planOnly !== undefined && typeof value.planOnly !== 'boolean') throw new Error('仅生成计划选项无效');
+      if (value.workflowId !== undefined && (typeof value.workflowId !== 'string' || value.workflowId.length > 100)) throw new Error('工作流 ID 无效');
+      if (value.worktree !== undefined && typeof value.worktree !== 'boolean') throw new Error('worktree 选项无效');
+      if (value.requirements !== undefined && typeof value.requirements !== 'boolean') throw new Error('需求跟踪选项无效');
+      if (value.repair !== undefined && typeof value.repair !== 'boolean') throw new Error('门禁修复选项无效');
+      if (value.budget !== undefined && !['default', 'standard', 'extended'].includes(String(value.budget))) throw new Error('预算选项无效');
+      options = {
+        ...(typeof value.planOnly === 'boolean' ? { planOnly: value.planOnly } : {}),
+        ...(typeof value.workflowId === 'string' ? { workflowId: value.workflowId } : {}),
+        ...(typeof value.worktree === 'boolean' ? { worktree: value.worktree } : {}),
+        ...(typeof value.requirements === 'boolean' ? { requirements: value.requirements } : {}),
+        ...(typeof value.repair === 'boolean' ? { repair: value.repair } : {}),
+        ...(typeof value.budget === 'string' ? { budget: value.budget as 'default' | 'standard' | 'extended' } : {}),
+      };
+    }
+    runtime.startTask({ prompt: input.prompt, ...(options ? { options } : {}) });
+  };
+
+  const cancelTask = (event: IpcMainInvokeEvent) => {
+    assertTrustedSender(event, owner);
+    runtime.cancelTask();
+  };
+
+  const resolveTaskPlan = (event: IpcMainInvokeEvent, decision: unknown) => {
+    assertTrustedSender(event, owner);
+    if (decision !== 'approve' && decision !== 'reject') throw new Error('计划审批决定无效');
+    runtime.resolveTaskPlan(decision);
+  };
+
+  const listTasks = (event: IpcMainInvokeEvent) => {
+    assertTrustedSender(event, owner);
+    return runtime.listTasks();
+  };
+
+  const taskDetail = (event: IpcMainInvokeEvent, runId: unknown) => {
+    assertTrustedSender(event, owner);
+    if (typeof runId !== 'string' || runId.length > 120) throw new Error('任务 ID 无效');
+    return runtime.getTaskDetail(runId);
+  };
+
+  const resumeTask = (event: IpcMainInvokeEvent, input: unknown) => {
+    assertTrustedSender(event, owner);
+    if (!isRecord(input) || typeof input.runId !== 'string' || input.runId.length > 120
+      || (input.resetBudget !== undefined && typeof input.resetBudget !== 'boolean')) throw new Error('恢复任务参数无效');
+    return runtime.resumeTask({ runId: input.runId, resetBudget: input.resetBudget === true });
+  };
+
+  const reconcileTask = (event: IpcMainInvokeEvent, input: unknown) => {
+    assertTrustedSender(event, owner);
+    if (!isRecord(input) || typeof input.runId !== 'string' || typeof input.stepId !== 'string'
+      || input.runId.length > 120 || input.stepId.length > 120
+      || !['confirm_done', 'confirm_retry', 'block'].includes(String(input.decision))
+      || (input.note !== undefined && typeof input.note !== 'string')) throw new Error('任务核对参数无效');
+    return runtime.reconcileTask({
+      runId: input.runId,
+      stepId: input.stepId,
+      decision: input.decision as 'confirm_done' | 'confirm_retry' | 'block',
+      ...(typeof input.note === 'string' ? { note: input.note } : {}),
+    });
+  };
+
+  const taskDiff = (event: IpcMainInvokeEvent, runId: unknown) => {
+    assertTrustedSender(event, owner);
+    if (typeof runId !== 'string' || runId.length > 120) throw new Error('任务 ID 无效');
+    return runtime.getTaskDiff(runId);
+  };
+
+  const cleanTask = (event: IpcMainInvokeEvent, input: unknown) => {
+    assertTrustedSender(event, owner);
+    if (!isRecord(input) || typeof input.runId !== 'string' || input.runId.length > 120
+      || typeof input.force !== 'boolean') throw new Error('worktree 清理参数无效');
+    return runtime.cleanTaskWorktree({ runId: input.runId, force: input.force });
+  };
+
+  const workflows = (event: IpcMainInvokeEvent) => {
+    assertTrustedSender(event, owner);
+    return runtime.listWorkflows();
+  };
+
   const listSessions = (event: IpcMainInvokeEvent) => {
     assertTrustedSender(event, owner);
     return runtime.listSessions();
@@ -199,6 +293,16 @@ export function registerShellIpcHandlers(owner: BrowserWindow, runtime: DesktopR
   ipcMain.handle(IPC_CHANNELS.startSession, startSession);
   ipcMain.handle(IPC_CHANNELS.sendMessage, sendMessage);
   ipcMain.handle(IPC_CHANNELS.cancelTurn, cancelTurn);
+  ipcMain.handle(IPC_CHANNELS.startTask, startTask);
+  ipcMain.handle(IPC_CHANNELS.cancelTask, cancelTask);
+  ipcMain.handle(IPC_CHANNELS.resolveTaskPlan, resolveTaskPlan);
+  ipcMain.handle(IPC_CHANNELS.listTasks, listTasks);
+  ipcMain.handle(IPC_CHANNELS.taskDetail, taskDetail);
+  ipcMain.handle(IPC_CHANNELS.resumeTask, resumeTask);
+  ipcMain.handle(IPC_CHANNELS.reconcileTask, reconcileTask);
+  ipcMain.handle(IPC_CHANNELS.taskDiff, taskDiff);
+  ipcMain.handle(IPC_CHANNELS.cleanTask, cleanTask);
+  ipcMain.handle(IPC_CHANNELS.workflows, workflows);
   ipcMain.handle(IPC_CHANNELS.listSessions, listSessions);
   ipcMain.handle(IPC_CHANNELS.sessionMessages, sessionMessages);
   ipcMain.handle(IPC_CHANNELS.renameSession, renameSession);
@@ -214,7 +318,10 @@ export function registerShellIpcHandlers(owner: BrowserWindow, runtime: DesktopR
   return () => {
     for (const channel of sshHandlers.keys()) ipcMain.removeHandler(channel);
     for (const channel of [IPC_CHANNELS.appState, IPC_CHANNELS.recentProjects, IPC_CHANNELS.selectProject, IPC_CHANNELS.connectModel,
-      IPC_CHANNELS.startSession, IPC_CHANNELS.sendMessage, IPC_CHANNELS.cancelTurn, IPC_CHANNELS.listSessions,
+      IPC_CHANNELS.startSession, IPC_CHANNELS.sendMessage, IPC_CHANNELS.cancelTurn, IPC_CHANNELS.startTask,
+      IPC_CHANNELS.cancelTask, IPC_CHANNELS.resolveTaskPlan, IPC_CHANNELS.listTasks, IPC_CHANNELS.taskDetail,
+      IPC_CHANNELS.resumeTask, IPC_CHANNELS.reconcileTask, IPC_CHANNELS.taskDiff, IPC_CHANNELS.cleanTask,
+      IPC_CHANNELS.workflows, IPC_CHANNELS.listSessions,
       IPC_CHANNELS.sessionMessages, IPC_CHANNELS.renameSession, IPC_CHANNELS.deleteSession,
       IPC_CHANNELS.resolveApproval, IPC_CHANNELS.openExternal, IPC_CHANNELS.gitStatus,
       IPC_CHANNELS.gitDiff, IPC_CHANNELS.gitStage, IPC_CHANNELS.gitUnstage, IPC_CHANNELS.gitCommit]) {

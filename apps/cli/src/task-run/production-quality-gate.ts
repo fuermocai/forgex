@@ -63,7 +63,10 @@ export class ProductionQualityGate {
    * 不传时全部走自动探测，行为与原门禁一致。
    */
   constructor(runtime: ForgeRuntime, config?: VerificationConfig) {
-    this.dispatcher = runtime.agent.dispatcher;
+    // 优先使用门禁专用调度器：它只注册 run_command，且允许在 yolo 下不加 OS 沙箱。
+    // 门禁执行的是项目自身脚本，严格沙箱（断网、拒绝 WMI、只允许写工作区）会让
+    // `pnpm test` 这类命令必然失败，把"代码有问题"误报成"门禁失败"。
+    this.dispatcher = runtime.gateDispatcher ?? runtime.agent.dispatcher;
     this.config = config ?? runtime.config?.verification;
   }
 
@@ -134,8 +137,7 @@ export class ProductionQualityGate {
       exitCode = typeof d.code === 'number' ? d.code : typeof d.exitCode === 'number' ? d.exitCode : null;
       truncated = typeof d.truncated === 'boolean' ? d.truncated : Boolean(result.truncated);
       if (exitCode !== 0) {
-        const out = typeof d.stdout === 'string' ? d.stdout : typeof d.stderr === 'string' ? d.stderr : typeof d.output === 'string' ? d.output : '';
-        failureSummary = out.split('\n').filter((l) => l.trim().length > 0).slice(-8).join('\n').slice(0, 500);
+        failureSummary = pickFailureSummary(d);
       }
     } else if (!result.ok) {
       failureSummary = result.error?.message ?? '工具调用被拒绝或失败';
@@ -154,4 +156,34 @@ export class ProductionQualityGate {
       ...(result.error?.code ? { errorCode: result.error.code } : {}),
     };
   }
+}
+
+/**
+ * 提取失败摘要。
+ *
+ * 必须回退到 stderr：旧实现只在 stdout 不是字符串时才看 stderr，而 stdout 为空
+ * 字符串时仍然“是字符串”，于是 pnpm/沙箱在启动阶段崩溃（错误只写 stderr）时，
+ * 门禁只能显示“退出码 1、失败摘要: 无”，无法定位问题。
+ *
+ * 取行策略：stdout 通常是构建/测试自身的输出，结论在尾部；stderr 多为启动
+ * 阶段的崩溃栈，关键错误在头部。PowerShell 会把子进程错误序列化成 CLIXML，
+ * 这里丢弃 XML 行，避免摘要被序列化噪音占满。
+ */
+function pickFailureSummary(data: Record<string, unknown>): string | undefined {
+  const text = (value: unknown): string => (typeof value === 'string' ? value : '');
+  const stdout = text(data.stdout);
+  const stderr = text(data.stderr);
+  const source = stdout.trim().length > 0
+    ? stdout
+    : stderr.trim().length > 0
+      ? stderr
+      : text(data.output);
+  const lines = source
+    .split(/\r?\n/)
+    .map((line) => line.trimEnd())
+    .filter((line) => line.trim().length > 0)
+    .filter((line) => !line.startsWith('<') && !line.startsWith('#< CLIXML'));
+  if (lines.length === 0) return undefined;
+  const picked = stdout.trim().length > 0 ? lines.slice(-8) : lines.slice(0, 8);
+  return picked.join('\n').slice(0, 500);
 }

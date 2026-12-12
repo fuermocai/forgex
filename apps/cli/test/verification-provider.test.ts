@@ -59,6 +59,31 @@ const runGate = (runtime: ForgeRuntime, cwd: string, config?: VerificationConfig
     signal: new AbortController().signal,
   });
 
+describe('ProductionQualityGate dispatcher', () => {
+  it('优先使用 gateDispatcher（门禁专用、可非沙箱），不回落到模型侧调度器', async () => {
+    const dir = workspace({
+      'package.json': JSON.stringify({ scripts: { test: 'vitest run' } }),
+      'pnpm-lock.yaml': 'lockfileVersion: 9.0\n',
+    });
+    const { runtime, calls } = fakeRuntime();
+    let gateCalls = 0;
+    Object.assign(runtime, {
+      gateDispatcher: {
+        execute: async () => {
+          gateCalls += 1;
+          return { ok: true, data: { code: 0, stdout: '' }, executionState: 'completed' };
+        },
+      },
+    });
+
+    const result = await runGate(runtime, dir);
+
+    expect(gateCalls).toBe(1);
+    expect(calls).toHaveLength(0);
+    expect(result.verdict).toBe('passed');
+  });
+});
+
 describe('resolveVerificationStages', () => {
   it('Node.js：有 pnpm-lock 时使用 pnpm，并发现 test/typecheck/build 三个脚本', () => {
     const cwd = workspace({
@@ -205,6 +230,30 @@ describe('ProductionQualityGate 与 Provider 集成', () => {
     const decision = assessGateRepair(result, { enabled: true });
     expect(decision.eligible).toBe(true);
     expect(decision.failedStages.map((s) => s.name)).toEqual(['tests', 'typecheck']);
+  });
+
+  it('stdout 为空时失败摘要回退到 stderr（沙箱/启动阶段崩溃只剩 stderr）', async () => {
+    const cwd = workspace({ 'Cargo.toml': '[package]\nname = "demo"\n' });
+    const { runtime } = fakeRuntime(() => ({
+      ok: true,
+      data: {
+        code: 1,
+        stdout: '',
+        stderr: [
+          '#< CLIXML',
+          "Error: EPERM: operation not permitted, lstat 'C:\\Users\\demo\\AppData'",
+          '    at Object.realpathSync (node:fs)',
+          'Node.js v22.19.0',
+          '<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04">',
+        ].join('\r\n'),
+      },
+      executionState: 'completed',
+    }));
+    const result = await runGate(runtime, cwd);
+    expect(result.verdict).toBe('failed');
+    expect(result.stages[0]?.failure_summary).toContain('EPERM');
+    // CLIXML 序列化噪音不应占满摘要
+    expect(result.stages[0]?.failure_summary).not.toContain('<Objs');
   });
 
   it('自定义验收命令无论项目类型都会执行，program/args 原样传给 dispatcher', async () => {

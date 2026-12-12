@@ -83,6 +83,12 @@ export const DEFAULT_ENV_ALLOWLIST: readonly string[] = [
   'USER',
   'SystemRoot',
   'SYSTEMROOT',
+  // SystemDrive / windir 是 Windows 工具链定位系统目录的基础变量。缺失它们时，
+  // `pnpm test` 里带子进程的用例会稳定 rmdir EBUSY（实测 Rust 执行器路径），
+  // 补上即恢复；两者都不含敏感信息。
+  'SystemDrive',
+  'windir',
+  'WINDIR',
   'ComSpec',
   'PATHEXT',
   'TEMP',

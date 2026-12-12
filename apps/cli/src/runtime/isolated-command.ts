@@ -1,5 +1,6 @@
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { join, win32 } from 'node:path';
 import { OsSandboxProvider } from '@forgex/sandbox';
 import { resolveExecutorBinary, resolveLaunch, runViaExecutor, type ProcessResult, type ProcessSpec } from '@forgex/tools';
 import type { PolicySettings } from '@forgex/shared';
@@ -70,7 +71,7 @@ async function executeWindowsSrt(
       command: launch.command,
       args: launch.args,
       cwd: spec.cwd ?? workspaceRoot,
-      env: commandEnv,
+      env: withPackageManagerSandboxEnv(workspaceRoot, spec.program, commandEnv),
       windowsVerbatimArguments: launch.windowsVerbatimArguments,
     },
   };
@@ -108,4 +109,42 @@ async function executeWindowsSrt(
     aborted: signal?.aborted ?? false,
     durationMs: result.durationMs,
   };
+}
+
+/** 会读取临时目录的包管理器（pnpm/npm/yarn 及其 Windows shim）。 */
+const PACKAGE_MANAGER_PROGRAM = /^(?:pnpm|npm|yarn)(?:\.cmd|\.bat)?$/i;
+
+/**
+ * 为沙箱内的包管理器补齐运行环境。
+ *
+ * 1) TEMP/TMP 重定向到工作区：
+ *    pnpm 启动时会对 os.tmpdir() 做 realpathSync；Windows SRT 沙箱不允许读取
+ *    %USERPROFILE%\AppData，而 TEMP 默认指向 %LOCALAPPDATA%\Temp，于是 pnpm 在
+ *    产出任何 stdout 之前就以 EPERM 崩溃（退出码 1），门禁只能看到空输出。
+ *    工作区本身是 allowWrite，把临时目录放进去后启动路径不再触碰用户目录。
+ *    目录放在 node_modules 下：已被 .gitignore 忽略，不会污染 git status 或触发
+ *    脏工作区检查。
+ *
+ * 2) 关闭 pnpm 的 verify-deps-before-run：
+ *    沙箱内读不到 ~/.npmrc（其中可能含 registry token，不能放行），pnpm 会据此
+ *    判定依赖目录需要重建并尝试 pnpm install；沙箱网络被禁且无 TTY，必然中止。
+ *    关掉预检查后直接按现有 node_modules 执行脚本——这才是门禁需要的语义。
+ *    注意：pnpm 只读取 pnpm_config_* 前缀（不是 npm_config_*）。
+ *
+ * 仅对包管理器生效，其他命令保持原环境。
+ */
+function withPackageManagerSandboxEnv(
+  workspaceRoot: string,
+  program: string,
+  env: Record<string, string>,
+): Record<string, string> {
+  if (!PACKAGE_MANAGER_PROGRAM.test(win32.basename(program))) return env;
+  const tempDir = join(workspaceRoot, 'node_modules', '.forgex-sandbox-tmp');
+  try {
+    mkdirSync(tempDir, { recursive: true });
+  } catch {
+    // 创建失败时仍保留其余环境修正，让沙箱报出真实错误
+    return { ...env, pnpm_config_verify_deps_before_run: 'false' };
+  }
+  return { ...env, TEMP: tempDir, TMP: tempDir, pnpm_config_verify_deps_before_run: 'false' };
 }

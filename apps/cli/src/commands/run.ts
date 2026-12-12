@@ -53,7 +53,7 @@ import type { ApprovalHandler } from '@forgex/security';
 import { flagBool, flagString, type ParsedArgs } from '../args.js';
 import { loadConfig } from '../config/load-config.js';
 import { modelSetupHint } from '../config/setup-hint.js';
-import { createRuntime, type ForgeRuntime } from '../runtime/create-runtime.js';
+import { createRuntime, type CreateRuntimeOptions, type ForgeRuntime } from '../runtime/create-runtime.js';
 import { TaskPlanGenerator, TaskPlanGeneratorError } from '../task-run/task-plan-generator.js';
 import { getWorkflow } from '../task-run/workflow-catalog.js';
 import { createRequirementReport, type RequirementReport } from '../task-run/requirement-report.js';
@@ -61,7 +61,7 @@ import { ProductionQualityGate, type QGResult } from '../task-run/production-qua
 import { assessGateRepair, buildGateRepairPrompt, type GateRepairSummary } from '../task-run/gate-repair.js';
 import { TaskRunStore, type TaskRunStatus } from '../task-run/task-run-store.js';
 import { analyzeTaskRun, assertResumable, verifyWorktreeForResume } from '../task-run/recovery.js';
-import { UnifiedHarness, type HarnessSnapshot } from '../task-run/unified-harness.js';
+import { UnifiedHarness, type HarnessEvent, type HarnessSnapshot } from '../task-run/unified-harness.js';
 import {
   assertCleanRepo,
   createReviewWorktree,
@@ -69,7 +69,34 @@ import {
   type ReviewWorktreeRecord,
 } from '../task-run/review-worktree.js';
 
-export async function runCommand(args: ParsedArgs, options: { cwd: string }): Promise<number> {
+/**
+ * 未配置 taskBudget 时的等效"无预算"上限。任务模式仍需一个 ledger
+ * 用于持久化用量与恢复，因此用安全整数上限代替关闭。
+ */
+const UNLIMITED_TASK_BUDGET = {
+  maxDurationMs: Number.MAX_SAFE_INTEGER,
+  maxTokens: Number.MAX_SAFE_INTEGER,
+  maxToolCalls: Number.MAX_SAFE_INTEGER,
+  maxIterations: Number.MAX_SAFE_INTEGER,
+  maxConcurrentWorkers: 32,
+} as const;
+
+export interface RunCommandHost {
+  /** Reuse a runtime owned by an embedding application such as the desktop shell. */
+  runtime?: ForgeRuntime;
+  /** Build a runtime when task isolation changes the configured workspace. */
+  runtimeFactory?: (options: CreateRuntimeOptions) => ForgeRuntime;
+  /** Host cancellation signal. CLI invocations continue to use process signals. */
+  signal?: AbortSignal;
+  /** Require an explicit UI decision before starting a newly generated plan. */
+  approvePlan?: (plan: TaskPlan, requirements?: RequirementReport) => boolean | Promise<boolean>;
+  onPlan?: (plan: TaskPlan, requirements?: RequirementReport) => void;
+  onRunCreated?: (runId: string) => void;
+  onStepResult?: (result: StepExecResult) => void;
+  onHarnessEvent?: (event: HarnessEvent) => void;
+}
+
+export async function runCommand(args: ParsedArgs, options: { cwd: string } & RunCommandHost): Promise<number> {
   const loaded = loadConfig({
     cwd: options.cwd,
     ...(flagString(args.flags, 'config') ? { configPath: flagString(args.flags, 'config')! } : {}),
@@ -100,7 +127,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string }): Pr
   if (resumeRunId && (useWorktree || planOnly || workflowId || useRequirements)) {
     throw new ForgeError('CONFIG_INVALID', '--resume 不能与 --worktree / --plan / --workflow / --requirements 组合：恢复任务沿用中断前的计划和记录');
   }
-  const interactive = Boolean(stdin.isTTY) && !json;
+  const interactive = Boolean(stdin.isTTY) && !json && !options.approvePlan;
   const rl = interactive ? createInterface({ input: stdin, output: stderr, terminal: true }) : null;
 
   let approvalHandler: ApprovalHandler | undefined;
@@ -139,7 +166,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string }): Pr
 
   const interrupt = (signal: string) => {
     aborted = true;
-    abortReason = signal === 'SIGINT' ? '用户中断' : '进程终止请求';
+    abortReason = signal === 'SIGINT' ? '用户中断' : signal === 'HOST' ? '宿主应用取消任务' : '进程终止请求';
     if (!abort.signal.aborted) abort.abort(new Error(abortReason));
     // 如果已经有 runId，立即写状态（即使 run.ts 还没走到 try 里的 createRun）
     // 也能保证不会有 planned 状态的幽灵记录
@@ -149,8 +176,15 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string }): Pr
   };
   const onSigint = () => interrupt('SIGINT');
   const onSigterm = () => interrupt('SIGTERM');
-  process.once('SIGINT', onSigint);
-  process.once('SIGTERM', onSigterm);
+  const onHostAbort = () => interrupt('HOST');
+  if (options.signal) {
+    if (options.signal.aborted) onHostAbort();
+    else options.signal.addEventListener('abort', onHostAbort, { once: true });
+  } else {
+    process.once('SIGINT', onSigint);
+    process.once('SIGTERM', onSigterm);
+  }
+  let ownsRuntime = false;
 
   try {
     // ==============================================================
@@ -171,6 +205,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string }): Pr
           model: loaded.config.model.model,
           isolation: 'worktree',
         });
+        options.onRunCreated?.(refusedRunId);
         store.updateRun(refusedRunId, { status: 'failed', exit_code: 1, final_message: message });
         emitResult({ runId: refusedRunId, worktreeError: message, isolation: 'worktree' }, json, 'failed', 1);
         return 1;
@@ -306,6 +341,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string }): Pr
             model: loaded.config.model.model,
             ...(useWorktree ? { isolation: 'worktree' as const } : {}),
           });
+          options.onRunCreated?.(runId);
           // 立即更新为 invalid_plan，不让它停在 planned
           store.updateRun(runId, { status: 'invalid_plan', final_message: err.message });
           emitResult({ runId, planError: err.message }, json, 'invalid_plan', 2);
@@ -324,7 +360,6 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string }): Pr
       const deps = s.dependencies.length > 0 ? ` [← ${s.dependencies.join(', ')}]` : '';
       emitText(stderr, json, `  ${i + 1}. [${s.status}] ${s.description}${deps} (risk=${s.risk_level})\n`);
     }
-
     if (useRequirements) {
       requirementReport = createRequirementReport(prompt, plan);
       emitText(stderr, json, `\n需求验收草案（${requirementReport.requirement.acceptanceCriteria.length} 项，均待用户确认）：\n`);
@@ -333,6 +368,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string }): Pr
       }
       emitText(stderr, json, `  就绪分析：${requirementReport.analysis.ready ? 'ready' : requirementReport.analysis.reasons.join('；')}\n`);
     }
+    options.onPlan?.(plan, requirementReport);
 
     if (planOnly) {
       // --plan 只读：不建 worktree（没有产物需要审阅）
@@ -362,7 +398,9 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string }): Pr
     // 交互式确认：恢复是显式命令（task resume / --resume），已视为用户同意继续
     if (!resumed) {
       let userConfirmed = autoApprove;
-      if (rl && !autoApprove) {
+      if (options.approvePlan && !autoApprove) {
+        userConfirmed = await options.approvePlan(plan, requirementReport);
+      } else if (rl && !autoApprove) {
         emitText(stderr, false, '\n开始执行以上计划？(y/N) ');
         const answer = (await rl.question('')).trim();
         userConfirmed = /^y(es)?$/i.test(answer);
@@ -372,9 +410,15 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string }): Pr
           return 1;
         }
       }
+      if (abort.signal.aborted) throw abort.signal.reason;
+      if (options.approvePlan && !userConfirmed) {
+        emitText(stderr, json, '\n计划未获批准，任务未执行。\n');
+        emitResult({ plan, cancellationReason: '用户拒绝计划执行' }, json, 'aborted', 1);
+        return 1;
+      }
       const hasApprovalGates = loaded.config.security.requireApprovalForWrite
         || loaded.config.security.requireApprovalForExecute;
-      if (!autoApprove && !rl && !hasApprovalGates) {
+      if (!autoApprove && !rl && !options.approvePlan && !hasApprovalGates) {
         const reason = '非交互模式下必须显式传入 --yes 才能执行计划；当前策略未设置写入或执行审批门槛';
         emitText(stderr, json, `\n⛔ ${reason}\n`);
         emitResult({ plan, cancellationReason: reason }, json, 'aborted', 1);
@@ -395,6 +439,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string }): Pr
         ...(useWorktree ? { isolation: 'worktree' as const } : {}),
         metrics: taskMetrics,
       });
+      options.onRunCreated?.(runId);
 
       if (requirementReport) {
         const traceStore = new RequirementTraceStore(new JsonlEventStore(taskDbPath));
@@ -448,12 +493,18 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string }): Pr
     // [P4] 立即更新为 running——避免进程崩溃后留下 planned 幽灵记录
     store.updateRun(runId, { status: 'running' });
 
-    runtime = createRuntime({
-      cwd: options.cwd,
-      loaded,
-      ...(approvalHandler ? { approvalHandler } : {}),
-      ...(flagString(args.flags, 'session') ? { sessionId: flagString(args.flags, 'session')! } : {}),
-    });
+    if (options.runtime && !worktree) {
+      runtime = options.runtime;
+    } else {
+      const runtimeOptions: CreateRuntimeOptions = {
+        cwd: options.cwd,
+        loaded,
+        ...(approvalHandler ? { approvalHandler } : {}),
+        ...(flagString(args.flags, 'session') ? { sessionId: flagString(args.flags, 'session')! } : {}),
+      };
+      runtime = options.runtimeFactory?.(runtimeOptions) ?? createRuntime(runtimeOptions);
+      ownsRuntime = true;
+    }
     store.updateRun(runId, { session_id: runtime.agent.sessionId });
 
     if (worktree) {
@@ -483,7 +534,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string }): Pr
     const resetBudget = flagBool(args.flags, 'reset-budget');
     const taskBudgetLimits = budgetProfile === 'extended'
       ? { maxDurationMs: 4 * 60 * 60 * 1000, maxTokens: 1_000_000, maxToolCalls: 2_000, maxIterations: 480, maxConcurrentWorkers: 6 }
-      : loaded.config.agent.taskBudget;
+      : loaded.config.agent.taskBudget ?? UNLIMITED_TASK_BUDGET;
     const priorBudget = store.loadBudgetSnapshot(runId!);
     if (priorBudget && resetBudget) throw new ForgeError('CONFIG_INVALID', '--reset-budget 仅用于没有预算快照的旧任务');
     if (resumed && !priorBudget && !resetBudget && resumed.summary.metricsSource !== 'recorded') {
@@ -543,6 +594,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string }): Pr
       taskMetrics.modelCalls += metrics.modelCalls;
       taskMetrics.totalTokens += metrics.totalTokens;
       store.saveBudgetSnapshot(runId!, budgetLedger.snapshot());
+      options.onStepResult?.(r);
     };
 
     const taskRuntime = runtime;
@@ -599,6 +651,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string }): Pr
       repairEnabled: repairRequested,
       ...(resumed ? { resumeFrom: store.loadHarnessSnapshot<HarnessSnapshot<TaskPlan, QGResult>>(runId!) ?? undefined } : {}),
       emit: (event) => {
+        options.onHarnessEvent?.(event);
         if (event.phase === 'gate' && event.kind === 'start') emitText(stderr, json, '\n🔍 运行质量门禁...\n');
         if (event.phase === 'repair' && event.kind === 'warn') emitText(stderr, json, '\n🔧 --repair 已启用：开始一次受限修复...\n');
       },
@@ -798,11 +851,14 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string }): Pr
     // worktree 保留：无论成功、失败还是取消，都不在这里删除，也不合并回原工作区
     if (worktree) emitWorktreeFooter(worktree, json);
     // 只移除本次命令注册的监听器，保留宿主应用的其他 signal 处理器。
-    process.removeListener('SIGINT', onSigint);
-    process.removeListener('SIGTERM', onSigterm);
+    if (options.signal) options.signal.removeEventListener('abort', onHostAbort);
+    else {
+      process.removeListener('SIGINT', onSigint);
+      process.removeListener('SIGTERM', onSigterm);
+    }
     rl?.close();
     store.close();
-    await runtime?.close();
+    if (ownsRuntime) await runtime?.close();
   }
 }
 

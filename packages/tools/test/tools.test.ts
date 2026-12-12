@@ -18,6 +18,7 @@ import {
   createReadLogsTool,
   createRunCommandTool,
   ToolRegistry,
+  type ProcessResult,
 } from '../src/index.js';
 
 let root: string;
@@ -263,6 +264,58 @@ describe('run_command', () => {
     expect(outcome.ok).toBe(false);
     if (!outcome.ok) expect(outcome.error.code).toBe('TOOL_TIMEOUT');
   }, 15_000);
+
+  it('yolo 模式默认只走隔离执行器，显式 allowUnisolatedExecution 才走普通执行器', async () => {
+    const script = join(root, 'gate.mjs');
+    await writeFile(script, "console.log('gate-ok');\n", 'utf8');
+    const yolo = createDefaultPolicySettings({
+      workspaceRoots: [root],
+      mode: 'yolo',
+      requireApprovalForWrite: false,
+      commandTimeoutMs: 20_000,
+    });
+    const ctx: ToolContext = { ...makeCtx(), policy: yolo };
+
+    // 没有隔离执行器时，yolo 必须拒绝裸跑
+    const denied = await createRunCommandTool().execute(
+      { program: process.execPath, args: [script], cwd: '.', timeoutMs: 10_000 },
+      ctx,
+    );
+    expect(denied.ok).toBe(false);
+    if (!denied.ok) expect(denied.error.code).toBe('SANDBOX_UNAVAILABLE');
+
+    let isolatedCalls = 0;
+    const isolated = async (): Promise<ProcessResult> => {
+      isolatedCalls += 1;
+      return {
+        code: 0,
+        signal: null,
+        stdout: 'isolated\n',
+        stderr: '',
+        truncated: false,
+        timedOut: false,
+        aborted: false,
+        durationMs: 1,
+      };
+    };
+
+    const sandboxed = await createRunCommandTool({ executeIsolated: isolated }).execute(
+      { program: process.execPath, args: [script], cwd: '.', timeoutMs: 10_000 },
+      ctx,
+    );
+    expect(expectOk(sandboxed).data).toMatchObject({ executor: 'os_sandbox', stdout: 'isolated\n' });
+    expect(isolatedCalls).toBe(1);
+
+    // 门禁实例显式跳过沙箱：隔离执行器不被调用，命令真实执行
+    const gateRun = await createRunCommandTool({ executeIsolated: isolated, allowUnisolatedExecution: true }).execute(
+      { program: process.execPath, args: [script], cwd: '.', timeoutMs: 10_000 },
+      ctx,
+    );
+    const gateData = expectOk(gateRun).data as { executor: string; stdout: string };
+    expect(gateData.executor).not.toBe('os_sandbox');
+    expect(gateData.stdout).toContain('gate-ok');
+    expect(isolatedCalls).toBe(1);
+  });
 });
 
 describe('inspect_memory', () => {

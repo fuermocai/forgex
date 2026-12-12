@@ -19,12 +19,21 @@ pnpm desktop:package:win
 
 The NSIS x64 installer is written to `apps/desktop/release/`. The packaged app includes its own Electron/Node runtime; users do not need Node.js installed.
 
+## Task execution
+
+The **Tasks** view calls the same `forgex run` command implementation used by the CLI. It supports plan-only previews, workflow guidance, requirements tracking, configured or extended task budgets, optional Git worktrees, per-step verification, the production quality gate, and the explicitly enabled one-repair/one-rerun flow. A generated plan must be reviewed and approved in the desktop UI before execution.
+
+Task records and snapshots use the configured ForgeX event store. The task history exposes diagnosis, safe resume, manual reconciliation, worktree diff review, and explicit worktree cleanup. Steps with unknown external side effects stay blocked until a user confirms whether they completed, may be retried, or should remain blocked. Budget reset is available for older runs without a saved budget snapshot and requires an explicit choice.
+
+The **Chat** view remains ordinary Agent conversation. Use **Tasks** when a request needs the CLI's structured plan, deterministic verification, quality gate, or recovery lifecycle.
+
 ## Configuration and data
 
 - Model settings use the existing ForgeX `~/.forgex/config.json` and `~/.forgex/credentials.json` storage.
 - Recent project paths are kept in Electron's per-user `userData/recent-projects.json` file.
 - Sessions, project memory, audit events, and tool permissions continue to use the existing workspace/config paths.
 - The project sidebar supports creating, renaming, and deleting sessions. Deletion hides the session from normal history while retaining its append-only event records; the active session cannot be deleted while a task is running.
+- Task runs share the project's configured session event store and task budget with the CLI. Worktree runs remain separate from the selected project's ordinary chat workspace and must be reviewed or cleaned explicitly.
 
 ## Security and platform limits
 

@@ -113,7 +113,7 @@ Rust 执行器（`crates/executor`）额外保证：`env_clear()`、独立进程
 | --- | --- | --- | --- |
 | 工作区隔离 | `TempDirProvider` / `GitWorktreeProvider` | 只隔离文件视图（新目录 / 独立 worktree）。仍以当前用户权限、正常网络、正常进程表运行 | **不能** |
 | 资源限制 | `ResourceLimiter` + Rust executor | 进程超时、输出限额、`env_clear()`、进程树清理。不降权、无命名空间 | **不能** |
-| OS 级隔离 | Linux bubblewrap；macOS Seatbelt；Windows WSL 2 + bubblewrap | Linux 使用 mount / pid / net / ipc / uts / user 命名空间；macOS 由 Seatbelt 限制文件写入与网络；Windows 在 WSL 2 Linux 环境隔离 Linux 命令。默认断网；工作区与临时目录可写、配置的敏感路径只读 | **能**（且是唯一途径） |
+| OS 级隔离 | Linux bubblewrap；macOS Seatbelt；Windows SRT（默认）或 WSL 2 + bubblewrap | Linux 使用 mount / pid / net / ipc / uts / user 命名空间；macOS 由 Seatbelt 限制文件写入与网络；Windows 上 SRT 限制可写范围与网络，WSL 2 后端在 Linux 环境隔离 Linux 命令。默认断网；工作区可写、配置的敏感路径只读 | **能**（且是唯一途径），但 Windows SRT 目前只覆盖 `run_command` 且为 Alpha |
 
 `forgex sandbox` 与 `forgex doctor` 会按这三层输出，并直接给出「不可信执行：允许 / 拒绝」。
 
@@ -148,7 +148,13 @@ Rust 执行器（`crates/executor`）额外保证：`env_clear()`、独立进程
 
 - **Linux（bubblewrap）**：`--unshare-all`、`--die-with-parent`、`--clearenv`、`--proc /proc`、`--dev /dev`、`--tmpfs /tmp`；系统目录只读挂载，只有沙箱 workDir 可写；默认断网。
 - **macOS（Seatbelt）**：通过 `/usr/bin/sandbox-exec` 应用 deny-default profile；只允许工作区及临时目录写入，配置的敏感路径显式拒绝写入；默认拒绝网络访问。
-- **Windows（WSL 2 + bubblewrap）**：通过 WSL 2 启动 Linux bubblewrap；只把工作区挂为可写，遮蔽其他 `/mnt` Windows 驱动器挂载，敏感路径只读，默认断网。此后端仅支持 Linux 命令，不支持 Windows `.exe`、`.cmd`、`.bat` 或 PowerShell 脚本；目标 WSL 发行版必须安装 bubblewrap 和任务需要的 Linux 工具链。
+- **Windows（SRT，默认后端）**：`security.windowsSandboxBackend` 默认 `srt`，使用锁定版本 `@anthropic-ai/sandbox-runtime@0.0.83` 的 `srt-win` 后端。策略（`apps/cli/src/runtime/windows-srt-policy.ts`）为：`allowWrite` 只含单个工作区根目录；`denyWrite` 含实际存在的 `.git`、`.env` 与配置的 `protectedPaths`（`node_modules` 除外，vite/vitest 需要写缓存）；`denyRead` 含实际存在的 `.env`、`.ssh`、`.forgex` 以及 `.env.*` 通配。不存在的路径不下发 deny 规则——SRT 会给不存在的 deny 路径创建 0 字节占位文件，既污染工作区又会让 `vite loadEnv` 抛 `EPERM`。网络 `allowedDomains` 为空且 `strictAllowlist: true`，即默认断网、不启用本地端口绑定。命令经 PowerShell 启动器以 base64 JSON 传递，命令数据不进入 shell 语法。
+  - **fail closed**：SRT 后端要求 Rust Executor 可用，缺失时抛 `SANDBOX_UNAVAILABLE`；helper 缺失抛 `SANDBOX_UNAVAILABLE`；helper 启动失败抛 `SANDBOX_CREATE_FAILED`。不会降级为普通进程。
+  - 首次使用需在管理员 PowerShell 执行 `npx --yes @anthropic-ai/sandbox-runtime@0.0.83 windows-install --skip-profile-grant`。
+  - SRT 会保留工作区的 Windows ACL 写入授权供后续会话复用，因此**默认不注册 `delegate_task`**（同机其他 SRT 会话可读到已授权根目录）。需要 Multi-Agent 时切 `wsl-bubblewrap`。
+  - **Alpha 限制**：此接入目前只覆盖 `run_command`，不使用该后端时其他工具的执行边界仍由 Policy 与审批控制。
+  - **质量门禁是唯一例外**：`ProductionQualityGate` 的 tests/typecheck/build 经独立的 `gateDispatcher` 执行，其 `run_command` 实例设置 `allowUnisolatedExecution`，在 yolo 下也不套 OS 沙箱。原因：门禁运行的是项目自身 `package.json` 脚本（确定性、非模型生成），严格沙箱的断网、拒绝 WMI/CIM、仅工作区可写会让 `pnpm test` 必然失败，把代码问题误报成门禁失败。该调度器使用独立注册表，模型无法调用；策略判定、审批与审计仍走同一链路，`CommandGuard` 与工作区校验不降级。
+- **Windows（WSL 2 + bubblewrap，可选）**：设置 `security.windowsSandboxBackend: "wsl-bubblewrap"` 后启用。通过 WSL 2 启动 Linux bubblewrap；只把工作区挂为可写，遮蔽其他 `/mnt` Windows 驱动器挂载，敏感路径只读，默认断网。此后端仅支持 Linux 命令，不支持 Windows `.exe`、`.cmd`、`.bat` 或 PowerShell 脚本；目标 WSL 发行版必须安装 bubblewrap 和任务需要的 Linux 工具链。
 - **能力探针**：三个平台都必须用与业务执行相同的沙箱后端成功运行探针；仅找到后端程序不会被报告为可用。Windows 可通过 `FORGEX_WSL_DISTRO` 指定 WSL 发行版，未指定时使用默认发行版。
 
 Windows 首次配置可在 WSL 2 的 Ubuntu 发行版中运行 `sudo apt update && sudo apt install bubblewrap`，然后用 `forgex sandbox` 检查探针结果。若安装了多个发行版，可在启动 ForgeX 前设置 `FORGEX_WSL_DISTRO=Ubuntu`。Agent 要运行的编译器、测试工具和运行时也必须安装在该发行版内。
@@ -184,14 +190,15 @@ Windows 首次配置可在 WSL 2 的 Ubuntu 发行版中运行 `sudo apt update 
 - 无 seccomp 系统调用过滤；无 cgroup CPU/内存/IO 配额（资源限制只是超时 + 输出截断）。
 - 不降权到另一个 uid（只有 user namespace 映射）；与宿主共享内核，不防御内核漏洞。
 - 无 GPU / 设备透传，`/dev` 为沙箱内最小 devtmpfs。
-- **平台边界**：Windows 只在 WSL 2 中隔离 Linux 命令；原生 Windows 命令不支持 `trustLevel: 'untrusted'`。Seatbelt 的系统调用限制与文件访问语义不同于 Linux namespaces，不能视为完全等价。
+- **平台边界**：Windows 上原生命令的隔离依赖 SRT 后端且只覆盖 `run_command`（Alpha）；WSL 2 后端只隔离 Linux 命令。`trustLevel: 'untrusted'` 不适用于原生 Windows 命令。Seatbelt 的系统调用限制与文件访问语义不同于 Linux namespaces，不能视为完全等价。
 - 隔离效果已在真实 Linux + bwrap 上实测（见上表）；但**每个部署环境仍需自行复验**——AppArmor / SELinux 策略、容器内运行、`kernel.unprivileged_userns_clone=0` 都可能让 bwrap 建不起命名空间，此时能力检测会如实报 `available=false` 并拒绝执行。单元测试用可注入执行器只证明路由与 fail-closed 逻辑，不构成隔离证明（`packages/sandbox/test/os-sandbox-linux.integration.test.ts` 是真实集成验证，条件不满足时跳过并打印原因）。
 
 ## 9. 明确的安全限制
 
 1. **命令白名单不是沙箱。** `run_command` 执行的是真实程序，构建脚本、测试框架、`npm install` 钩子都可能执行任意代码。生产环境应只在隔离机器/容器中授予 EXECUTE。
 2. **同用户权限执行（资源限制 ≠ 隔离）。** Rust 执行器不降权，不提供 namespaces/cgroup/seccomp；它只保证"不会失控"，不保证"不能越界"。若需要强隔离，应在容器或独立低权限账户中运行。
-3. **OS 级沙箱必须通过真实探针。** Linux 使用 bubblewrap，macOS 使用 Seatbelt，Windows 使用 WSL 2 bubblewrap（仅 Linux 命令）；后端缺失或探针失败时 `trustLevel: 'untrusted'` 被拒绝（fail closed）。能力报告里的 `os_sandbox.available` 是"执行链确实会用已验证的 OS 隔离机制"，不是"机器上装了 bwrap"。
+3. **OS 级沙箱必须通过真实探针。** Linux 使用 bubblewrap，macOS 使用 Seatbelt，Windows 可使用 WSL 2 bubblewrap（仅 Linux 命令）；后端缺失或探针失败时 `trustLevel: 'untrusted'` 被拒绝（fail closed）。能力报告里的 `os_sandbox.available` 是"执行链确实会用已验证的 OS 隔离机制"，不是"机器上装了 bwrap"。
+   - **Windows SRT 不走这条探针链**：`packages/sandbox` 的能力探测不包含 SRT；SRT 是 `apps/cli/src/runtime/isolated-command.ts` 中的独立路径，判定条件是 `resolveExecutorBinary()` 找到 Rust Executor 且 helper 文件存在，随后每次执行都经 SRT helper 启动。因此 `forgex sandbox` 的报告**不能**证明 SRT 可用，需以实际 `run_command` 是否被拒绝为准。
 4. **临时目录 / Git Worktree 不是 OS 沙箱。** 它们只做文件系统隔离，进程仍在同一用户权限下运行，网络正常、进程表正常、可执行文件路径正常。报告里 `category` 为 `workspace_isolation`，与 `os_isolation` 分开统计；`anyAvailable` 只看工作区隔离，不代表可跑不可信代码。
 5. **提示注入无法完全消除。** 防线是"即使模型被骗，也无法越权"，而不是"模型永远不会被骗"。
 6. **审计是本地文件。** 未实现远程不可篡改存储与签名；高合规场景应把审计文件转发到集中日志系统。

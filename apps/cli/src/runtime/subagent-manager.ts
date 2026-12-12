@@ -370,7 +370,9 @@ export class SubagentManager {
           ? { maxIterations: this.options.config.agent.maxIterations }
           : {}),
         maxConcurrency: this.options.config.agent.maxConcurrency,
-        defaultTaskBudget: this.options.config.agent.taskBudget,
+        ...(this.options.config.agent.taskBudget
+          ? { defaultTaskBudget: this.options.config.agent.taskBudget }
+          : {}),
         parentSessionId: parentContext.sessionId,
         systemPromptSuffix: `You are a ForgeX child coding agent working only on the task assigned by the parent. The workspace is an isolated Git worktree. The parent already authorized this delegation, so do not expect per-action approval prompts. CommandGuard and PolicyEngine hard-deny rules still apply; file tools still enforce protected paths and WorkspaceGuard checks. Do not attempt to delegate or claim changes were merged into the parent workspace. Report concrete changed paths.`,
         logger: this.options.logger,

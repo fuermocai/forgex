@@ -36,6 +36,16 @@ interface CommandResult {
 export interface RunCommandToolOptions {
   /** Mandatory isolated execution path used whenever the effective mode is yolo. */
   executeIsolated?: (spec: ProcessSpec, signal?: AbortSignal) => Promise<ProcessResult>;
+  /**
+   * 仅供 ForgeX 自身的确定性质量门禁使用：yolo 模式下也走 Rust/Node 执行器，不套 OS 沙箱。
+   *
+   * 为什么需要：门禁运行的是项目 package.json 里的 test/typecheck/build 脚本，
+   * 不是模型生成的一次性命令。严格沙箱会拒绝回环网络、WMI/CIM 查询和临时目录写入，
+   * 使 `pnpm test` 这类脚本必然失败（详见 docs/SECURITY.md）。
+   *
+   * 绝不能在面向模型的工具实例上设置：那会把 YOLO 模式的隔离保证变成可选。
+   */
+  allowUnisolatedExecution?: boolean;
 }
 
 const inputSchema = z.object({
@@ -92,7 +102,7 @@ export function createRunCommandTool(options: RunCommandToolOptions = {}): ToolD
         let fallbackReason: string | undefined;
         let result: CommandResult | null = null;
 
-        if (ctx.policy.mode === 'yolo') {
+        if (ctx.policy.mode === 'yolo' && !options.allowUnisolatedExecution) {
           if (!options.executeIsolated) {
             return toolError('SANDBOX_UNAVAILABLE', 'yolo 模式要求 OS 沙箱；当前运行时没有配置隔离执行器，拒绝裸机执行命令');
           }

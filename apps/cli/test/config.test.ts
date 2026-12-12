@@ -41,13 +41,7 @@ describe('loadConfig', () => {
     expect(loaded.config.memory.enabled).toBe(true);
     expect(loaded.config.memory.autoRecall).toBe(true);
     expect(loaded.config.memory.autoSave).toBe(false);
-    expect(loaded.config.agent.taskBudget).toEqual({
-      maxDurationMs: 90 * 60 * 1000,
-      maxTokens: 250_000,
-      maxToolCalls: 500,
-      maxIterations: 120,
-      maxConcurrentWorkers: 4,
-    });
+    expect(loaded.config.agent.taskBudget).toBeNull();
   });
 
   it('loads explicit task budget limits from project config', async () => {
@@ -383,7 +377,7 @@ describe('凭据文件兜底', () => {
     expect(loaded.credentialsPath).toBe(credentialsPath);
   });
 
-  it('真实环境变量优先于凭据文件', async () => {
+  it('凭据文件优先于环境变量（/connect 配置不会被终端遗留的旧 Key 盖掉）', async () => {
     const credentialsPath = join(dir, 'credentials.json');
     await writeFile(credentialsPath, JSON.stringify({ keys: { DEEPSEEK_API_KEY: 'sk-from-file' } }), 'utf8');
     await writeFile(
@@ -402,9 +396,9 @@ describe('凭据文件兜底', () => {
       logger: silent,
     });
 
-    expect(loaded.config.model.apiKey).toBe('sk-from-env');
-    expect(loaded.sources.some((source) => source.startsWith('凭据文件'))).toBe(false);
-    expect(loaded.apiKeySource).toBe('env');
+    expect(loaded.config.model.apiKey).toBe('sk-from-file');
+    expect(loaded.sources.some((source) => source.startsWith('凭据文件'))).toBe(true);
+    expect(loaded.apiKeySource).toBe('credentials');
   });
 
   it('Key 只写在配置文件里时来源标记为 file（应提示改用 /key）', async () => {
@@ -547,7 +541,7 @@ describe('多模型目录配置', () => {
       .toThrowError(/models\.1\.id|modelRoles\.default/);
   });
 
-  it('resolves catalog credentials from environment or credential store, with environment precedence', async () => {
+  it('resolves catalog credentials from environment or credential store, with credential store precedence', async () => {
     const credentialsPath = join(dir, 'credentials.json');
     await writeFile(credentialsPath, JSON.stringify({ keys: {
       GROQ_API_KEY: 'groq-from-file',
@@ -565,8 +559,8 @@ describe('多模型目录配置', () => {
       logger: silent,
     });
 
-    expect(loaded.config.models[0]).toMatchObject({ available: true, credentialSource: 'env' });
-    expect(loaded.config.models[0]?.config.apiKey).toBe('groq-from-env');
+    expect(loaded.config.models[0]).toMatchObject({ available: true, credentialSource: 'credentials' });
+    expect(loaded.config.models[0]?.config.apiKey).toBe('groq-from-file');
     expect(loaded.config.models[1]).toMatchObject({ available: true, credentialSource: 'credentials' });
     expect(loaded.config.models[1]?.config.apiKey).toBe('openrouter-from-file');
   });

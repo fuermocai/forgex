@@ -400,6 +400,31 @@ importers:
         specifier: 5.9.2
         version: 5.9.2
 
+  packages/sdk:
+    dependencies:
+      '@forgex/core':
+        specifier: workspace:*
+        version: link:../core
+      '@forgex/models':
+        specifier: workspace:*
+        version: link:../models
+      '@forgex/security':
+        specifier: workspace:*
+        version: link:../security
+      '@forgex/shared':
+        specifier: workspace:*
+        version: link:../shared
+      '@forgex/tools':
+        specifier: workspace:*
+        version: link:../tools
+    devDependencies:
+      '@types/node':
+        specifier: 22.18.0
+        version: 22.18.0
+      typescript:
+        specifier: 5.9.2
+        version: 5.9.2
+
   packages/tools:
     dependencies:
       '@forgex/devops':

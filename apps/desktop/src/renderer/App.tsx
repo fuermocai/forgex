@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { DesktopAppState, DesktopApprovalRequest, DesktopEvent, DesktopMessage, ProjectSelection, SessionSummary } from '../shared/desktop-api.js';
+import type { DesktopAppState, DesktopApprovalRequest, DesktopEvent, DesktopMessage, DesktopTaskPlan, ProjectSelection, SessionSummary } from '../shared/desktop-api.js';
 import { ProjectPicker } from './components/ProjectPicker.js';
 import { SessionList } from './components/SessionList.js';
 import { SetupScreen } from './components/SetupScreen.js';
@@ -7,6 +7,8 @@ import { ChatView, type ToolActivity } from './components/ChatView.js';
 import { GitPanel } from './components/GitPanel.js';
 import { SshHostPanel } from './components/SshHostPanel.js';
 import { ApprovalDialog } from './components/ApprovalDialog.js';
+import { TaskPlanDialog } from './components/TaskPlanDialog.js';
+import { TaskPanel } from './components/TaskPanel.js';
 import { AppearancePicker } from './components/AppearancePicker.js';
 import { applyTheme, readSavedTheme, saveTheme, type ThemeId } from './theme.js';
 
@@ -36,7 +38,8 @@ export default function App() {
   const [showSshHosts, setShowSshHosts] = useState(false);
   const [sshMismatches, setSshMismatches] = useState<ReadonlySet<string>>(() => new Set());
   const sshLauncherRef = useRef<HTMLButtonElement>(null);
-  const [workspaceView, setWorkspaceView] = useState<'chat' | 'git'>('chat');
+  const [workspaceView, setWorkspaceView] = useState<'chat' | 'tasks' | 'git'>('chat');
+  const [pendingTaskPlan, setPendingTaskPlan] = useState<DesktopTaskPlan | null>(null);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [themeId, setThemeId] = useState<ThemeId>(() => readSavedTheme());
@@ -107,6 +110,24 @@ export default function App() {
         break;
       case 'metrics':
         setNotice(`本轮 ${event.totalTokens} tokens · ${Math.round(event.totalMs)} ms · ${event.toolCalls} 个工具调用`);
+        break;
+      case 'task:started':
+        busyRef.current = true;
+        setBusy(true);
+        setPendingTaskPlan(null);
+        setError('');
+        break;
+      case 'task:plan':
+        setPendingTaskPlan(event.plan);
+        break;
+      case 'task:phase':
+        setNotice(event.message);
+        break;
+      case 'task:finished':
+        busyRef.current = false;
+        setBusy(false);
+        setPendingTaskPlan(null);
+        setNotice(event.message);
         break;
       default:
         break;
@@ -188,6 +209,15 @@ export default function App() {
     }
   };
 
+  const resolveTaskPlan = async (decision: 'approve' | 'reject') => {
+    setPendingTaskPlan(null);
+    try {
+      await window.forgex.resolveTaskPlan(decision);
+    } catch (reason) {
+      setError(messageOf(reason));
+    }
+  };
+
   const renameSession = async (item: SessionSummary, title: string) => {
     setError('');
     try {
@@ -232,6 +262,7 @@ export default function App() {
 
   const setupVisible = showSetup || state?.modelConfigured === false;
   const gitVisible = workspaceView === 'git' && project !== null;
+  const tasksVisible = workspaceView === 'tasks' && project !== null;
   const mainContent = setupVisible
     ? <SetupScreen state={state} onConnected={() => void onModelConnected()} onCancel={() => setShowSetup(false)} />
     : session
@@ -288,11 +319,15 @@ export default function App() {
         </aside>
         <section className="main-panel">
           <div className="workspace-switch" role="group" aria-label="工作区视图">
-            <button type="button" aria-pressed={!gitVisible} onClick={() => setWorkspaceView('chat')}>对话</button>
+            <button type="button" aria-pressed={!gitVisible && !tasksVisible} onClick={() => setWorkspaceView('chat')}>对话</button>
+            <button type="button" aria-pressed={tasksVisible} onClick={() => setWorkspaceView('tasks')} disabled={!project || starting || !state?.modelConfigured}>任务</button>
             <button type="button" aria-pressed={gitVisible} onClick={() => setWorkspaceView('git')} disabled={!project || starting}>Git</button>
             {!project && <span>选择本地项目后可使用 Git</span>}
           </div>
-          <div className="workspace-view" hidden={gitVisible}>{mainContent}</div>
+          <div className="workspace-view" hidden={gitVisible || tasksVisible}>{mainContent}</div>
+          {project && <div className="workspace-view" hidden={!tasksVisible}>
+            <TaskPanel key={project.path} projectPath={project.path} busy={busy} />
+          </div>}
           {project && !starting && <div className="workspace-view" hidden={!gitVisible}>
             <GitPanel key={project.path} projectPath={project.path} visible={gitVisible} suspended={approval !== null} api={window.forgex} />
           </div>}
@@ -305,6 +340,7 @@ export default function App() {
           sshLauncherRef.current?.focus();
         }} />}
       {approval && <ApprovalDialog key={approval.id} request={approval} queueLength={approvalQueue.length} onResolve={(decision) => void resolveApproval(decision)} />}
+      {pendingTaskPlan && <TaskPlanDialog plan={pendingTaskPlan} onResolve={(decision) => void resolveTaskPlan(decision)} />}
       {pendingNavigation && <div className="modal-backdrop navigation-backdrop">
         <section className="navigation-dialog" role="alertdialog" aria-modal="true" aria-labelledby="navigation-title">
           <div className="dialog-context">{busy ? '任务仍在运行' : '切换目标'}</div>

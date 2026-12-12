@@ -8,7 +8,10 @@ import { defineConfig } from 'tsup';
  * external，由 npm 安装；`zod` 直接打进 bundle。
  */
 export default defineConfig({
-  entry: { main: 'apps/cli/src/main.ts' },
+  entry: {
+    main: 'apps/cli/src/main.ts',
+    sdk: 'packages/sdk/src/index.ts',
+  },
   format: ['esm'],
   platform: 'node',
   target: 'node22',
@@ -21,4 +24,5 @@ export default defineConfig({
   removeNodeProtocol: false,
   noExternal: [/^@forgex\//, 'zod'],
   external: ['ink', 'react', 'ssh2'],
+  dts: { resolve: true },
 });

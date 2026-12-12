@@ -8,6 +8,16 @@ export const IPC_CHANNELS = {
   startSession: 'forgex:start-session',
   sendMessage: 'forgex:send-message',
   cancelTurn: 'forgex:cancel-turn',
+  startTask: 'forgex:start-task',
+  cancelTask: 'forgex:cancel-task',
+  resolveTaskPlan: 'forgex:resolve-task-plan',
+  listTasks: 'forgex:list-tasks',
+  taskDetail: 'forgex:task-detail',
+  resumeTask: 'forgex:resume-task',
+  reconcileTask: 'forgex:reconcile-task',
+  taskDiff: 'forgex:task-diff',
+  cleanTask: 'forgex:clean-task',
+  workflows: 'forgex:workflows',
   listSessions: 'forgex:list-sessions',
   sessionMessages: 'forgex:session-messages',
   renameSession: 'forgex:rename-session',
@@ -47,6 +57,122 @@ export interface SessionSummary {
 export interface DesktopMessage {
   role: 'user' | 'assistant';
   content: string;
+}
+
+export type DesktopTaskStatus = 'planned' | 'running' | 'completed' | 'failed' | 'blocked' | 'unverified' | 'aborted' | 'invalid_plan';
+
+export interface DesktopTaskRunSummary {
+  runId: string;
+  createdAt: string;
+  updatedAt: string;
+  prompt: string;
+  status: DesktopTaskStatus;
+  workspace: string;
+  model: string;
+  exitCode: number | null;
+  finalMessage: string | null;
+  durationMs: number | null;
+  toolCalls: number;
+  modelCalls: number;
+  totalTokens: number;
+  metricsSource: 'recorded' | 'partial' | 'backfilled_estimate' | 'unavailable';
+  isolation: 'in_place' | 'worktree';
+  worktreePath: string | null;
+  worktreeBranch: string | null;
+  baseCommit: string | null;
+}
+
+export interface DesktopTaskPlanStep {
+  stepId: string;
+  description: string;
+  dependencies: string[];
+  requiredTools: string[];
+  riskLevel: string;
+  verification: string;
+}
+
+export interface DesktopTaskRequirementDraft {
+  ready: boolean;
+  reasons: string[];
+  criteria: Array<{ description: string; verificationMethod: string; testable: boolean }>;
+}
+
+export interface DesktopTaskPlan {
+  planId: string;
+  userRequest: string;
+  steps: DesktopTaskPlanStep[];
+  requirementDraft?: DesktopTaskRequirementDraft;
+}
+
+export interface DesktopTaskRunOptions {
+  planOnly?: boolean;
+  workflowId?: string;
+  worktree?: boolean;
+  requirements?: boolean;
+  repair?: boolean;
+  budget?: 'default' | 'standard' | 'extended';
+}
+
+export interface DesktopTaskStep {
+  stepId: string;
+  description: string;
+  status: string;
+  classification?: string;
+  attempts: number;
+  verificationPassed: boolean;
+  verificationReason?: string;
+  failureReason?: string;
+  summary?: string;
+  requiredTools: string[];
+  downstreamStepIds: string[];
+  verifiedBy?: string;
+}
+
+export interface DesktopTaskAnalysis {
+  verdict: 'finished' | 'resumable' | 'needs_reconciliation' | 'unrecoverable';
+  message: string;
+  willRunStepIds: string[];
+  skipStepIds: string[];
+  reconcileStepIds: string[];
+  blockers: string[];
+  nextActions: string[];
+}
+
+export interface DesktopTaskGateStage {
+  name: string;
+  passed: boolean;
+  durationMs: number;
+  note?: string;
+  failureSummary?: string;
+}
+
+export interface DesktopTaskDetail {
+  run: DesktopTaskRunSummary;
+  steps: DesktopTaskStep[];
+  budgetSnapshotAvailable: boolean;
+  worktreeAvailable: boolean;
+  plan?: DesktopTaskPlan;
+  analysis: DesktopTaskAnalysis;
+  gates: Array<{ kind: string; passed: boolean; finalMessage: string; stages: DesktopTaskGateStage[] }>;
+}
+
+export interface DesktopTaskWorktreeDiff {
+  runId: string;
+  path: string;
+  branch: string;
+  baseCommit: string;
+  head: string;
+  files: Array<{ path: string; status: string; code: string }>;
+  stat: string;
+  patch: string;
+  patchTruncated: boolean;
+  untrackedCount: number;
+}
+
+export interface DesktopWorkflowOption {
+  id: string;
+  name: string;
+  description: string;
 }
 
 export interface DesktopAppState {
@@ -123,6 +249,13 @@ export type DesktopEvent =
   | { type: 'notice'; level: 'info' | 'warn' | 'error'; message: string }
   | { type: 'metrics'; totalTokens: number; totalMs: number; toolCalls: number }
   | { type: 'turn:end'; reason: string }
+  | { type: 'task:started'; runId?: string }
+  | { type: 'task:plan'; plan: DesktopTaskPlan }
+  | { type: 'task:planned'; plan: DesktopTaskPlan }
+  | { type: 'task:run-created'; runId: string }
+  | { type: 'task:step'; runId: string; step: DesktopTaskStep }
+  | { type: 'task:phase'; phase: string; kind: string; message: string }
+  | { type: 'task:finished'; runId?: string; status: DesktopTaskStatus | 'rejected'; message: string }
   | { type: 'approval:resolved'; id: string }
   | { type: 'approval:request'; request: DesktopApprovalRequest };
 
@@ -172,6 +305,16 @@ export interface DesktopApi {
   startSession(input: { projectPath: string; sessionId?: string }): Promise<SessionSummary>;
   sendMessage(text: string): Promise<void>;
   cancelTurn(): Promise<void>;
+  startTask(input: { prompt: string; options?: DesktopTaskRunOptions }): Promise<void>;
+  cancelTask(): Promise<void>;
+  resolveTaskPlan(decision: 'approve' | 'reject'): Promise<void>;
+  listTasks(): Promise<DesktopTaskRunSummary[]>;
+  getTaskDetail(runId: string): Promise<DesktopTaskDetail>;
+  resumeTask(input: { runId: string; resetBudget?: boolean }): Promise<void>;
+  reconcileTask(input: { runId: string; stepId: string; decision: 'confirm_done' | 'confirm_retry' | 'block'; note?: string }): Promise<DesktopTaskDetail>;
+  getTaskDiff(runId: string): Promise<DesktopTaskWorktreeDiff>;
+  cleanTaskWorktree(input: { runId: string; force: boolean }): Promise<{ path: string; branch: string; branchDeleted: boolean }>;
+  listWorkflows(): Promise<DesktopWorkflowOption[]>;
   listSessions(): Promise<SessionSummary[]>;
   getSessionMessages(sessionId: string): Promise<DesktopMessage[]>;
   renameSession(input: { sessionId: string; title: string }): Promise<void>;

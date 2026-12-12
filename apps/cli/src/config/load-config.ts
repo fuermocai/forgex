@@ -104,13 +104,14 @@ const AgentSchema = z.object({
   maxConcurrency: z.number().int().min(1).max(8).default(3),
   /** 子 Agent 并发数；0 表示不设并发上限。 */
   subagentMaxConcurrency: z.number().int().min(0).max(32).default(3),
+  /** 默认不设任务预算（null = 不限制）；显式配置对象后才会启用每回合预算。 */
   taskBudget: z.object({
     maxDurationMs: z.number().int().min(1000).default(90 * 60 * 1000),
     maxTokens: z.number().int().min(1).default(250_000),
     maxToolCalls: z.number().int().min(1).default(500),
     maxIterations: z.number().int().min(1).default(120),
     maxConcurrentWorkers: z.number().int().min(1).max(32).default(4),
-  }).default({}),
+  }).nullable().default(null),
 });
 
 const AdvisorSchema = z.object({
@@ -246,7 +247,7 @@ export interface ResolvedConfig {
     remoteHosts: RemoteHostConfig[];
   };
   session: { dbPath: string };
-  agent: { maxIterations?: number; maxConcurrency: number; subagentMaxConcurrency: number; taskBudget: { maxDurationMs: number; maxTokens: number; maxToolCalls: number; maxIterations: number; maxConcurrentWorkers: number } };
+  agent: { maxIterations?: number; maxConcurrency: number; subagentMaxConcurrency: number; taskBudget: { maxDurationMs: number; maxTokens: number; maxToolCalls: number; maxIterations: number; maxConcurrentWorkers: number } | null };
   advisor: {
     enabled: boolean;
     modelId?: string;
@@ -345,20 +346,16 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
     sources.push(`配置文件 ${configPath}`);
   }
 
-  // 凭据文件兜底：Linux/macOS 上 `forgex connect` / `/key` 把 Key 写进 0600 的
-  // ~/.forgex/credentials.json（没有跨终端的用户级环境变量可用）。
-  // 优先级低于真实环境变量——显式 export 的永远胜出。
+  // `forgex connect` / `/key` 把 Key 写进 0600 的 ~/.forgex/credentials.json。
+  // 这是用户在 ForgeX 内的显式配置，优先于环境变量——否则终端里遗留的旧
+  // `export DEEPSEEK_API_KEY=...` 会悄悄盖掉刚配置好的 Key，表现为"配了又失效"。
   const credentialsPath = options.credentialsPath ?? join(homedir(), '.forgex', 'credentials.json');
   const injectedFromCredentials = new Set<string>();
   if (!options.skipCredentials) {
     const credentials = readCredentialsFile(credentialsPath, logger);
-    const picked: Record<string, string> = {};
-    for (const [name, value] of Object.entries(credentials)) {
-      if (!rawEnv[name]) picked[name] = value;
-    }
-    if (Object.keys(picked).length > 0) {
-      env = { ...env, ...picked };
-      for (const name of Object.keys(picked)) injectedFromCredentials.add(name);
+    if (Object.keys(credentials).length > 0) {
+      env = { ...env, ...credentials };
+      for (const name of Object.keys(credentials)) injectedFromCredentials.add(name);
       sources.push(`凭据文件 ${credentialsPath}`);
     }
   }
@@ -405,12 +402,12 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
   // 记录 Key 到底来自哪：doctor 用它回答"重启后 Key 还在不在、从哪读的"
   let apiKeySource: ApiKeySource = null;
   if (apiKey) {
-    if (envKeyValue) {
-      apiKeySource = envKeyName && injectedFromCredentials.has(envKeyName) ? 'credentials' : 'env';
-    } else if (rawEnv.FORGEX_API_KEY) {
-      apiKeySource = 'env';
+    if (envKeyName && envKeyValue) {
+      apiKeySource = injectedFromCredentials.has(envKeyName) ? 'credentials' : 'env';
     } else if (injectedFromCredentials.has('FORGEX_API_KEY')) {
       apiKeySource = 'credentials';
+    } else if (rawEnv.FORGEX_API_KEY) {
+      apiKeySource = 'env';
     } else {
       apiKeySource = 'file';
     }

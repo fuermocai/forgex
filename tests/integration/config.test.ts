@@ -63,8 +63,13 @@ describe('配置加载', () => {
       'utf8',
     );
 
+    // 本用例只验证「配置文件 < 环境变量」两层优先级；凭据文件是更高优先级的独立层，
+    // 其优先级由 apps/cli/test/config.test.ts 单独覆盖，这里必须隔离，否则本机存在
+    // ~/.forgex/credentials.json 时环境变量会被凭据覆盖，断言失去意义。
     const loaded = loadConfig({
       cwd,
+      skipGlobal: true,
+      skipCredentials: true,
       env: {
         FORGEX_BASE_URL: 'http://env.local/v1/',
         FORGEX_MODEL: 'env-model',

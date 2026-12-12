@@ -9,7 +9,7 @@ ForgeX 自己维护 Agent Runtime、工具权限、任务 Harness、预算治理
 - **CLI** 是主要使用入口，提供 TUI、纯文本会话、单次任务、配置、诊断和任务审阅命令。
 - **任务 Harness** 编排计划、逐步执行与验证、质量门禁、可选的一次修复，以及阶段快照。
 - **子 Agent** 使用独立 Git worktree；父子 Agent 共用任务级 Token、工具调用、时长与并发预算。
-- **桌面应用** 位于 `apps/desktop`，处于预览阶段。
+- **桌面应用** 位于 `apps/desktop`，处于预览阶段；“任务”视图复用 CLI 的任务执行、验收与恢复流程。
 - 项目包含 Rust Executor 和多个可选平台沙箱后端。它们的可用性取决于平台与运行时探测；Git worktree 本身不提供 OS 级隔离。
 
 ## 安装
@@ -67,7 +67,7 @@ forgex task resume <runId>
 
 遇到执行中断或副作用结果未知时，恢复流程要求先诊断；需要时由用户通过 `reconcile` 核对步骤结果，ForgeX 不会擅自重放不确定的操作。
 
-标准任务预算可以在 `forgex.config.json` 的 `agent.taskBudget` 中设置。默认限制为 90 分钟、250,000 Token、500 次工具调用、120 次模型迭代和 4 个并发 Worker。也可以通过 `--budget extended` 使用扩展档：4 小时、1,000,000 Token、2,000 次工具调用、480 次模型迭代和 6 个并发 Worker。恢复任务会继续使用持久化用量；只有缺少旧版预算快照的任务才可在核对历史用量后显式使用 `--reset-budget`。
+任务预算默认关闭（不限制单回合的累计 Token、工具调用、迭代次数与时长）。需要上限时可在 `forgex.config.json` 的 `agent.taskBudget` 中显式配置，例如 90 分钟、250,000 Token、500 次工具调用、120 次模型迭代和 4 个并发 Worker；配置后每个回合的累计用量超过任一上限即中止。`forgex run` 仍可通过 `--budget extended` 使用扩展档：4 小时、1,000,000 Token、2,000 次工具调用、480 次模型迭代和 6 个并发 Worker。恢复任务会继续使用持久化用量；只有缺少旧版预算快照的任务才可在核对历史用量后显式使用 `--reset-budget`。
 
 ## 配置示例
 
@@ -101,6 +101,8 @@ forgex task resume <runId>
 
 设置对应凭据环境变量，例如 `FORGEX_API_KEY`。配置加载器会校验字段；无效配置会报错，不会静默降级。CLI、Agent、工具和审批应使用同一工作区配置及策略边界。
 
+API Key 取值优先级：`~/.forgex/credentials.json`（`/connect`、`/key` 写入）> 环境变量 > 配置文件明文。凭据文件代表用户在 ForgeX 内的显式配置，会覆盖终端里遗留的同名环境变量，避免「重新配置后仍被旧 Key 盖掉」。
+
 需要指定 OpenAI-compatible 服务的缓存路由分组时，可在 `model` 或 `models[]` 对应项中配置 `promptCacheKey`。ForgeX 会将它作为 `prompt_cache_key` 发送；默认不发送该字段。只有确认服务支持此参数时才配置。缓存命中 Token 会在 TUI 指标中单独显示，但仍计入上下文和任务 Token 预算。
 
 ## 安全与隔离
@@ -120,7 +122,7 @@ forgex task resume <runId>
 | 路径 | 职责 |
 | --- | --- |
 | `apps/cli` | CLI 命令、TUI、配置和任务 Harness 装配 |
-| `apps/desktop` | Electron 桌面应用（预览） |
+| `apps/desktop` | Electron 桌面应用（预览），含 CLI 任务 Harness 界面 |
 | `packages/core` | Agent Loop、上下文、任务计划与执行、记忆和预算账本 |
 | `packages/tools` | 文件、命令、Git、浏览器、LSP、DAP、代码会话等工具 |
 | `packages/security` | 工作区守卫、命令策略、权限与审批支持 |

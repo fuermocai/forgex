@@ -18,8 +18,8 @@ const version = /VERSION\s*=\s*['"]([^'"]+)['"]/.exec(versionSource)?.[1];
 if (!version) {
   throw new Error('无法从 apps/cli/src/version.ts 读取 VERSION');
 }
-if (!existsSync(join(outDir, 'main.js'))) {
-  throw new Error('dist-npm/main.js 不存在，请先运行 tsup --config tsup.npm.config.ts');
+if (!existsSync(join(outDir, 'main.js')) || !existsSync(join(outDir, 'sdk.js')) || !existsSync(join(outDir, 'sdk.d.ts'))) {
+  throw new Error('dist-npm/main.js、sdk.js 或 sdk.d.ts 不存在，请先运行 tsup --config tsup.npm.config.ts');
 }
 
 // 版本号必须三处一致：version.ts、根 package.json、apps/cli/package.json。
@@ -48,11 +48,15 @@ const manifest = {
   main: './main.js',
   exports: {
     '.': './main.js',
+    './sdk': {
+      types: './sdk.d.ts',
+      import: './sdk.js',
+    },
   },
   bin: {
     forgex: 'main.js',
   },
-  files: ['main.js', 'windows-srt-helper.js', 'windows-srt-policy.js', 'README.md'],
+  files: ['main.js', 'sdk.js', 'sdk.d.ts', 'SDK.md', 'windows-srt-helper.js', 'windows-srt-policy.js', 'README.md'],
   engines: {
     node: '>=22.13.0',
   },
@@ -89,6 +93,7 @@ const manifest = {
 await mkdir(outDir, { recursive: true });
 await writeFile(join(outDir, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
 await copyFile(join(root, 'apps/cli/README.md'), join(outDir, 'README.md'));
+await copyFile(join(root, 'packages/sdk/README.md'), join(outDir, 'SDK.md'));
 await copyFile(join(root, 'apps/cli/dist/runtime/windows-srt-helper.js'), join(outDir, 'windows-srt-helper.js'));
 await copyFile(join(root, 'apps/cli/dist/runtime/windows-srt-policy.js'), join(outDir, 'windows-srt-policy.js'));
 

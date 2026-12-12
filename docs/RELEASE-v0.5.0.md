@@ -4,7 +4,7 @@
 > **从**：v0.4.0（12 TS 包 + 1 Rust crate，693/693 测试全绿）
 > **到**：v0.5.0（16 TS 包 + 1 Rust crate，**772/772 测试全绿**）
 
-> **当前实现状态说明（2026-10-26）**：下文记录 v0.5.0 的发布范围与设计目标；需求分析、自主执行、质量门禁、编排和模型路由模块尚未全部接入 CLI 主路径。CLI 当前可用路径和各模块成熟度以根目录 README 的「能力与成熟度」为准。
+> **当前实现状态说明（2026-12-11）**：本文是 v0.5.0 发布时的**历史记录**，仅描述当时的范围与设计目标。仓库当前版本为 `0.7.1`；CLI 实际可用能力以根目录 README 的「当前状态」、`docs/ARCHITECTURE.md` 第 8 节和 `docs/OMP-GAP-HANDOFF.md` 为准。需求分析、自主执行、编排等模块仍未全部接入 CLI 主路径，逐包接入状态见 `docs/DEVELOPMENT.md` 第 3.3 节。
 
 ## 一句话定位
 
@@ -498,6 +498,19 @@ v0.4.0 全部 693 个测试在 v0.5.0 下继续通过。
 | v0.5.2 | 持久化适配 | `RequirementTraceStore` + `EngineeringKnowledgeStore` 接入 JSONL 事件流 |
 | v0.6.0 | 远程并行 | Orchestrator 跨工作区 + 远程 Agent 实例 |
 | v0.7.0 | 企业特性 | SSO / RBAC / 多租户 / 审计合规报告 |
+
+### 实际落地情况（对照 2026-12 现状）
+
+上表是 v0.5.0 发布时的**计划**，不是已完成的事实。当前仓库版本为 `0.7.1`，实际走向与该计划不同：
+
+| 计划项 | 当前实际 |
+| --- | --- |
+| v0.7.0 企业特性（SSO / RBAC / 多租户） | **未实现**。全仓库检索不到 SSO、RBAC、多租户相关代码或配置项 |
+| v0.6.0 远程并行 Orchestrator | `packages/orchestrator` 已实现依赖图与项目编排，但 `apps/cli` 未 import，未接入主链路 |
+| 远程 Agent 实例 | 部分以 SSH 远程只读诊断（`ssh_inspect`）和子 Agent worktree 的形式出现，不等同于原计划的跨工作区并行 |
+| v0.5.1 / v0.5.2 适配器与持久化 | `RequirementTraceStore` 已被 `apps/cli/src/commands/run.ts` 使用；其余按实际演进分散落地 |
+
+v0.6.x 与 v0.7.x 的实际内容以根 `README.md`、`docs/ARCHITECTURE.md` 与 [OMP-GAP-HANDOFF.md](OMP-GAP-HANDOFF.md) 为准，不要据本节路线图推断已交付能力。
 
 ---
 

@@ -1,4 +1,5 @@
 node_modules/
+.pnpm-store/
 dist/
 dist-npm/
 apps/desktop/out/
@@ -11,6 +12,9 @@ benchmark/results/
 target/
 .DS_Store
 *.tsbuildinfo
+
+# 个人机器上的 Claude Code 权限与命令设置
+.claude/settings.local.json
 
 # tsup 构建时在根目录生成的临时配置副本
 tsup.npm.config.bundled_*.mjs

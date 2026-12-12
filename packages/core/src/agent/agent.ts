@@ -170,7 +170,7 @@ export class Agent {
   private readonly advisor: Advisor | undefined;
   private readonly memory: AgentOptions['memory'];
   private readonly defaultAllowedTools: AgentOptions['defaultAllowedTools'];
-  private readonly defaultTaskBudget: TaskBudgetLimits;
+  private readonly defaultTaskBudget: TaskBudgetLimits | undefined;
   private readonly approvals: ApprovalManager;
   private readonly workspaceRoot: string;
   /** 当前会话 id：上下文轮换后会指向新会话（旧会话记录保持原样） */
@@ -179,13 +179,7 @@ export class Agent {
 
   constructor(options: AgentOptions) {
     this.defaultAllowedTools = options.defaultAllowedTools;
-    this.defaultTaskBudget = options.defaultTaskBudget ?? {
-      maxDurationMs: 90 * 60 * 1000,
-      maxTokens: 250_000,
-      maxToolCalls: 500,
-      maxIterations: 120,
-      maxConcurrentWorkers: 4,
-    };
+    this.defaultTaskBudget = options.defaultTaskBudget;
     this.provider = options.provider;
     this.advisor = options.advisor;
     this.memory = options.memory;
@@ -332,7 +326,8 @@ export class Agent {
     }
 
     const signal = options.signal ?? new AbortController().signal;
-    const budgetLedger = options.budgetLedger ?? new BudgetLedger(this.defaultTaskBudget);
+    const budgetLedger = options.budgetLedger
+      ?? (this.defaultTaskBudget ? new BudgetLedger(this.defaultTaskBudget) : undefined);
     const userMessageBaseline = this.store?.listUserMessageEntries(this.sessionId).length ?? this.context.raw.length;
     let result: LoopResult;
     let nextText = userText;

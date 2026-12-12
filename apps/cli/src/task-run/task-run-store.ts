@@ -144,6 +144,14 @@ export class TaskRunStore {
   insertGateResult(runId: string, kind: string, result: GateResultRecord): void {
     this.log.append('task.gate.recorded', { run_id: runId, kind, result, created_at: new Date().toISOString() }, this.lastForRun(runId)?.id ?? null);
   }
+  listGateResults(runId: string): Array<{ kind: string; result: GateResultRecord }> {
+    return this.log.readAll()
+      .filter((event) => event.type === 'task.gate.recorded' && event.data.run_id === runId)
+      .map((event) => ({
+        kind: String(event.data.kind ?? 'production'),
+        result: event.data.result as GateResultRecord,
+      }));
+  }
   close(): void { /* appendFileSync requires no close */ }
 
   private runIds(): string[] {

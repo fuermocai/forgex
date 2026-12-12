@@ -195,6 +195,13 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
   const streamingRef = useRef('');
   /** 流式输出节流定时器：控制 setStreaming 调用频率，避免 Ink 频繁重绘导致闪烁 */
   const streamingThrottleTimer = useRef<NodeJS.Timeout | null>(null);
+  /**
+   * 流式内容是否已并入历史（收尾标记）。
+   * 收尾时“追加历史行”和“清空流式区”是两次状态更新；若 React 未合批，
+   * 中间会渲染出一帧“文本消失”的画面，肉眼即一次闪烁。渲染时据此标记
+   * 跳过流式块，保证中间帧内容已由 <Static> 承接，不出现空白跳变。
+   */
+  const streamingFinalizedRef = useRef(false);
   const editedThisTurnRef = useRef(false);
   const workspace = runtime.settings.workspaceRoots[0] ?? process.cwd();
 
@@ -256,6 +263,8 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
           break;
         case 'assistant:delta': {
           streamingRef.current += event.text;
+          // 新一轮增量到达：清除收尾标记，流式区重新可见
+          streamingFinalizedRef.current = false;
           // 节流：最多每 50ms 更新一次 UI，避免每个 delta 都触发全组件重渲染导致闪烁
           if (!streamingThrottleTimer.current) {
             streamingThrottleTimer.current = setTimeout(() => {
@@ -271,9 +280,14 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
             clearTimeout(streamingThrottleTimer.current);
             streamingThrottleTimer.current = null;
           }
+          // 顺序：先把最终文本并入 <Static> 历史，再清空流式区。
+          // 搭配 streamingFinalizedRef，即使两次更新分帧渲染也不会出现空白帧。
+          if (event.text.trim().length > 0) {
+            streamingFinalizedRef.current = true;
+            push('assistant', event.text);
+          }
           streamingRef.current = '';
           setStreaming('');
-          if (event.text.trim().length > 0) push('assistant', event.text);
           break;
         }
         case 'tool:start':
@@ -318,7 +332,10 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
             clearTimeout(streamingThrottleTimer.current);
             streamingThrottleTimer.current = null;
           }
-          if (streamingRef.current.trim().length > 0) push('assistant', streamingRef.current);
+          if (streamingRef.current.trim().length > 0) {
+            streamingFinalizedRef.current = true;
+            push('assistant', streamingRef.current);
+          }
           streamingRef.current = '';
           setStreaming('');
           setBusy(false);
@@ -596,7 +613,10 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
             clearTimeout(streamingThrottleTimer.current);
             streamingThrottleTimer.current = null;
           }
-          if (streamingRef.current.trim().length > 0) push('assistant', streamingRef.current);
+          if (streamingRef.current.trim().length > 0) {
+            streamingFinalizedRef.current = true;
+            push('assistant', streamingRef.current);
+          }
           streamingRef.current = '';
           setStreaming('');
           controllerRef.current = null;
@@ -909,7 +929,10 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
           clearTimeout(streamingThrottleTimer.current);
           streamingThrottleTimer.current = null;
         }
-        if (streamingRef.current.trim().length > 0) push('assistant', streamingRef.current);
+        if (streamingRef.current.trim().length > 0) {
+          streamingFinalizedRef.current = true;
+          push('assistant', streamingRef.current);
+        }
         streamingRef.current = '';
         setStreaming('');
         controllerRef.current = null;
@@ -1166,7 +1189,8 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
         </Box>
       ) : null}
 
-      {streaming.length > 0 ? (
+      {/* 收尾标记为 true 时，内容已由 <Static> 承接，跳过流式块以避免中间帧空白/重影 */}
+      {streaming.length > 0 && !streamingFinalizedRef.current ? (
         <Box marginTop={1}>
           <Text color={THEME.brand}>◆ </Text>
           <Box flexDirection="column" flexGrow={1}>

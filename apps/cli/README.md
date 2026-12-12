@@ -20,7 +20,7 @@ npx --yes @anthropic-ai/sandbox-runtime@0.0.83 windows-install --skip-profile-gr
 
 如需显式使用现有 WSL 2 + Bubblewrap 后端，可在 `forgex.config.json` 的 `security` 中设置 `"windowsSandboxBackend": "wsl-bubblewrap"`，或设置环境变量 `FORGEX_WINDOWS_SANDBOX_BACKEND=wsl-bubblewrap`。
 
-SRT 会保留授权工作区的 Windows ACL 写入授权，供后续会话复用。授权范围是 ForgeX 配置中的工作区根目录；停止使用某个工作区前，应按 SRT 的 `srt-win acl forget <workspace>` 流程撤销其保留授权。避免在共享机器上授权不应被其他 SRT 会话读取的目录。
+SRT 会保留授权工作区的 Windows ACL 写入授权，供后续会话复用。授权范围是 ForgeX 配置中的工作区根目录；停止使用某个工作区前，应按 SRT 的 `srt-win acl forget <workspace>` 流程撤销其保留授权。`srt-win user status` 的 `persistent_grants.roots` 列出全部保留根，`srt-win acl forget --all` 清理全部。若某条记录的根目录已删除，或当前用户打不开该目录（例如由沙箱账户在 `C:\Windows\Temp` 下创建的目录），普通清理会以退出码 1 结束并保留该记录：改用管理员 PowerShell 执行 `srt-win acl forget --all --force`，`--force` 会丢弃无法定位的根的记录。避免在共享机器上授权不应被其他 SRT 会话读取的目录。
 
 由于这些保留授权允许其他 SRT 会话读取已授权根目录，Windows 默认 SRT 模式暂不注册 `delegate_task`，避免子 Agent 的独立 worktree 被同机其他子 Agent 读取。需要 Multi-Agent 时显式切换到 `wsl-bubblewrap` 后端。
 

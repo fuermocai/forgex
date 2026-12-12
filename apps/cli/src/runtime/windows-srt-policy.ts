@@ -1,4 +1,5 @@
 import { VENDORED_SRT_WIN_EXE, type SandboxRuntimeConfig } from '@anthropic-ai/sandbox-runtime';
+import { existsSync } from 'node:fs';
 import { win32 } from 'node:path';
 
 /** Windows command line data passed to the SRT PowerShell bridge. */
@@ -33,8 +34,21 @@ export function buildWindowsSrtConfig(
     win32.resolve(workspace, '.forgex'),
   ];
   const uniquePaths = (paths: readonly string[]) => [...new Map(paths.map((path) => [path.toLowerCase(), path])).values()];
-  const denyRead = uniquePaths(secretPaths);
-  const denyWrite = uniquePaths([gitDirectory, envFile, ...protectedAbsolute]);
+  // 只对“此刻存在”的字面路径打 deny ACL：SRT 给不存在的路径打 ACL 时会创建
+  // 0 字节占位文件/目录（实测会在工作区生成 .env / .env.local / .ssh），既污染
+  // 工作区（触发脏工作区检查），又让 vite 的 loadEnv 读到 .env 后因 denyRead
+  // 抛 EPERM，导致测试阶段根本无法启动。通配符（含 *）保留，由 SRT 按 glob 匹配。
+  const existsOrGlob = (path: string): boolean => path.includes('*') || existsSync(path);
+  const denyRead = uniquePaths(secretPaths.filter(existsOrGlob));
+  // node_modules 默认属于受保护路径（模型不能直接改依赖），但沙箱内执行构建/测试
+  // 时 vite/vitest 必须往 node_modules 下写缓存（.vite-temp 等）；沙箱层禁止写会
+  // 让 pnpm test 直接 EPERM。因此这里不放行对模型的文件编辑（PolicyEngine 仍拦），
+  // 只放开命令执行路径的缓存写入。
+  const workspaceNodeModules = win32.resolve(workspace, 'node_modules');
+  const writableProtected = protectedAbsolute.filter(
+    (path) => path.toLowerCase() !== workspaceNodeModules.toLowerCase(),
+  );
+  const denyWrite = uniquePaths([gitDirectory, envFile, ...writableProtected].filter(existsOrGlob));
 
   return {
     filesystem: {
@@ -92,17 +106,29 @@ export function buildPowerShellLaunchCommand(launch: WindowsSrtLaunch): string {
     'foreach ($entry in $spec.env.PSObject.Properties) { $processInfo.EnvironmentVariables[$entry.Name] = [string]$entry.Value }',
     '$process = New-Object System.Diagnostics.Process',
     '$process.StartInfo = $processInfo',
-    'if (-not $process.Start()) { exit 1 }',
+    // 启动失败必须 fail-closed：早期版本把 Start() 的异常与 ExitCode=null 都当成功
+    // （PowerShell 里 `exit $null` 等于 exit 0），会让门禁把启动失败误判为命令成功。
+    'try {',
+    '  if (-not $process.Start()) { [Console]::Error.WriteLine("forgex-srt: failed to start command"); exit 1 }',
+    '} catch {',
+    '  [Console]::Error.WriteLine("forgex-srt: failed to start command: " + $_.Exception.Message)',
+    '  exit 1',
+    '}',
     '$stdoutStream = [Console]::OpenStandardOutput()',
     '$stderrStream = [Console]::OpenStandardError()',
     '$stdoutTask = $process.StandardOutput.BaseStream.CopyToAsync($stdoutStream)',
     '$stderrTask = $process.StandardError.BaseStream.CopyToAsync($stderrStream)',
-    '$process.WaitForExit()',
+    'try { $process.WaitForExit() } catch {',
+    '  [Console]::Error.WriteLine("forgex-srt: failed while waiting for command: " + $_.Exception.Message)',
+    '  exit 1',
+    '}',
     '$null = $stdoutTask.GetAwaiter().GetResult()',
     '$null = $stderrTask.GetAwaiter().GetResult()',
     '$stdoutStream.Flush()',
     '$stderrStream.Flush()',
-    'exit $process.ExitCode',
+    '$exitCode = $process.ExitCode',
+    'if ($null -eq $exitCode) { [Console]::Error.WriteLine("forgex-srt: command exit code unavailable"); exit 1 }',
+    'exit [int]$exitCode',
   ].join('\n');
 
   const encodedScript = Buffer.from(script, 'utf16le').toString('base64');

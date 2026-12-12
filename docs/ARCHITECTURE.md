@@ -1,6 +1,6 @@
 # ForgeX 架构设计与阶段验收
 
-本文记录 v0.1.0 的架构决策、对原始需求的评审结论、模块依赖、最小可运行闭环，以及每个阶段的验收方式。
+本文记录架构决策、对原始需求的评审结论、模块依赖、最小可运行闭环、工具清单与阶段验收方式。当前文档基线为 **v0.7.1**（根 `package.json`、`apps/cli/package.json` 与 `apps/cli/src/version.ts` 一致；`packages/*` 仍标记 0.5.0、`apps/desktop` 为 0.6.6，版本号尚未统一）。第 1 节的评审结论与第 7 节的设计取舍自 v0.1.0 起未变；第 2 节模块清单、第 3 节闭环、第 4 节会话扩展和第 8 节工具清单已按当前仓库同步，第 5 节保留原始落地顺序作为历史记录。
 
 ## 1. 架构评审：原方案的问题与调整
 
@@ -26,8 +26,12 @@
 ```
 apps/cli
   ├── config/load-config ──► shared
-  ├── runtime/create-runtime ──► models / security / tools / core
+  ├── runtime/create-runtime ──► models / security / tools / core / sandbox
+  ├── task-run (统一任务 Harness) ──► workflows / requirement-engine
   └── ui (Ink / plain) ──► core(Agent, EventBus) + shared
+
+apps/desktop（Electron 预览，独立进程）
+  └── 不依赖任何 @forgex/* 工作区包；自带 react / ssh2，经 IPC 与主进程通信
 
 core
   ├── agent (Agent, AgentLoop, system-prompt)
@@ -46,9 +50,22 @@ tools
 security ──► shared
 devops   ──► shared
 models   ──► shared
+sandbox  ──► shared / security / tools
+workflows ──► core / security / shared
+recovery ──► shared / security / workflows
+approval ──► shared / security
+observability ──► shared / security
+requirement-engine ──► shared / models
+autonomous ──► shared / core / security / workflows / approval / recovery / observability / requirement-engine
+orchestrator ──► shared / autonomous / requirement-engine
+integrations ──► shared
+quality-gate ──► shared / security / observability / sandbox
 shared   ──► zod（仅类型）
 crates/executor ──► serde / serde_json（独立进程，无 TS 依赖）
 ```
+
+`sandbox → tools`、`workflows → core` 与 `autonomous → core` 是从上到下的单向依赖，不会再反向引用 CLI；
+`quality-gate` 只提供可注入的测试、静态分析和安全扫描器，门禁编排由 CLI 侧的 `ProductionQualityGate` 负责。
 
 关键接口契约：
 
@@ -79,7 +96,7 @@ crates/executor ──► serde / serde_json（独立进程，无 TS 依赖）
 
 这个闭环不依赖任何 Demo 数据：模型是真实 HTTP 服务，工具读写真实文件/系统，会话、审计、指标和任务记录追加到 `.forgex/events.jsonl`。
 
-## 7. 会话输入、分支与扩展
+## 4. 会话输入、分支与扩展
 
 - Agent 运行期间的普通输入进入 steering 队列，在当前工具批次结束后加入模型上下文；`/followup` 在当前任务完成后另起一轮。两类输入都可查看和移除，Ctrl+C 取消当前执行。
 - 会话消息、任务运行、审批审计、指标、checkpoint 和摘要共享追加式 JSONL 事件流。每条事件包含唯一 ID、父事件 ID、时间、类型和数据；从历史消息分支会创建新会话并保留父分支引用。
@@ -89,7 +106,7 @@ crates/executor ──► serde / serde_json（独立进程，无 TS 依赖）
 - `forgex sessions delete <id> [--yes]` 只追加一条 `session.deleted` 事件：仅影响列表/树的可见性，原会话的 `message.appended`、审计与指标事件全部保留（`getMessages` 仍可读），也不级联删除后代。交互终端需要确认；非交互环境必须显式 `--yes`，否则拒绝删除。
 - `ForgeExtension` 可注册工具、斜杠命令和生命周期监听。扩展在进程内运行，属于可信代码；扩展工具调用仍统一经过 ToolDispatcher 的参数校验、策略、审批和审计。CLI 当前通过 `createRuntime({ extensions })` 注入扩展，不自动加载任意目录中的代码。
 
-## 4. 逐文件实现顺序（实际执行）
+## 5. 逐文件实现顺序（实际执行，v0.1.0 基线）
 
 ### Phase 1 工程基础
 `package.json`、`pnpm-workspace.yaml`、`tsconfig.base.json`、`tsconfig.build.json`、`vitest.config.ts`、各包 `package.json/tsconfig.json`。
@@ -118,7 +135,7 @@ crates/executor ──► serde / serde_json（独立进程，无 TS 依赖）
 ### Phase 9 执行器 / 测试 / 基准 / 文档
 `crates/executor/src/lib.rs` → `src/main.rs` → `packages/tools/src/execution/executor-client.ts` → `tests/integration/config.test.ts` → `tests/bench/run-bench.mjs` → `docs/*`。
 
-## 5. 阶段验收
+## 6. 阶段验收
 
 | 阶段 | 验收内容 | 对应验证 |
 | --- | --- | --- |
@@ -143,10 +160,53 @@ crates/executor ──► serde / serde_json（独立进程，无 TS 依赖）
 - **F 离线运行**：无 CDN/远程下载；Provider 指向内网或 localhost；依赖已锁定。
 - **G 异常恢复**：模型超时/取消、工具失败、审批拒绝都转换为结构化结果；会话消息协议始终合法。
 
-## 6. 设计取舍摘要
+## 7. 设计取舍摘要
 
 1. **单 Agent 优先**：多 Agent 会放大权限、审计与上下文复杂度；MVP 用循环检测与最大迭代保证可控性。
 2. **确定性压缩优先**：不引入摘要模型，压缩行为可预测、可测试、离线可复现。
 3. **安全集中化**：Dispatcher 是唯一执行入口，避免"某个工具忘了鉴权"。
 4. **Rust 克制使用**：只做系统级执行器，保留 Node 兜底，避免为跨语言而跨语言。
 5. **只为必要依赖付费**：zod、ink/react、serde；没有 Agent SDK、没有向量数据库、没有在线 CDN。
+
+## 8. 工具清单与注册条件
+
+工具由 `packages/tools/src/index.ts` 的 `createBuiltinTools(options)` 组装；`apps/cli/src/runtime/create-runtime.ts` 依据配置决定注入哪些选项。**未满足条件的工具不会注册，其 JSON Schema 也不会发给模型**。
+
+### 8.1 无条件注册
+
+| 工具 | 风险级别 | 说明 |
+| --- | --- | --- |
+| `read_file` | read | 按行范围读取，返回行号 + 12 位行哈希 |
+| `list_directory` | read | 目录浏览，不跟随符号链接 |
+| `grep_search` | read | 优先 ripgrep，缺失时降级纯 Node 搜索 |
+| `edit_file` | write | 多行精确替换 |
+| `edit_file_hashline` | write | 按 line + lineHash 替换整行，锚点过期即拒绝 |
+| `write_file` | write | 新建文件，默认不覆盖 |
+| `git_status` / `git_diff` | read | 只读 Git 状态与差异 |
+| `inspect_process` / `inspect_port` / `inspect_disk` / `inspect_memory` | read | 本机只读诊断 |
+| `read_logs` | read | 读取工作区内日志尾部 |
+| `run_command` | execute | 仅接受 program + args 数组 |
+| `correlate_code_runtime` | read | 日志异常 → 代码帧 → Git 变更的确定性关联 |
+| `hybrid_search` | read | 关键词 / 结构 / 语义三层检索，全离线 |
+| `web_search` / `github_query` | read | 固定目标只读联网查询（DuckDuckGo HTML / api.github.com） |
+
+### 8.2 条件注册
+
+| 工具 | 注册条件 | 风险级别 |
+| --- | --- | --- |
+| `ssh_inspect` | `security.remoteHosts` 非空 | read |
+| `lsp` | `tools.languageServers` 非空 | execute |
+| `apply_workspace_edit` | 同上（与 `lsp` 同批，共享 `WorkspaceEditPreviewStore`） | write |
+| `code_session` | `tools.codeExecution.enabled` | execute |
+| `dap_debug` | `tools.debugAdapters` 非空 | execute |
+| `browser_automation` | `tools.browserAutomation.enabled` 且配置了 `command` | execute |
+| `delegate_task` | 非 Windows SRT 后端，且注入了 `delegateTask` | execute |
+| `memory_search` / `memory_propose` / `memory_update` / `memory_forget` | `memory.enabled` | read / write |
+
+### 8.3 逐次审批的高风险工具
+
+`lsp`、`apply_workspace_edit`、`code_session`、`dap_debug`、`browser_automation` 以及三个记忆写入工具设置了 `alwaysRequireApproval: true`，即使处于 `trusted` / `yolo` 模式也逐次请求审批。其中 `apply_workspace_edit`、`code_session`、`dap_debug`、`browser_automation` 还要求 `requireCompleteApprovalPreview`，预览未展示完整则拒绝执行。
+
+### 8.4 隔离边界
+
+`code_session`、`dap_debug`、`browser_automation` 与 `ssh_inspect` 不是沙箱：它们以当前 OS 用户权限运行，审批只控制"是否执行"，不限制进程可访问的文件与网络。详见 [安全设计](SECURITY.md) 第 9 节。

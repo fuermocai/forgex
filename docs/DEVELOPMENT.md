@@ -15,24 +15,64 @@ pnpm install
 pnpm build            # tsc -b（Project References，含类型检查）
 pnpm typecheck        # 同 build
 pnpm test             # vitest run（packages/*/test + tests/**）
+pnpm test:watch       # vitest 监听模式
+pnpm eval:task:selftest   # 任务闭环评测自检（不调用真实模型）
+pnpm eval:task        # 任务闭环评测
 pnpm bench -- --tasks 20
+pnpm benchmark        # benchmark/run-benchmark.mjs
 pnpm cargo:build      # cargo build --release
 pnpm cargo:test
 ```
+
+桌面端（Electron，独立于 CLI 主链路）：
+
+```powershell
+pnpm desktop:dev              # electron-vite dev
+pnpm desktop:build            # typecheck + electron-vite build
+pnpm desktop:package:win      # electron-builder --win nsis
+```
+
+发布相关：`pnpm build:npm`、`pnpm pack:npm:dry`（dry-run 打包）、`pnpm smoke:npm`（安装冒烟）。
 
 单独运行某个包的测试：`pnpm vitest run packages/core/test`。
 
 ## 3. 目录与职责
 
+### 3.1 CLI 主链路直接依赖（`apps/cli/src` 有实际 import）
+
 | 包 | 职责 | 不应包含 |
 | --- | --- | --- |
-| `shared` | 类型、错误码、日志、脱敏、Token 估算、协议校验 | 业务逻辑、文件 IO |
-| `models` | OpenAI-compatible Provider（流式、tool_calls、重试） | 工具、权限 |
-| `security` | 策略、Guard、审批、审计 | 工具具体实现 |
-| `tools` | 工具执行体与注册表 | 权限判定、审批 |
-| `devops` | 只读系统诊断原语 | 工具包装、权限 |
-| `core` | Agent Loop、上下文、会话、Dispatcher、指标 | CLI 渲染 |
-| `apps/cli` | 配置、装配、命令、TUI | 业务规则 |
+| `shared` | 类型、错误码、日志、脱敏、Token 估算、协议校验、JSONL 事件存储 | 业务逻辑、文件 IO |
+| `models` | OpenAI-compatible Provider（流式、tool_calls、重试）、`ModelRouter` / `RoutedModelProvider` 路由 | 工具、权限 |
+| `security` | 策略、Workspace/Command Guard、审批、审计 | 工具具体实现 |
+| `tools` | 工具执行体、注册表、LSP/DAP/浏览器/代码会话客户端 | 权限判定、审批 |
+| `devops` | 只读系统诊断原语、SSH、Docker/K8s、日志关联 | 工具包装、权限 |
+| `sandbox` | OS 沙箱 Provider（bubblewrap / Seatbelt / WSL）与能力探测 | 策略决策 |
+| `core` | Agent Loop、上下文、会话、Dispatcher、计划与步骤执行、子 Agent、记忆、预算账本 | CLI 渲染 |
+| `workflows` | 工作流状态机、校验、注册表与内置定义 | 任务持久化 |
+| `requirement-engine` | 需求解析、分析、验收条件与追溯 | CLI 渲染 |
+
+### 3.2 应用与执行器
+
+| 路径 | 职责 | 不应包含 |
+| --- | --- | --- |
+| `apps/cli` | 配置、运行时装配、命令、TUI、任务 Harness（`task-run/`） | 业务规则 |
+| `apps/desktop` | Electron 桌面预览；自带 react / ssh2，通过 IPC 与主进程通信，**不依赖任何 `@forgex/*` 包** | CLI 逻辑复用 |
+| `crates/executor` | Rust 进程执行器，独立进程，仅依赖 serde | TypeScript 依赖 |
+
+### 3.3 库包（已实现，但当前 CLI 未 import）
+
+以下包在 `packages/` 下已实现并有测试，但 `apps/cli/src` 没有任何 import，也没有出现在 `apps/cli/package.json` 的 dependencies 中。**不要把它们的完成度等同于"已接入 CLI 主链路"**：
+
+| 包 | 已提供的导出 | 接入状态 |
+| --- | --- | --- |
+| `approval` | `ApprovalManager`、审批策略、参数哈希、审批存储与审计 | 未接入；CLI 使用 `@forgex/security` 的审批实现 |
+| `quality-gate` | `TestRunner`、`StaticAnalyzer`、`SecurityScanner`（可注入扫描器） | 未接入；门禁编排由 CLI 的 `task-run/production-quality-gate.ts` 自行实现 |
+| `autonomous` | 执行预算、自主 runner、续跑管理 | 未接入 |
+| `recovery` | CheckpointStore、RecoveryPlanner、RollbackCoordinator | 未接入；CLI 的 `task-run/recovery.ts` 自行处理恢复 |
+| `orchestrator` | 依赖图、项目编排 | 未接入 |
+| `observability` | TraceManager、SpanRecorder、MetricsCollector | 未接入；CLI 使用 `@forgex/core` 的指标实现 |
+| `integrations` | Git/GitLab/Jenkins/CI 适配器 | 未接入 |
 
 依赖方向只能自上而下；`shared` 不得 import 其他包。
 
@@ -60,12 +100,18 @@ export function createMyTool(): ToolDefinition<Input> {
 }
 ```
 
-3. 在 `packages/tools/src/index.ts` 导出并加入 `createBuiltinTools()`。
-4. 在 `packages/tools/test/tools.test.ts` 增加：
+3. 在 `packages/tools/src/index.ts` 导出，并加入 `createBuiltinTools()`。注意两种注册方式：
+   - **无条件注册**：直接放进 `tools` 数组（如 `createReadFileTool()`）。
+   - **条件注册**：依赖配置或外部进程的工具必须用展开语法按条件注入，避免把用不到的 Schema 发给模型。例如 `...(hasLanguageServers ? [createLspTool(...)] : [])`。如果新增条件工具，需要同时在 `create-runtime.ts` 传入对应选项。
+4. 高风险工具的额外声明：`alwaysRequireApproval: true`（无视 `trusted`/`yolo` 逐次审批）、`requireCompleteApprovalPreview: true` + `maxApprovalPreviewChars`（预览不完整则拒绝执行）、`getApprovalPreview` / `getApprovalPaths`（给审批卡片提供预览）。
+5. 在 `packages/tools/test/` 下新增或扩展测试（按能力分文件，不要都塞进 `tools.test.ts`）：
    - 正常路径（真实文件/系统）；
    - 权限拒绝路径（通过 Dispatcher 或 PolicyEngine）；
-   - 超时/取消路径（如适用）。
-5. 运行 `pnpm build && pnpm test`。
+   - 超时/取消路径（如适用）；
+   - 输出上限与截断标记。
+6. 运行 `pnpm build && pnpm test`。
+
+已有测试文件参考：`tools.test.ts`（文件/系统/命令）、`workspace-edit.test.ts`、`code-session.test.ts`、`dap-debug.test.ts`、`browser-automation.test.ts`、`web-query.test.ts`、`search-*.test.ts`、`memory-tools.test.ts`。
 
 **禁止**在工具内部判断权限或调用审批；Dispatcher 是唯一入口。
 
@@ -97,14 +143,27 @@ OpenAI-compatible 服务端对 tool 消息有硬约束：
 主要环境变量：
 
 ```
+FORGEX_CONFIG      # 额外配置文件路径（优先于 cwd 与用户目录）
 FORGEX_BASE_URL / FORGEX_API_KEY / FORGEX_API_KEY_ENV / FORGEX_MODEL
 FORGEX_CONTEXT_WINDOW / FORGEX_MAX_OUTPUT_TOKENS / FORGEX_TEMPERATURE
 FORGEX_TIMEOUT_MS / FORGEX_MAX_RETRIES / FORGEX_STREAM
 FORGEX_PERMISSION_MODE / FORGEX_WORKSPACE / FORGEX_ALLOWED_PROGRAMS
+FORGEX_WINDOWS_SANDBOX_BACKEND   # srt（默认）| wsl-bubblewrap
 FORGEX_COMMAND_TIMEOUT_MS / FORGEX_AUDIT_LOG
 FORGEX_DB_PATH / FORGEX_MAX_ITERATIONS
-FORGEX_EXECUTOR   # Rust 执行器绝对路径
+FORGEX_WORKTREE_ROOT             # 子 Agent worktree 根目录
+FORGEX_EXECUTOR                  # Rust 执行器绝对路径
+FORGEX_WSL_DISTRO                # Windows WSL 后端指定的发行版
 ```
+
+以下环境变量由 Rust 执行器自身读取，不经过配置加载器：
+
+```
+FORGEX_EXECUTOR_TOKEN            # 调用方身份校验 token
+FORGEX_EXECUTOR_MAX_CONCURRENT   # 执行器内并发上限
+```
+
+API Key 取值优先级：`~/.forgex/credentials.json` > 环境变量 > 配置文件明文。凭据文件由 `/connect` 与 `/key` 写入（`0600`），会覆盖终端里遗留的同名环境变量。
 
 相对路径（工作区、数据库、审计）按**进程 cwd** 解析；工具的相对路径按**工作区根目录**解析。
 
@@ -118,7 +177,26 @@ MVP 不依赖在线 CDN 或运行时下载。离线环境准备：
 4. 使用 `FORGEX_API_KEY_ENV` 注入密钥；
 5. 运行 `forgex doctor` 确认工作区、数据库、模型配置、诊断能力全部可用。
 
-### ssh2 native addon 离线处理（v0.2.0）
+### Windows SRT 沙箱离线准备
+
+Windows 上 `security.windowsSandboxBackend` 默认为 `srt`，`run_command` 会走 `@anthropic-ai/sandbox-runtime`（锁定 `0.0.83`）。离线部署需要额外准备：
+
+1. 依赖已随 `pnpm install` 落到 `node_modules`（`@anthropic-ai/sandbox-runtime` 是 `apps/cli` 的直接依赖，不是全局工具）。
+2. 首次使用前在管理员 PowerShell 执行一次安装（**需要联网或预先离线安装**）：
+
+```powershell
+npx --yes @anthropic-ai/sandbox-runtime@0.0.83 windows-install --skip-profile-grant
+```
+
+3. **Rust Executor 必须可用**：`apps/cli/src/runtime/isolated-command.ts` 在 SRT 后端下要求 Rust Executor，缺失时抛 `SANDBOX_UNAVAILABLE` 并拒绝执行，不会降级为普通进程。
+4. SRT 会保留授权工作区的 Windows ACL 写入授权供后续会话复用。停用某工作区前按 SRT 的 `srt-win acl forget <workspace>` 撤销。
+5. SRT 模式下 `delegate_task` 不注册（保留授权会让同机其他 SRT 会话读到子 Agent 的 worktree）。需要 Multi-Agent 时改用 `wsl-bubblewrap`：
+
+```json
+{ "security": { "windowsSandboxBackend": "wsl-bubblewrap" } }
+```
+
+### ssh2 native addon 离线处理
 
 `ssh2` 是 native addon（通过 `node-gyp` 编译 C++ 绑定 `sshcrypto.node`），不能像纯 JS 依赖那样直接 copy `node_modules`。
 
@@ -195,12 +273,15 @@ Benchmark 使用本地假模型 + 真实工具：
 | 依赖 | 用途 | 许可证 | 风险说明 |
 | --- | --- | --- | --- |
 | zod | 工具参数校验 + JSON Schema 生成 | MIT | 纯运行时校验，无网络行为 |
-| ink / react | TUI 渲染 | MIT | 仅 CLI 层使用，不进入 Agent Runtime |
+| ink / react | TUI 渲染（`apps/cli`） | MIT | 仅 CLI 层使用，不进入 Agent Runtime |
 | JSONL event log | 会话/审计/指标/任务持久化 | Node 内置文件 API | 追加写入；索引可从事件重建 |
 | ripgrep | 代码搜索 | MIT / Unlicense | 外部二进制，缺失时降级 |
-| ssh2 | SSH2 协议实现（v0.2.0 远程诊断） | MIT | **native addon**，需预编译或在目标机执行 `pnpm approve-builds ssh2` |
+| ssh2 | SSH2 协议实现（远程诊断） | MIT | **native addon**，需预编译或在目标机执行 `pnpm approve-builds ssh2` |
+| @anthropic-ai/sandbox-runtime | Windows SRT 沙箱后端 | 见上游仓库 | **锁定 0.0.83**；首次使用需在管理员 PowerShell 执行 `windows-install`，未安装则 `run_command` 拒绝执行 |
+| react / react-dom / react-markdown / remark-gfm | 桌面端渲染（`apps/desktop`，自带依赖） | MIT | 不进入 CLI 与 Agent Runtime |
+| electron / electron-vite / electron-builder | 桌面端构建（devDependencies） | MIT | 仅开发与打包链路 |
 | serde / serde_json | Rust 执行器协议 | MIT / Apache-2.0 | 仅 executor crate |
-| tree-sitter | 预留（v0.1.0 未启用） | MIT | 引入前需评估离线构建成本 |
+| tree-sitter | **未引入** | MIT | 结构检索改用正则实现（`search/structure-search.ts` 有说明）；引入前需评估离线构建成本 |
 
 未使用 pi-agent-core、Claude Agent SDK、Codex SDK 等 Agent Runtime。
 
@@ -213,3 +294,10 @@ Benchmark 使用本地假模型 + 真实工具：
 - 端口诊断为 `found=false`：确认服务是否真的监听、是否绑定到其他地址/协议。
 - 事件日志不可读：确认 `FORGEX_DB_PATH`（默认 `.forgex/events.jsonl`）指向的文件及其目录可读写。
 - Windows 下中文乱码：源文件使用 UTF-8；诊断工具对 UTF-16LE 日志做了兼容。
+- `lsp` / `apply_workspace_edit` 未出现在工具列表：确认 `tools.languageServers` 非空。两者同批注册。
+- `apply_workspace_edit` 报预览过期：`previewId` 有有效期且绑定 sessionId，重新调用 `lsp` 的 `rename` / `code_actions` 生成新预览。
+- `code_session` 不可用：确认 `tools.codeExecution.enabled`，以及 `nodeCommand` / `pythonCommand` 指向的解释器真实存在。
+- `dap_debug` 不可用：确认 `tools.debugAdapters` 已配置；工具只支持显式配置的 adapter，不会自动发现。
+- `browser_automation` 不可用：需同时满足 `tools.browserAutomation.enabled` 与配置了 `command`；未在 `allowedHosts` 中的站点会被拒绝。
+- Windows 上 `run_command` 报 `SANDBOX_UNAVAILABLE`：SRT 后端未安装，或 Rust Executor 不可用。见第 7 节「Windows SRT 沙箱离线准备」。
+- Windows 上 `delegate_task` 不存在：这是 SRT 后端的预期行为，切换 `wsl-bubblewrap` 后恢复。
