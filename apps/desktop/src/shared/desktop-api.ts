@@ -1,7 +1,11 @@
 import type { RemoteDiagAction } from '../../../../packages/devops/src/ssh/types.js';
+import type { PermissionMode } from '../../../../packages/shared/src/types/index.js';
+
+export type { PermissionMode } from '../../../../packages/shared/src/types/index.js';
 
 export const IPC_CHANNELS = {
   appState: 'forgex:app-state',
+  setPermissionMode: 'forgex:set-permission-mode',
   recentProjects: 'forgex:recent-projects',
   selectProject: 'forgex:select-project',
   connectModel: 'forgex:connect-model',
@@ -178,7 +182,7 @@ export interface DesktopWorkflowOption {
 export interface DesktopAppState {
   version: string;
   modelConfigured: boolean;
-  permissionMode: string;
+  permissionMode: PermissionMode;
   projectPath: string | null;
   modelConfigPath: string;
   providers: ProviderOption[];
@@ -299,6 +303,7 @@ export interface DesktopApi {
   runSshDiagnostic(input: SshHostOperation & { action: RemoteDiagActionDto }): Promise<SshDiagnosticResult>;
   cancelSshOperation(operationId: string): Promise<void>;
   getAppState(): Promise<DesktopAppState>;
+  setPermissionMode(mode: PermissionMode): Promise<PermissionMode>;
   getRecentProjects(): Promise<ProjectSelection[]>;
   selectProject(): Promise<ProjectSelection | null>;
   connectModel(input: ConnectModelInput): Promise<ConnectModelResult>;

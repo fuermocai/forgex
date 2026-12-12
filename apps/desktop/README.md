@@ -40,4 +40,6 @@ The **Chat** view remains ordinary Agent conversation. Use **Tasks** when a requ
 
 The renderer has Node integration disabled, context isolation and Chromium sandbox enabled, and a small allow-listed IPC API. The main process validates IPC senders and payloads. Agent permissions and OS sandbox support are still determined by the selected project's ForgeX configuration and the current platform provider; the desktop shell does not add a new OS sandbox.
 
+The top-bar permission picker supports `readonly`, `standard`, `trusted`, and `yolo`. A selection applies to the current desktop process, including chat and task runs, and is not written to the project config; restarting ForgeX restores the configured mode. Mode changes are blocked while a chat or task is running. The core policy's hard-deny rules remain in force in every mode.
+
 The first packaged target is Windows x64. macOS and Linux packaging will need platform-specific verification, especially for native dependencies and sandbox providers.

@@ -4,6 +4,7 @@ import { basename, join } from 'node:path';
 import { IPC_CHANNELS, type ProjectSelection } from '../shared/desktop-api.js';
 import { isGitCommitMessage, isGitPath, isGitPathList } from './desktop-git-service.js';
 import type { DesktopRuntime } from './desktop-runtime.js';
+import { isPermissionMode } from '../../../cli/src/config/permission-mode.js';
 
 import { parseRemoteDiagAction } from '../../../../packages/devops/src/ssh/ssh-guard.js';
 import { parseSshHostInput, sshFingerprint, sshId, sshRecord } from './ssh-host-store.js';
@@ -35,6 +36,12 @@ export function registerShellIpcHandlers(owner: BrowserWindow, runtime: DesktopR
   const recentProjects = (event: IpcMainInvokeEvent) => {
     assertTrustedSender(event, owner);
     return runtime.listRecentProjects();
+  };
+
+  const setPermissionMode = (event: IpcMainInvokeEvent, mode: unknown) => {
+    assertTrustedSender(event, owner);
+    if (!isPermissionMode(mode)) throw new Error('权限模式无效');
+    return runtime.setPermissionMode(mode);
   };
 
   const selectProject = async (event: IpcMainInvokeEvent): Promise<ProjectSelection | null> => {
@@ -287,6 +294,7 @@ export function registerShellIpcHandlers(owner: BrowserWindow, runtime: DesktopR
   }
 
   ipcMain.handle(IPC_CHANNELS.appState, appState);
+  ipcMain.handle(IPC_CHANNELS.setPermissionMode, setPermissionMode);
   ipcMain.handle(IPC_CHANNELS.recentProjects, recentProjects);
   ipcMain.handle(IPC_CHANNELS.selectProject, selectProject);
   ipcMain.handle(IPC_CHANNELS.connectModel, connectModel);
@@ -317,7 +325,7 @@ export function registerShellIpcHandlers(owner: BrowserWindow, runtime: DesktopR
 
   return () => {
     for (const channel of sshHandlers.keys()) ipcMain.removeHandler(channel);
-    for (const channel of [IPC_CHANNELS.appState, IPC_CHANNELS.recentProjects, IPC_CHANNELS.selectProject, IPC_CHANNELS.connectModel,
+    for (const channel of [IPC_CHANNELS.appState, IPC_CHANNELS.setPermissionMode, IPC_CHANNELS.recentProjects, IPC_CHANNELS.selectProject, IPC_CHANNELS.connectModel,
       IPC_CHANNELS.startSession, IPC_CHANNELS.sendMessage, IPC_CHANNELS.cancelTurn, IPC_CHANNELS.startTask,
       IPC_CHANNELS.cancelTask, IPC_CHANNELS.resolveTaskPlan, IPC_CHANNELS.listTasks, IPC_CHANNELS.taskDetail,
       IPC_CHANNELS.resumeTask, IPC_CHANNELS.reconcileTask, IPC_CHANNELS.taskDiff, IPC_CHANNELS.cleanTask,

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { DesktopAppState, DesktopApprovalRequest, DesktopEvent, DesktopMessage, DesktopTaskPlan, DesktopTaskRunSummary, DesktopTaskStep, GitStatusResult, ProjectSelection, SessionSummary } from '../shared/desktop-api.js';
+import type { DesktopAppState, DesktopApprovalRequest, DesktopEvent, DesktopMessage, DesktopTaskPlan, DesktopTaskRunSummary, DesktopTaskStep, GitStatusResult, PermissionMode, ProjectSelection, SessionSummary } from '../shared/desktop-api.js';
 import { ProjectPicker } from './components/ProjectPicker.js';
 import { SessionList } from './components/SessionList.js';
 import { SetupScreen } from './components/SetupScreen.js';
@@ -12,6 +12,7 @@ import { TaskPanel } from './components/TaskPanel.js';
 import { AppearancePicker } from './components/AppearancePicker.js';
 import { Icon } from './components/Icon.js';
 import { WorkbenchHome } from './components/WorkbenchHome.js';
+import { PermissionModePicker } from './components/PermissionModePicker.js';
 import { applyTheme, readSavedTheme, saveTheme, type ThemeId } from './theme.js';
 
 interface ChatMessage extends DesktopMessage {
@@ -65,6 +66,16 @@ export default function App() {
     setThemeId(nextTheme);
     applyTheme(nextTheme);
     saveTheme(nextTheme);
+  };
+
+  const selectPermissionMode = async (mode: PermissionMode) => {
+    setError('');
+    try {
+      const permissionMode = await window.forgex.setPermissionMode(mode);
+      setState((current) => current ? { ...current, permissionMode } : current);
+    } catch (reason) {
+      setError(messageOf(reason));
+    }
   };
 
   const refreshState = useCallback(async () => {
@@ -469,7 +480,7 @@ export default function App() {
             {gitStatus && <span className="branch-pill"><Icon name="branch" />{gitStatus.branch}</span>}
           </div>
           <div className="topbar-actions">
-            <span className="permission-pill" title="权限模式由当前项目配置决定"><span />{permissionModeLabel(state?.permissionMode)}</span>
+            <PermissionModePicker mode={state?.permissionMode ?? 'standard'} busy={busy} projectSelected={project !== null} onSelect={selectPermissionMode} />
             <span className="topbar-divider" />
             <AppearancePicker themeId={themeId} onSelect={selectTheme} />
             <button className="settings-button" type="button" aria-haspopup="dialog" ref={sshLauncherRef} onClick={() => setShowSshHosts(true)}>SSH 主机</button>
@@ -514,7 +525,7 @@ export default function App() {
                       {gitStatus?.entries.slice(0, 3).map((entry) => <div className="file-row" key={entry.path}><span className="file-type">{entry.path.split('.').at(-1)?.toUpperCase() ?? 'FILE'}</span><span className="file-name" title={entry.path}>{entry.path}</span><span className="git-file-state">{entry.conflicted ? '冲突' : '修改'}</span></div>)}
                       {gitStatus && gitStatus.entries.length === 0 && <p className="details-empty">工作区干净。</p>}
                     </section>
-                    <div className="details-bottom"><div className="detail-meta"><span>运行模式</span><strong>{activeTask ? '任务计划' : 'Agent 对话'}</strong></div><div className="detail-meta"><span>权限配置</span><strong>{permissionModeLabel(state?.permissionMode)}</strong></div><p className="isolation-note">任务的隔离方式和权限以当前项目配置为准。</p></div>
+                    <div className="details-bottom"><div className="detail-meta"><span>运行模式</span><strong>{activeTask ? '任务计划' : 'Agent 对话'}</strong></div><div className="detail-meta"><span>权限模式</span><strong>{permissionModeLabel(state?.permissionMode)}</strong></div><p className="isolation-note">权限按顶部选择；沙箱隔离仍由项目配置和当前平台能力决定。</p></div>
                   </aside>}
                 </section>
               : workspaceView === 'tasks'
@@ -547,12 +558,14 @@ export default function App() {
   );
 }
 
-function permissionModeLabel(mode: string | undefined): string {
-  if (!mode) return '标准权限';
-  if (mode === 'read-only') return '只读';
-  if (mode === 'workspace-write') return '工作区可写';
-  if (mode === 'full-access') return '完整访问';
-  return mode;
+function permissionModeLabel(mode: PermissionMode | undefined): string {
+  switch (mode) {
+    case 'readonly': return '只读';
+    case 'standard': return '标准';
+    case 'trusted': return '受信';
+    case 'yolo': return '放开';
+    default: return '标准';
+  }
 }
 
 function taskStatusLabel(status: string): string {

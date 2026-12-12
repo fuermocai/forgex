@@ -13,6 +13,7 @@ const api: DesktopApi = {
   runSshDiagnostic: (input) => ipcRenderer.invoke(IPC_CHANNELS.runSshDiagnostic, input),
   cancelSshOperation: (input) => ipcRenderer.invoke(IPC_CHANNELS.cancelSshOperation, input),
   getAppState: () => ipcRenderer.invoke(IPC_CHANNELS.appState),
+  setPermissionMode: (mode) => ipcRenderer.invoke(IPC_CHANNELS.setPermissionMode, mode),
   getRecentProjects: () => ipcRenderer.invoke(IPC_CHANNELS.recentProjects),
   selectProject: () => ipcRenderer.invoke(IPC_CHANNELS.selectProject),
   connectModel: (input) => ipcRenderer.invoke(IPC_CHANNELS.connectModel, input),

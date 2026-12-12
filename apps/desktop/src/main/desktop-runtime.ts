@@ -31,6 +31,7 @@ import type {
   DesktopWorkflowOption,
   GitSnapshot,
   GitStatusResult,
+  PermissionMode,
   SessionSummary,
 } from '../shared/desktop-api.js';
 import { DesktopApprovalBroker } from './desktop-approval-broker.js';
@@ -48,6 +49,7 @@ export class DesktopRuntime {
   private runtime: ForgeRuntime | null = null;
   private projectPath: string | null = null;
   private workspaceRoot: string | null = null;
+  private permissionModeOverride: { projectPath: string | null; mode: PermissionMode } | null = null;
   private authorizedProjectPaths = new Set<string>();
   private activeController: AbortController | null = null;
   private activeRun: Promise<void> | null = null;
@@ -172,7 +174,11 @@ export class DesktopRuntime {
     return {
       version: VERSION,
       modelConfigured: loaded?.modelConfigured ?? false,
-      permissionMode: loaded?.config.security.mode ?? 'standard',
+      permissionMode: this.runtime?.agent.permissionMode
+        ?? (this.permissionModeOverride
+          && (!this.permissionModeOverride.projectPath || (this.projectPath && isSamePath(this.permissionModeOverride.projectPath, this.projectPath)))
+          ? this.permissionModeOverride.mode
+          : loaded?.config.security.mode ?? 'standard'),
       projectPath: this.projectPath,
       modelConfigPath: loaded?.configPath ?? defaultConfigPath(),
       providers: PROVIDERS_KEYS.map((id) => {
@@ -180,6 +186,13 @@ export class DesktopRuntime {
         return { id, name: provider.name, defaultBaseUrl: provider.defaultBaseUrl, defaultModel: provider.defaultModel, apiKeyEnv: provider.apiKeyEnv };
       }),
     };
+  }
+
+  setPermissionMode(mode: PermissionMode): PermissionMode {
+    if (this.activeRun) throw new Error('Agent 正在运行，请等待或取消当前任务再切换权限模式');
+    this.runtime?.agent.setPermissionMode(mode);
+    this.permissionModeOverride = { projectPath: this.projectPath, mode };
+    return this.runtime?.agent.permissionMode ?? mode;
   }
 
   async connectModel(input: ConnectModelInput): Promise<ConnectModelResult> {
@@ -234,6 +247,10 @@ export class DesktopRuntime {
     }
     if (!(await stat(absolutePath)).isDirectory()) throw new Error('所选项目路径不是文件夹');
 
+    const sameProject = this.projectPath !== null && isSamePath(this.projectPath, absolutePath);
+    const keepOverride = this.permissionModeOverride
+      && (!this.permissionModeOverride.projectPath || (sameProject && isSamePath(this.permissionModeOverride.projectPath, absolutePath)));
+    if (!keepOverride) this.permissionModeOverride = null;
     await this.closeRuntime();
     const loaded = loadConfig({ cwd: absolutePath });
     const options: CreateRuntimeOptions = {
@@ -243,6 +260,10 @@ export class DesktopRuntime {
       approvalHandler: this.approvals.handler,
     };
     const runtime = createRuntime(options);
+    if (this.permissionModeOverride && (!this.permissionModeOverride.projectPath || isSamePath(this.permissionModeOverride.projectPath, absolutePath))) {
+      runtime.agent.setPermissionMode(this.permissionModeOverride.mode);
+      this.permissionModeOverride = { projectPath: absolutePath, mode: this.permissionModeOverride.mode };
+    }
     const workspaceRoot = runtime.settings.workspaceRoots[0] ?? absolutePath;
     if (sessionId) {
       const session = runtime.store.getSession(sessionId);
@@ -451,6 +472,7 @@ export class DesktopRuntime {
     if (options.requirements) flags.requirements = true;
     if (options.repair) flags.repair = true;
     if (options.budget === 'standard' || options.budget === 'extended') flags.budget = options.budget;
+    flags.mode = runtime.agent.permissionMode;
 
     this.activeController = controller;
     this.activeRunKind = 'task';
