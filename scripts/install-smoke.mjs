@@ -22,7 +22,19 @@ import { join, dirname, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 
 const root = resolve(import.meta.dirname, '..');
-const ALLOWED_FILES = new Set(['package.json', 'main.js', 'README.md', 'LICENSE']);
+const ALLOWED_FILES = new Set([
+  'package.json',
+  'main.js',
+  'sdk.js',
+  'sdk.d.ts',
+  'SDK.md',
+  'windows-srt-helper.js',
+  'windows-srt-policy.js',
+  'README.md',
+  'LICENSE',
+]);
+/** 与 prepare-npm.mjs 声明的运行时依赖保持一致（zod 进入 SDK 声明） */
+const RUNTIME_DEPENDENCIES = ['@anthropic-ai/sandbox-runtime', 'ink', 'react', 'ssh2', 'zod'];
 
 function fail(msg) {
   process.stderr.write(`✗ ${msg}\n`);
@@ -143,24 +155,29 @@ try {
   }
   if (manifestProblems.length > 0) fail(`package.json 残留 workspace/file 依赖: ${manifestProblems.join(', ')}`);
   else ok('package.json 无 workspace:*/link:/file: 依赖');
-  const unknownDeps = Object.keys(pkg.dependencies ?? {}).filter((d) => !['ink', 'react', 'ssh2'].includes(d));
-  if (unknownDeps.length > 0) fail(`依赖超出声明的运行时白名单(ink/react/ssh2): ${unknownDeps.join(', ')}`);
-  else ok('运行时依赖 = ink / react / ssh2，与 tsup external 一致');
+  const unknownDeps = Object.keys(pkg.dependencies ?? {}).filter((d) => !RUNTIME_DEPENDENCIES.includes(d));
+  if (unknownDeps.length > 0) fail(`依赖超出声明的运行时白名单(${RUNTIME_DEPENDENCIES.join('/')}): ${unknownDeps.join(', ')}`);
+  else ok(`运行时依赖 = ${RUNTIME_DEPENDENCIES.join(' / ')}，与 tsup external 一致`);
+  if (!pkg.exports?.['./sdk']) fail('package.json 缺少 exports["./sdk"] 子路径导出');
+  else if (pkg.exports['./sdk']?.import !== './sdk.js') fail(`exports["./sdk"].import = ${pkg.exports['./sdk']?.import}，应为 ./sdk.js`);
+  else ok('exports["./sdk"] 指向 sdk.js（含类型声明）');
   if (!['main.js', './main.js'].includes(pkg.bin?.forgex ?? '')) fail(`bin.forgex = ${pkg.bin?.forgex}，应为 main.js`);
   if (versionTs && pkg.version !== versionTs) fail(`包版本 ${pkg.version} != version.ts ${versionTs}`);
   else if (versionTs) ok(`包版本与仓库一致：${pkg.version}`);
 
-  const bundle = readFileSync(join(pkgDir, 'main.js'), 'utf8');
   const bundleProblems = [];
-  if (/workspace:\*/.test(bundle)) bundleProblems.push('bundle 含 workspace:* 依赖协议');
-  if (/@forgex\//.test(bundle)) bundleProblems.push('bundle 引用未发布的 @forgex/* 包');
-  if (/sk-[A-Za-z0-9_-]{20,}/.test(bundle)) bundleProblems.push('bundle 含疑似 API Key (sk-...)');
-  const repoRoot = root.replaceAll('\\', '/');
-  if (bundle.includes(repoRoot) || bundle.includes(repoRoot.replaceAll('/', '\\'))) {
-    bundleProblems.push(`bundle 含仓库绝对路径 ${repoRoot}`);
+  for (const bundleFile of ['main.js', 'sdk.js']) {
+    const bundle = readFileSync(join(pkgDir, bundleFile), 'utf8');
+    if (/workspace:\*/.test(bundle)) bundleProblems.push(`${bundleFile} 含 workspace:* 依赖协议`);
+    if (/@forgex\//.test(bundle)) bundleProblems.push(`${bundleFile} 引用未发布的 @forgex/* 包`);
+    if (/sk-[A-Za-z0-9_-]{20,}/.test(bundle)) bundleProblems.push(`${bundleFile} 含疑似 API Key (sk-...)`);
+    const repoRoot = root.replaceAll('\\', '/');
+    if (bundle.includes(repoRoot) || bundle.includes(repoRoot.replaceAll('/', '\\'))) {
+      bundleProblems.push(`${bundleFile} 含仓库绝对路径 ${repoRoot}`);
+    }
   }
   if (bundleProblems.length > 0) fail(bundleProblems.join('; '));
-  else ok('bundle 无 workspace:*/@forgex/*/仓库路径/密钥残留');
+  else ok('main.js / sdk.js 无 workspace:*/@forgex/*/仓库路径/密钥残留');
 
   // ── 2. 隔离环境安装 ────────────────────────────────────────
   const env = isolatedEnv(home);
@@ -197,6 +214,21 @@ try {
   if (help.code !== 0) fail(`--help 失败（exit ${help.code}）: ${help.stderr.slice(0, 400)}`);
   else if (!/forgex/i.test(help.stdout)) fail('--help 输出不含用法信息');
   else ok(`--help 可运行（${help.stdout.split('\n').length} 行用法输出）`);
+
+  // 3c. SDK 子路径真实可 import（宿主应用的真实接入方式）
+  const sdkScript = [
+    "const sdk = await import('forgex-agent/sdk');",
+    "const missing = ['createForgeXRuntime', 'defineForgeXTool', 'ForgeXError'].filter((name) => typeof sdk[name] !== 'function');",
+    "if (missing.length > 0) { console.error('缺少 SDK 导出: ' + missing.join(', ')); process.exit(2); }",
+    "const error = new sdk.ForgeXError('SDK_SMOKE', 'ok');",
+    "if (!(error instanceof Error) || error.code !== 'SDK_SMOKE') process.exit(3);",
+  ].join('\n');
+  const sdkRun = await run(process.execPath, ['--input-type=module', '-e', sdkScript], { env, cwd: prefix });
+  if (sdkRun.code !== 0) {
+    fail(`import 'forgex-agent/sdk' 失败（exit ${sdkRun.code}）: ${(sdkRun.stderr || sdkRun.stdout).slice(0, 400)}`);
+  } else {
+    ok("import 'forgex-agent/sdk' 可用（createForgeXRuntime / defineForgeXTool / ForgeXError）");
+  }
 
   const doctor = await run(process.execPath, [entry, 'doctor'], { env, cwd: work });
   if (doctor.code !== 0) fail(`doctor 失败（exit ${doctor.code}）: ${doctor.stderr.slice(0, 400)}`);

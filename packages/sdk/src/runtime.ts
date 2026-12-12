@@ -457,6 +457,9 @@ function validateOptions(options: ForgeXRuntimeOptions): void {
   if (typeof options.workspaceRoot !== 'string' || options.workspaceRoot.trim().length === 0) {
     throw new ForgeXError('INVALID_CONFIGURATION', 'workspaceRoot cannot be empty');
   }
+  if (!options.provider && !options.model) {
+    throw new ForgeXError('INVALID_CONFIGURATION', 'provider or model configuration is required');
+  }
   if (options.model) {
     if (!options.model.model?.trim() || !options.model.baseUrl?.trim()) {
       throw new ForgeXError('INVALID_CONFIGURATION', 'model.baseUrl and model.model are required');

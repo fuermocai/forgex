@@ -16,6 +16,7 @@
     { "path": "packages/requirement-engine" },
     { "path": "packages/autonomous" },
     { "path": "packages/quality-gate" },
+    { "path": "packages/sdk" },
     { "path": "packages/orchestrator" },
     { "path": "packages/sdk" },
     { "path": "apps/cli" }
