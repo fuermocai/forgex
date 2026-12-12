@@ -28,6 +28,12 @@ export interface ProcessSpec {
   /** stdout / stderr 各自的最大字节数 */
   maxOutputBytes?: number;
   signal?: AbortSignal;
+  /**
+   * 实时输出回调（后台任务用）。
+   * 只做旁路通知，不改变最终返回的 stdout/stderr 语义；
+   * 回调抛错不得影响命令执行。
+   */
+  onOutput?: (chunk: { stream: 'stdout' | 'stderr'; text: string }) => void;
 }
 
 export interface ProcessResult {
@@ -200,6 +206,13 @@ export function runProcess(spec: ProcessSpec): Promise<ProcessResult> {
     let errBytes = 0;
 
     const collect = (chunk: Buffer, target: 'out' | 'err') => {
+      if (spec.onOutput) {
+        try {
+          spec.onOutput({ stream: target === 'out' ? 'stdout' : 'stderr', text: chunk.toString('utf8') });
+        } catch {
+          // 旁路回调失败不得影响命令本身
+        }
+      }
       const used = target === 'out' ? outBytes : errBytes;
       if (used >= maxOutput) {
         truncated = true;

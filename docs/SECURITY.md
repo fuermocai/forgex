@@ -67,6 +67,21 @@ Dispatcher → PolicyEngine.evaluate()
 
 Rust 执行器（`crates/executor`）额外保证：`env_clear()`、独立进程组、Windows `taskkill /T /F`、Unix 进程组负 PID、stdout/stderr 各自限流。
 
+### 4.1 后台执行（`runInBackground`）
+
+`run_command` 支持把命令转入后台执行，但**不会绕过任何一条上面的规则**：
+
+1. 结构校验、策略判定、审批与审计全部发生在 `ToolDispatcher`，后台任务只在"执行体"这一步不同；
+2. 隔离选择与前台完全一致：yolo 仍强制 OS 沙箱，其次 Rust 执行器，最后 Node 兜底；
+3. 后台任务使用**自己的**取消信号，前台轮次结束不会杀掉后台进程；`background_stop` 才会 abort 并终止进程树；
+4. 工具返回 `ok=true` 只表示"任务已被接受"，退出码由后台任务通知回传；
+5. 任务在结束前继续持有资源锁，冲突调用会被拒绝（避免"编译用的是旧代码"）；
+6. 运行时异常退出后，未结束的任务在下次启动时标记为 `unknown`：**禁止自动重试**，必须先核对副作用；
+7. 后台输出按上限截断并落盘，模型只能通过 `background_output` 分页读取，且日志始终被视为不可信数据。
+
+后台任务不改变隔离等级：它仍是当前 OS 用户权限下的普通子进程。
+
+
 ## 5. 工作区防护
 
 `WorkspaceGuard.resolve(target, mode, cwd)`：

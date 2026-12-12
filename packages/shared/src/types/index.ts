@@ -78,6 +78,24 @@ export interface ToolErrorInfo {
   details?: JsonValue;
 }
 
+/** One display row of a successful file edit. Line numbers are one-based. */
+export interface FileChangeLine {
+  kind: 'equal' | 'add' | 'del';
+  oldLine?: number;
+  newLine?: number;
+  gapBefore?: boolean;
+  text: string;
+}
+
+/** Bounded, redacted display copy. Counts describe the whole change. */
+export interface FileChangePreview {
+  path: string;
+  added: number;
+  removed: number;
+  lines: FileChangeLine[];
+  truncated: boolean;
+}
+
 /**
  * 工具执行结果（工具自身返回，不含调度耗时与审计 id）。
  * 使用可辨识联合，保证 ok=true 时没有 error、ok=false 时必有 error。
@@ -89,8 +107,15 @@ export type ToolOutcome<T = JsonValue> =
       summary: string;
       /** 结构化数据（给模型和 UI 看） */
       data?: T;
+      /** 仅随 tool:end 展示，不计入模型结果、审计输出或验收证据。 */
+      fileChanges?: FileChangePreview[];
       /** 是否因为大小限制被截断 */
       truncated?: boolean;
+      /**
+       * 该调用已转交给后台任务（ok=true 只表示"已被接受"，不代表执行成功）。
+       * 调度器据此在任务结束前持有资源锁，直到任务进入终态。
+       */
+      backgroundTaskId?: string;
     }
   | {
       ok: false;
@@ -112,6 +137,8 @@ export interface ToolResult<T = JsonValue> {
   /** 审计事件 id */
   auditId: string;
   executionState?: 'completed' | 'cancelled' | 'timed_out' | 'outcome_unknown';
+  /** 已转入后台执行的任务 id（此时 ok 只表示已被接受） */
+  backgroundTaskId?: string;
 }
 
 /** 工具执行上下文（由调度器注入，工具不得自行创建） */
@@ -224,6 +251,142 @@ export interface ApprovalRequest {
 }
 
 /* ------------------------------------------------------------------ */
+/* 后台任务                                                            */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 后台任务状态。
+ *
+ * - `unknown`：外部副作用结果未知（例如运行时在命令执行期间异常退出）。
+ *   该状态下禁止自动重试，也禁止执行可能冲突的命令，必须先由人核对。
+ */
+export type BackgroundTaskStatus =
+  | 'queued'
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+  | 'timed_out'
+  | 'unknown';
+
+/** 任务是否已进入终态（不再变化） */
+export const BACKGROUND_TERMINAL_STATUSES: readonly BackgroundTaskStatus[] = [
+  'completed',
+  'failed',
+  'cancelled',
+  'timed_out',
+  'unknown',
+];
+
+export function isBackgroundTerminal(status: BackgroundTaskStatus): boolean {
+  return BACKGROUND_TERMINAL_STATUSES.includes(status);
+}
+
+/** 后台任务的可序列化快照（事件、审计、UI 共用） */
+export interface BackgroundTaskSnapshot {
+  id: string;
+  sessionId: string;
+  /** 发起该任务所属的 run / step（可选） */
+  runId?: string;
+  stepId?: string;
+  toolCallId?: string;
+  toolName: string;
+  status: BackgroundTaskStatus;
+  /** 是否作为本轮结束的阻塞条件（守护进程/开发服务器应设为 false） */
+  blocking: boolean;
+  program?: string;
+  args?: string[];
+  cwd?: string;
+  createdAt: number;
+  startedAt?: number;
+  completedAt?: number;
+  durationMs?: number;
+  exitCode?: number | null;
+  signal?: string | null;
+  summary?: string;
+  /** 日志落盘路径（可能为空：未启用输出目录时） */
+  outputPath?: string;
+  /** 已落盘的日志字节数；超过上限后不再增长 */
+  outputBytes?: number;
+  outputTruncated?: boolean;
+  error?: string;
+}
+
+/** 后台任务完成通知：与工具结果解耦，由 Agent Loop 作为"运行时事件"注入上下文 */
+export interface BackgroundNotification {
+  /** 幂等 id，用于去重与消费游标 */
+  eventId: string;
+  taskId: string;
+  sessionId: string;
+  toolName: string;
+  status: BackgroundTaskStatus;
+  summary: string;
+  exitCode?: number | null;
+  outputPath?: string;
+  error?: string;
+  ts: number;
+}
+
+/** 后台执行器返回的结果（与 ProcessResult 对齐） */
+export interface BackgroundCommandResult {
+  code: number | null;
+  signal?: string | null;
+  stdout: string;
+  stderr: string;
+  truncated: boolean;
+  timedOut: boolean;
+  aborted: boolean;
+  durationMs: number;
+  /** true 表示输出已经通过 onOutput 实时写入日志，管理器不再重复落盘 */
+  streamed?: boolean;
+}
+
+/** 发起后台命令：执行体由调用方注入，管理器只负责调度与生命周期 */
+export interface BackgroundCommandStartRequest {
+  sessionId: string;
+  toolName: string;
+  toolCallId?: string;
+  runId?: string;
+  stepId?: string;
+  program?: string;
+  args?: readonly string[];
+  cwd?: string;
+  /** 是否作为本轮结束的阻塞条件（默认 true；守护进程应设为 false） */
+  blocking?: boolean;
+  timeoutMs: number;
+  maxOutputBytes?: number;
+  run: (
+    signal: AbortSignal,
+    onOutput: (chunk: { stream: 'stdout' | 'stderr'; text: string }) => void,
+  ) => Promise<BackgroundCommandResult>;
+}
+
+/** 后台日志分页读取结果；text 始终是不可信数据 */
+export interface BackgroundOutputPage {
+  taskId: string;
+  status: BackgroundTaskStatus;
+  text: string;
+  nextOffset: number;
+  eof: boolean;
+  totalBytes: number;
+  truncated: boolean;
+  outputPath?: string;
+  untrusted: true;
+}
+
+/**
+ * 后台任务服务契约（工具层与运行时之间的唯一接口）。
+ * 工具只依赖该接口，不依赖具体实现，便于测试替换。
+ */
+export interface BackgroundTaskService {
+  startCommand(request: BackgroundCommandStartRequest): Promise<BackgroundTaskSnapshot>;
+  listTasks(filter?: { sessionId?: string; includeTerminal?: boolean }): BackgroundTaskSnapshot[];
+  readOutput(taskId: string, options?: { offsetBytes?: number; maxBytes?: number }): BackgroundOutputPage;
+  waitForTask(taskId: string, options: { timeoutMs: number; signal?: AbortSignal }): Promise<BackgroundTaskSnapshot>;
+  stopTask(taskId: string, reason?: string): Promise<boolean>;
+}
+
+/* ------------------------------------------------------------------ */
 /* 事件（EventBus）                                                    */
 /* ------------------------------------------------------------------ */
 
@@ -253,7 +416,14 @@ export type AgentEvent =
   | { type: 'assistant:delta'; text: string; ts: number }
   | { type: 'assistant:message'; text: string; toolCalls: ToolCall[]; ts: number }
   | { type: 'tool:start'; callId: string; name: string; input: JsonValue; ts: number }
-  | { type: 'tool:end'; callId: string; name: string; result: ToolResult; ts: number }
+  | { type: 'tool:end'; callId: string; name: string; result: ToolResult; fileChanges?: FileChangePreview[]; ts: number }
+  | { type: 'background:queued'; taskId: string; sessionId: string; toolName: string; blocking: boolean; ts: number }
+  | { type: 'background:started'; taskId: string; sessionId: string; ts: number }
+  | { type: 'background:output'; taskId: string; sessionId: string; bytes: number; truncated: boolean; ts: number }
+  | { type: 'background:completed'; taskId: string; sessionId: string; status: BackgroundTaskStatus; exitCode?: number | null; summary: string; ts: number }
+  | { type: 'background:failed'; taskId: string; sessionId: string; status: BackgroundTaskStatus; exitCode?: number | null; summary: string; error?: string; ts: number }
+  | { type: 'background:cancelled'; taskId: string; sessionId: string; reason?: string; ts: number }
+  | { type: 'background:timed_out'; taskId: string; sessionId: string; timeoutMs: number; ts: number }
   | { type: 'approval:required'; request: ApprovalRequest; ts: number }
   | { type: 'approval:resolved'; id: string; decision: 'approved' | 'denied' | 'timeout'; ts: number }
   | { type: 'notice'; level: 'info' | 'warn' | 'error'; message: string; ts: number }

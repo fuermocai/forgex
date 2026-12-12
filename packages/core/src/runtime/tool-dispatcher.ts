@@ -59,6 +59,18 @@ export interface ToolDispatcherOptions {
   logger?: Logger;
   /** 每次审批回调（用于指标统计） */
   onApproval?: () => void;
+  /**
+   * 后台任务状态查询（只读）。
+   * 用途有两个：一是后台任务未结束时继续持有资源锁，二是存在结果未知的任务时
+   * 拒绝执行新的命令，避免在副作用未确认的情况下继续写入。
+   */
+  backgroundTasks?: BackgroundTaskGate;
+}
+
+/** 调度器所需的最小后台任务视图（避免 core 内部产生构造依赖） */
+export interface BackgroundTaskGate {
+  isActive(taskId: string): boolean;
+  hasUnknownTasks(): boolean;
 }
 
 interface ExecuteOptions {
@@ -92,6 +104,9 @@ export class ToolDispatcher {
   private readonly logger: Logger | undefined;
   private readonly onApproval: (() => void) | undefined;
   private readonly unresolvedResources = new Set<string>();
+  /** 后台任务占用的资源：任务进入终态前一直持有，避免与后续调用冲突 */
+  private readonly backgroundResources = new Map<string, ResourceAccess[]>();
+  private readonly backgroundTasks: BackgroundTaskGate | undefined;
   private readonly policy = new PolicyEngine();
   private readonly commandGuard = new CommandGuard();
 
@@ -106,6 +121,7 @@ export class ToolDispatcher {
     this.maxConcurrency = Math.max(1, options.maxConcurrency ?? 3);
     this.logger = options.logger;
     this.onApproval = options.onApproval;
+    this.backgroundTasks = options.backgroundTasks;
   }
 
   /** 执行一批工具调用；返回顺序与入参 calls 一致 */
@@ -244,6 +260,17 @@ export class ToolDispatcher {
         outcome: { ok: false, summary: '同一资源存在尚未确认结束的工具操作，已阻止本次调用；请先核对副作用状态。', error: { code: 'TOOL_FAILED', message: 'Resource outcome is unknown', retryable: false, outcomeUnknown: true } },
       });
     }
+    const backgroundBlocker = this.backgroundConflict(tool, resourceAccesses);
+    if (backgroundBlocker) {
+      return this.finalize({
+        call, sessionId, auditId, started, tool,
+        outcome: {
+          ok: false,
+          summary: backgroundBlocker.message,
+          error: { code: backgroundBlocker.code, message: backgroundBlocker.message, retryable: true },
+        },
+      });
+    }
 
     try {
       // 4. 预解析路径：写操作在审批前就暴露越界问题
@@ -341,6 +368,10 @@ export class ToolDispatcher {
 
       // 7. 执行（超时/取消都会终止等待）
       const outcome = await this.runWithDeadline(tool, parsed.data, ctx, signal);
+      if (outcome.ok && outcome.backgroundTaskId) {
+        // 后台任务在真正结束前继续持有资源锁：避免"编译用的是旧代码"这类语义错位
+        this.backgroundResources.set(outcome.backgroundTaskId, resourceAccesses);
+      }
 
       return await this.finalize({ call, sessionId, auditId, started, tool, outcome });
     } catch (err) {
@@ -364,8 +395,7 @@ export class ToolDispatcher {
     }
   }
 
-  /** 写操作与命令 cwd 的提前边界检查 */
-  private async precheckPaths(
+  /** 写操作与命令 cwd 的提前边界检查 */  private async precheckPaths(
     tool: RegisteredTool,
     facts: PolicyFacts,
   ): Promise<ToolOutcome<JsonValue> | null> {
@@ -379,6 +409,47 @@ export class ToolDispatcher {
         const code = err instanceof ForgeError ? err.code : 'WORKSPACE_ESCAPE';
         const message = err instanceof Error ? err.message : String(err);
         return { ok: false, summary: message, error: { code, message } };
+      }
+    }
+    return null;
+  }
+
+  /**
+   * 后台任务造成的执行前置拒绝。
+   *
+   * 两类情况：
+   *  1. 有任务结果未确认（unknown）——除了 background_* 管理工具，其他非只读调用一律拒绝，
+   *     避免在外部副作用未知时继续写入；
+   *  2. 后台任务仍在占用资源——冲突调用被拒绝，并提示用 background_wait / background_stop。
+   *
+   * background_* 工具必须始终放行，否则模型没有任何出口去核对或取消任务。
+   */
+  private backgroundConflict(
+    tool: RegisteredTool,
+    accesses: ReadonlyArray<ResourceAccess>,
+  ): { code: string; message: string } | null {
+    if (!this.backgroundTasks || tool.name.startsWith('background_')) return null;
+
+    if (this.backgroundTasks.hasUnknownTasks()) {
+      const readOnly = tool.riskLevel === 'read' && accesses.every((access) => access.mode === 'read');
+      if (!readOnly) {
+        return {
+          code: 'BACKGROUND_OUTCOME_UNKNOWN',
+          message: '存在结果未确认的后台任务：请先用 background_list / background_output 核对实际状态，确认无误后再继续；若确认放弃请显式调用 background_stop。',
+        };
+      }
+    }
+
+    for (const [taskId, held] of [...this.backgroundResources]) {
+      if (!this.backgroundTasks.isActive(taskId)) {
+        this.backgroundResources.delete(taskId);
+        continue;
+      }
+      if (accessesConflict(held, accesses)) {
+        return {
+          code: 'BACKGROUND_TASK_RUNNING',
+          message: `后台任务 ${taskId} 仍在该资源上执行；请先用 background_wait 等待完成，或用 background_stop 取消，再执行会读写同一资源的操作。`,
+        };
       }
     }
     return null;
@@ -547,16 +618,22 @@ export class ToolDispatcher {
     const bytes = byteLength(
       stringifyJson({ summary: limited.summary, data: limited.data, error: limited.error }),
     );
+    const backgroundTaskId = outcome.ok ? outcome.backgroundTaskId : undefined;
+    const executionState: NonNullable<ToolResult['executionState']> = !limited.ok && limited.error?.outcomeUnknown
+      ? 'outcome_unknown'
+      : !limited.ok && limited.error?.code === 'ABORTED'
+        ? 'cancelled'
+        : !limited.ok && limited.error?.code === 'TOOL_TIMEOUT'
+          ? 'timed_out'
+          : 'completed';
 
     const result: ToolResult = {
       ok: limited.ok,
       summary: limited.summary,
       ...(limited.ok && limited.data !== undefined ? { data: limited.data } : {}),
       ...(!limited.ok ? { error: limited.error } : {}),
-      ...(!limited.ok && limited.error?.outcomeUnknown ? { executionState: 'outcome_unknown' as const }
-        : !limited.ok && limited.error?.code === 'ABORTED' ? { executionState: 'cancelled' as const }
-        : !limited.ok && limited.error?.code === 'TOOL_TIMEOUT' ? { executionState: 'timed_out' as const }
-        : { executionState: 'completed' as const }),
+      ...(backgroundTaskId ? { backgroundTaskId } : {}),
+      executionState,
       truncated: limited.truncated,
       durationMs,
       bytes,
@@ -584,7 +661,10 @@ export class ToolDispatcher {
       meta: { bytes, truncated: limited.truncated },
     });
 
-    this.events.emit({ type: 'tool:end', callId: call.id, name: call.function.name, result, ts: Date.now() });
+    this.events.emit({
+      type: 'tool:end', callId: call.id, name: call.function.name, result, ts: Date.now(),
+      ...(outcome.ok && outcome.fileChanges?.length ? { fileChanges: outcome.fileChanges } : {}),
+    });
     return result;
   }
 }

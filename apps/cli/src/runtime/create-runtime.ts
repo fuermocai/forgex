@@ -17,11 +17,12 @@ import {
   type ApprovalHandler,
 } from '@forgex/security';
 import { BrowserSessionManager, CodeExecutionSessionManager, DapSessionManager, ToolRegistry, createBuiltinTools } from '@forgex/tools';
-import { Advisor, Agent, EvidenceStore, MemoryManager, SessionStore, ToolDispatcher, type AdvisorStage, type ForgeExtension } from '@forgex/core';
+import { Advisor, Agent, BackgroundTaskManager, EvidenceStore, MemoryManager, SessionStore, ToolDispatcher, type AdvisorStage, type ForgeExtension } from '@forgex/core';
 import { createIsolatedCommandExecutor } from './isolated-command.js';
 import { isWindowsSrtBackend } from './sandbox-backend.js';
 import type { LoadedConfig, ResolvedConfig } from '../config/load-config.js';
 import { SubagentManager } from './subagent-manager.js';
+import { dirname, join } from 'node:path';
 
 export interface CreateRuntimeOptions {
   cwd: string;
@@ -50,6 +51,8 @@ export interface ForgeRuntime {
   modelRouter: ModelRouter;
   /** Process-local worker control surface for the local Agent Hub. */
   workers: SubagentManager;
+  /** 后台任务管理器（run_command 的后台执行与 background_* 工具共用） */
+  backgroundTasks: BackgroundTaskManager;
   /** Undefined when project memory is disabled; disabled storage paths are never opened. */
   memory?: MemoryManager;
   store: SessionStore;
@@ -166,6 +169,13 @@ export function createRuntime(options: CreateRuntimeOptions): ForgeRuntime {
     : undefined;
   const browserSessions = browserConfig ? new BrowserSessionManager() : undefined;
   let agent: Agent;
+  // 后台任务：日志与任务记录与会话库同目录，避免污染工作区；
+  // onEvent 通过闭包转发到 Agent 的 EventBus（Agent 在本函数末尾才创建）。
+  const backgroundTasks = new BackgroundTaskManager({
+    outputDir: join(dirname(config.session.dbPath), 'background'),
+    onEvent: (event) => agent?.events.emit(event),
+    logger,
+  });
   const subagents = new SubagentManager({
     config,
     settings,
@@ -190,6 +200,7 @@ export function createRuntime(options: CreateRuntimeOptions): ForgeRuntime {
     ...(subagentDelegationEnabled ? { delegateTask: subagents.execute } : {}),
     ...(memory ? { memoryTools: memory } : {}),
     runCommand: { executeIsolated },
+    backgroundTasks,
   }));
 
   // 工具的默认 cwd 必须是授权工作区根目录，而不是进程 cwd：
@@ -209,10 +220,23 @@ export function createRuntime(options: CreateRuntimeOptions): ForgeRuntime {
     ...(config.agent.maxIterations !== undefined ? { maxIterations: config.agent.maxIterations } : {}),
     maxConcurrency: config.agent.maxConcurrency,
     ...(config.agent.taskBudget ? { defaultTaskBudget: config.agent.taskBudget } : {}),
+    backgroundTasks,
     logger,
     ...(options.sessionId ? { sessionId: options.sessionId } : {}),
     ...(options.extensions ? { extensions: options.extensions } : {}),
   });
+
+  // 上一次运行时可能留下未结束的后台任务：无法确认副作用，一律标记为 unknown，
+  // 并在事件流里给出提示，避免模型误以为任务已完成或直接重试。
+  const restoredUnknown = backgroundTasks.restore().filter((task) => task.status === 'unknown');
+  if (restoredUnknown.length > 0) {
+    agent.events.emit({
+      type: 'notice',
+      level: 'warn',
+      message: `发现 ${restoredUnknown.length} 个上次运行时未结束的后台任务（结果未知），请先用 background_list / background_output 核对：${restoredUnknown.map((task) => task.id).join(', ')}`,
+      ts: Date.now(),
+    });
+  }
 
   // 质量门禁专用调度器（见 ForgeRuntime.gateDispatcher 注释）：独立注册表，
   // 模型看不到也调不到；策略判定、审批与审计复用同一批协作者。
@@ -236,6 +260,7 @@ export function createRuntime(options: CreateRuntimeOptions): ForgeRuntime {
     provider,
     modelRouter,
     workers: subagents,
+    backgroundTasks,
     ...(memory ? { memory } : {}),
     store,
     approvals,
@@ -245,6 +270,7 @@ export function createRuntime(options: CreateRuntimeOptions): ForgeRuntime {
     configPath: loaded.configPath,
     logger,
     close: async () => {
+      await backgroundTasks.close();
       await subagents.close();
       memory?.close();
       codeSessions?.closeAll();

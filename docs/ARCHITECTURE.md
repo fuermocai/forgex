@@ -185,7 +185,7 @@ crates/executor ──► serde / serde_json（独立进程，无 TS 依赖）
 | `git_status` / `git_diff` | read | 只读 Git 状态与差异 |
 | `inspect_process` / `inspect_port` / `inspect_disk` / `inspect_memory` | read | 本机只读诊断 |
 | `read_logs` | read | 读取工作区内日志尾部 |
-| `run_command` | execute | 仅接受 program + args 数组 |
+| `run_command` | execute | 仅接受 program + args 数组；可 `runInBackground` 转入后台（见 8.5） |
 | `correlate_code_runtime` | read | 日志异常 → 代码帧 → Git 变更的确定性关联 |
 | `hybrid_search` | read | 关键词 / 结构 / 语义三层检索，全离线 |
 | `web_search` / `github_query` | read | 固定目标只读联网查询（DuckDuckGo HTML / api.github.com） |
@@ -210,3 +210,30 @@ crates/executor ──► serde / serde_json（独立进程，无 TS 依赖）
 ### 8.4 隔离边界
 
 `code_session`、`dap_debug`、`browser_automation` 与 `ssh_inspect` 不是沙箱：它们以当前 OS 用户权限运行，审批只控制"是否执行"，不限制进程可访问的文件与网络。详见 [安全设计](SECURITY.md) 第 9 节。
+
+### 8.5 后台任务（Background Tasks）
+
+后台执行补齐了 ForgeX 执行模型的一个缺口：工具并发只在同一批调用内并行，模型必须等这一批结束才能进入下一轮推理；而后台任务可以跨越多个推理轮次运行。
+
+| 组件 | 位置 | 职责 |
+| --- | --- | --- |
+| `BackgroundTaskManager` | `packages/core/src/runtime/background/` | 调度、状态机、取消、通知队列、日志分页、重启恢复 |
+| `background_*` 工具 | `packages/tools/src/execution/background-tools.ts` | `background_list` / `background_output` / `background_wait` / `background_stop` |
+| Agent Loop 接入 | `packages/core/src/agent/agent-loop.ts` | 每轮开始注入后台事件；无工具调用且仍有阻塞任务时等待事件而不是轮询模型 |
+
+关键语义：
+
+- **模型显式决定**：是否后台执行由 `run_command.runInBackground` 决定，不做"慢命令关键词"自动判断——`npm test` 可能很快，而某个脚本可能跑几小时。
+- **接受 ≠ 成功**：后台调用返回 `ok=true` + `taskId` + `status=running`，真正的退出码通过事件回传。
+- **通知与工具结果解耦**：`tool_call_id` 仍然只对应一条 tool 消息；完成通知作为运行时事件（显式标注"非用户输入、不代表授权"）注入上下文。
+- **状态机包含 `unknown`**：运行时重启时未结束的任务无法确认副作用，必须由人核对；该状态下禁止新的非只读调用，`background_stop` 是唯一的人工确认出口。
+- **资源锁持有到实际结束**：调度器记录后台任务占用的资源，冲突调用被拒绝，避免"构建结果对应旧代码"。
+- **日志落盘 + 截断 + 分页**：输出不直接进上下文，模型按需 `background_output(offset, maxBytes)` 读取；日志被视为不可信数据。
+- **守护进程**：`daemon=true` 的任务不阻塞本轮结束（开发服务器场景），用 `background_stop` 停止。
+
+第一版的边界（有意不做）：
+
+- 不修改 Rust 执行器协议：TypeScript 侧持有执行 Promise 并管理取消信号；Rust/沙箱路径的输出在结束时一次性落盘，只有 Node 执行器支持实时流式写入。
+- 不跨进程托管：CLI 退出后后台进程不会被新进程接管，重启后只能看到 `unknown`。
+- 不做 Cron 调度与多 Agent 统一调度（后续优先级低于资源级并发与错误恢复）。
+

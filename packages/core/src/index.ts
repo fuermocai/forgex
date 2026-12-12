@@ -29,6 +29,8 @@ export * from './session/jsonl-event-store.js';
 export * from './runtime/metrics.js';
 export * from './runtime/budget-ledger.js';
 export * from './runtime/tool-dispatcher.js';
+export * from './runtime/background/background-task-manager.js';
+export * from './runtime/background/types.js';
 export * from './events/event-bus.js';
 
 /* Phase 1: Task Planning (v0.3.0) */

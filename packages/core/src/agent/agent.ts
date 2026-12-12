@@ -38,6 +38,7 @@ import { EventBus } from '../events/event-bus.js';
 import { MetricsCollector } from '../runtime/metrics.js';
 import { ToolDispatcher } from '../runtime/tool-dispatcher.js';
 import { BudgetLedger } from '../runtime/budget-ledger.js';
+import type { BackgroundTaskManager } from '../runtime/background/background-task-manager.js';
 import type { SessionStore } from '../session/session-store.js';
 import type { MemoryManager } from '../memory/memory-manager.js';
 import type { EvidenceStore } from '../context/evidence-store.js';
@@ -93,6 +94,14 @@ export interface AgentOptions {
   /** Optional default tool allowlist used when a run does not provide its own. */
   defaultAllowedTools?: ReadonlySet<string>;
   defaultTaskBudget?: TaskBudgetLimits;
+  /**
+   * 后台任务管理器（运行时可选项）。
+   * 传入后：run_command 支持 runInBackground，注册 background_* 工具，
+   * 调度器会在任务结束前持有资源锁，主循环会消费后台完成通知。
+   */
+  backgroundTasks?: BackgroundTaskManager;
+  /** 单次等待后台任务通知的上限（毫秒），默认 5 分钟 */
+  backgroundWaitMs?: number;
 }
 
 export interface AgentRunOptions {
@@ -155,6 +164,8 @@ export class Agent {
   private readonly loop: AgentLoop;
   /** 公共只读：CLI 层质量门禁等需要直接走 ToolDispatcher 执行工具（绕开 AgentLoop，保持确定性） */
   readonly dispatcher: ToolDispatcher;
+  /** 后台任务管理器（未启用时为 undefined） */
+  readonly backgroundTasks: BackgroundTaskManager | undefined;
   private readonly store: SessionStore | undefined;
   private readonly audit: AuditLogger;
   private readonly logger: Logger | undefined;
@@ -268,6 +279,7 @@ export class Agent {
       ...(options.cwd ? { cwd: options.cwd } : {}),
       ...(options.maxConcurrency ? { maxConcurrency: options.maxConcurrency } : {}),
       ...(options.logger ? { logger: options.logger } : {}),
+      ...(options.backgroundTasks ? { backgroundTasks: options.backgroundTasks } : {}),
       onApproval: () => this.activeMetrics?.recordApproval(),
     });
 
@@ -293,7 +305,10 @@ export class Agent {
       },
       onModelResponse: (response) => this.persistModelResponse(response),
       ...(options.advisor ? { advisor: options.advisor } : {}),
+      ...(options.backgroundTasks ? { background: options.backgroundTasks } : {}),
+      ...(options.backgroundWaitMs ? { backgroundWaitMs: options.backgroundWaitMs } : {}),
     });
+    this.backgroundTasks = options.backgroundTasks;
   }
 
   /**

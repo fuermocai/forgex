@@ -34,10 +34,19 @@ import { BrowserSessionManager, type BrowserAutomationConfig } from './browser/b
 import { createBrowserTool } from './browser/browser-tool.js';
 import { createDelegateTaskTool, type DelegateTaskExecutor } from './delegation/delegate-task.js';
 import { createMemoryTools, type MemoryToolService } from './memory/memory-tools.js';
+import { createBackgroundTools } from './execution/background-tools.js';
+import type { BackgroundTaskService } from '@forgex/shared';
 
 export { createDelegateTaskTool } from './delegation/delegate-task.js';
 export { createMemoryTools } from './memory/memory-tools.js';
 export type { MemoryToolEntry, MemoryToolService } from './memory/memory-tools.js';
+export {
+  createBackgroundTools,
+  createBackgroundListTool,
+  createBackgroundOutputTool,
+  createBackgroundWaitTool,
+  createBackgroundStopTool,
+} from './execution/background-tools.js';
 export type { DelegateTaskInput, DelegateTaskResult, DelegateTaskBatchResult, DelegateTaskExecutor } from './delegation/delegate-task.js';
 
 export * from './registry/tool-registry.js';
@@ -111,6 +120,8 @@ export function createBuiltinTools(options?: {
   delegateTask?: DelegateTaskExecutor;
   memoryTools?: MemoryToolService;
   runCommand?: RunCommandToolOptions;
+  /** 后台任务服务；不传则不注册 background_* 工具，run_command 也拒绝 runInBackground */
+  backgroundTasks?: BackgroundTaskService;
 }): RegisteredTool[] {
   const hasRemoteHosts = (options?.remoteHosts?.length ?? 0) > 0;
   const languageServers = options?.languageServers ?? [];
@@ -132,7 +143,10 @@ export function createBuiltinTools(options?: {
     createInspectDiskTool(),
     createInspectMemoryTool(),
     createReadLogsTool(),
-    createRunCommandTool(options?.runCommand),
+    createRunCommandTool({
+      ...(options?.runCommand ?? {}),
+      ...(options?.backgroundTasks ? { background: options.backgroundTasks } : {}),
+    }),
     // v0.2.0：SSH 远程只读诊断（条件注册）
     ...(hasRemoteHosts ? [createSshInspectTool()] : []),
     // v0.2.0：代码+运行环境关联分析（纯确定性，无条件注册）
@@ -151,6 +165,7 @@ export function createBuiltinTools(options?: {
       : []),
     ...(options?.delegateTask ? [createDelegateTaskTool(options.delegateTask)] : []),
     ...(options?.memoryTools ? createMemoryTools(options.memoryTools) : []),
+    ...(options?.backgroundTasks ? createBackgroundTools(options.backgroundTasks) : []),
   ];
   return tools as unknown as RegisteredTool[];
 }
