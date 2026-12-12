@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { DesktopTaskDetail, DesktopTaskPlan, DesktopTaskRunOptions, DesktopTaskRunSummary, DesktopTaskWorktreeDiff, DesktopWorkflowOption } from '../../shared/desktop-api.js';
 
-export function TaskPanel(props: { projectPath: string; busy: boolean }) {
+export function TaskPanel(props: { projectPath: string; busy: boolean; initialPrompt?: string; onInitialPromptConsumed?(): void }) {
   const [runs, setRuns] = useState<DesktopTaskRunSummary[]>([]);
   const [workflows, setWorkflows] = useState<DesktopWorkflowOption[]>([]);
   const [detail, setDetail] = useState<DesktopTaskDetail | null>(null);
@@ -21,6 +21,12 @@ export function TaskPanel(props: { projectPath: string; busy: boolean }) {
   const [diff, setDiff] = useState<DesktopTaskWorktreeDiff | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!props.initialPrompt) return;
+    setPrompt(props.initialPrompt);
+    props.onInitialPromptConsumed?.();
+  }, [props.initialPrompt, props.onInitialPromptConsumed]);
 
   const refreshRuns = useCallback(async () => {
     setRuns(await window.forgex.listTasks());
@@ -176,10 +182,10 @@ export function TaskPanel(props: { projectPath: string; busy: boolean }) {
     <section className="task-panel">
       <div className="task-main">
         <form className="task-create" onSubmit={(event) => void start(event)}>
-          <div className="task-kicker">CLI 任务 Harness</div>
-          <h1>执行一个可验收、可恢复的任务</h1>
+          <div className="task-kicker">任务执行</div>
+          <h1>写下目标，先审阅计划，再开始执行</h1>
           <textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} rows={4}
-            placeholder="说明要完成的目标；ForgeX 会先生成计划，等待你审阅后执行。" disabled={props.busy || loading} />
+            placeholder="描述想完成的结果。ForgeX 会先整理步骤和验收方式，等你确认后再执行。" disabled={props.busy || loading} />
           <div className="task-options">
             <label>工作流
               <select value={workflowId} onChange={(event) => setWorkflowId(event.target.value)} disabled={props.busy || loading}>

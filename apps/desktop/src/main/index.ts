@@ -17,12 +17,12 @@ async function createWindow(): Promise<void> {
     height: 840,
     minWidth: 880,
     minHeight: 600,
-    backgroundColor: '#10151c',
+    backgroundColor: '#f4f6fa',
     ...(process.platform === 'win32' ? {
       titleBarStyle: 'hidden' as const,
       titleBarOverlay: {
-        color: '#171e27',
-        symbolColor: '#9aa8b8',
+        color: '#fbfcfe',
+        symbolColor: '#69768c',
         height: 40,
       },
     } : {}),

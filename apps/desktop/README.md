@@ -29,6 +29,7 @@ The **Chat** view remains ordinary Agent conversation. Use **Tasks** when a requ
 
 ## Configuration and data
 
+- New installs use the light paper appearance by default. Existing saved appearance preferences are kept.
 - Model settings use the existing ForgeX `~/.forgex/config.json` and `~/.forgex/credentials.json` storage.
 - Recent project paths are kept in Electron's per-user `userData/recent-projects.json` file.
 - Sessions, project memory, audit events, and tool permissions continue to use the existing workspace/config paths.

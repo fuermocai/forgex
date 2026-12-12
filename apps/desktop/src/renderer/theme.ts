@@ -11,9 +11,9 @@ export function isThemeId(value: string | null): value is ThemeId {
 export function readSavedTheme(): ThemeId {
   try {
     const savedTheme = window.localStorage.getItem(THEME_STORAGE_KEY);
-    return isThemeId(savedTheme) ? savedTheme : 'graphite';
+    return isThemeId(savedTheme) ? savedTheme : 'paper';
   } catch {
-    return 'graphite';
+    return 'paper';
   }
 }
 

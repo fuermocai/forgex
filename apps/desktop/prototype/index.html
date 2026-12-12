@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f6f8fc" />
+    <title>ForgeX · 工作台预览</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <svg class="icon-defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <symbol id="i-spark" viewBox="0 0 24 24"><path d="m12 2 1.55 6.45L20 10l-6.45 1.55L12 18l-1.55-6.45L4 10l6.45-1.55L12 2Z"/><path d="m19 16 .7 2.3L22 19l-2.3.7L19 22l-.7-2.3L16 19l2.3-.7L19 16Z"/></symbol>
+      <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H6l-3 2v-6.5A7.5 7.5 0 1 1 20 11.5Z"/><path d="M8 11h.01M12 11h.01M16 11h.01"/></symbol>
+      <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6h.01M4 12h.01M4 18h.01"/></symbol>
+      <symbol id="i-git" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="18" cy="19" r="2"/><circle cx="6" cy="19" r="2"/><path d="M6 7v10M18 17v-2a4 4 0 0 0-4-4H6"/><path d="m12 7 2-2-2-2"/></symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H10l2 2h6.5A2.5 2.5 0 0 1 21 9.5v8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-10Z"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5"/></symbol>
+      <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+      <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+      <symbol id="i-send" viewBox="0 0 24 24"><path d="m21 3-7.2 18-3.7-7.1L3 10.2 21 3Z"/><path d="M10.1 13.9 15 9"/></symbol>
+      <symbol id="i-clip" viewBox="0 0 24 24"><path d="m8 12.5 7.1-7.1a4 4 0 1 1 5.7 5.7l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2"/></symbol>
+      <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+      <symbol id="i-branch" viewBox="0 0 24 24"><circle cx="6" cy="4" r="2"/><circle cx="6" cy="20" r="2"/><circle cx="18" cy="7" r="2"/><path d="M6 6v12M18 9a5 5 0 0 1-5 5H6"/></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19 13a7 7 0 0 0 0-2l2-1.5-2-3.5-2.4 1a7 7 0 0 0-1.7-1L14.5 3h-5L9 6a7 7 0 0 0-1.7 1L5 6l-2 3.5L5 11a7 7 0 0 0 0 2l-2 1.5L5 18l2.3-1a7 7 0 0 0 1.7 1l.5 3h5l.5-3a7 7 0 0 0 1.7-1l2.3 1 2-3.5L19 13Z"/></symbol>
+      <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></symbol>
+      <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+      <symbol id="i-file" viewBox="0 0 24 24"><path d="M13 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10Z"/><path d="M13 3v7h7M8 15h8M8 18h5"/></symbol>
+      <symbol id="i-branch-small" viewBox="0 0 24 24"><circle cx="7" cy="5" r="2"/><circle cx="17" cy="19" r="2"/><path d="M7 7v10a2 2 0 0 0 2 2h6M17 17v-4a4 4 0 0 0-4-4H9"/></symbol>
+    </svg>
+
+    <div class="app-frame">
+      <aside class="sidebar">
+        <div class="brand-row">
+          <div class="brand-mark"><span>F</span></div>
+          <div class="brand-name">Forge<span>X</span><small>LOCAL AGENT</small></div>
+          <button class="icon-button sidebar-collapse" aria-label="收起侧栏" title="收起侧栏"><svg><use href="#i-panel"/></svg></button>
+        </div>
+
+        <button class="new-task-button" id="newTask"><svg><use href="#i-plus"/></svg><span>新建任务</span><kbd>⌘ K</kbd></button>
+        <label class="search-box"><svg><use href="#i-search"/></svg><input id="sessionSearch" placeholder="搜索会话" aria-label="搜索会话"><kbd>⌘ F</kbd></label>
+
+        <div class="nav-section-label">工作区</div>
+        <nav class="primary-nav" aria-label="工作区导航">
+          <button class="nav-item" data-view="home"><svg><use href="#i-spark"/></svg><span>工作台</span></button>
+          <button class="nav-item active" data-view="chat"><svg><use href="#i-chat"/></svg><span>对话</span><span class="nav-count">4</span></button>
+          <button class="nav-item" data-view="tasks"><svg><use href="#i-list"/></svg><span>任务记录</span></button>
+          <button class="nav-item" data-view="git"><svg><use href="#i-git"/></svg><span>Git 变更</span><span class="change-count">3</span></button>
+        </nav>
+
+        <div class="project-heading">
+          <div class="nav-section-label">项目</div>
+          <button class="small-icon-button" aria-label="添加项目" title="添加项目"><svg><use href="#i-plus"/></svg></button>
+        </div>
+        <button class="project-switcher" id="projectSwitcher">
+          <span class="project-icon"><svg><use href="#i-folder"/></svg></span>
+          <span class="project-label"><strong>ForgeX</strong><small>E:\ForgeX</small></span>
+          <svg class="chevron"><use href="#i-chevron-down"/></svg>
+        </button>
+
+        <div class="session-heading"><span>最近会话</span><button class="small-icon-button" aria-label="更多会话"><svg><use href="#i-more"/></svg></button></div>
+        <div class="session-list" id="sessionList">
+          <button class="session-item selected" data-session="layout"><span class="session-status running"></span><span class="session-copy"><strong>桌面端交互重设计</strong><small>正在进行 · 刚刚</small></span><span class="session-more">···</span></button>
+          <button class="session-item" data-session="budget"><span class="session-status"></span><span class="session-copy"><strong>分层预算账本边界检查</strong><small>今天 10:42</small></span><span class="session-more">···</span></button>
+          <button class="session-item" data-session="ssh"><span class="session-status"></span><span class="session-copy"><strong>SSH 诊断流程梳理</strong><small>昨天</small></span><span class="session-more">···</span></button>
+          <button class="session-item" data-session="readme"><span class="session-status"></span><span class="session-copy"><strong>更新桌面端安装说明</strong><small>周二</small></span><span class="session-more">···</span></button>
+          <div class="session-empty" id="sessionEmpty">没有匹配的会话</div>
+        </div>
+
+        <div class="sidebar-bottom">
+          <div class="connection-card"><span class="connection-orb"></span><div><strong>Agent 已就绪</strong><small>GPT-5.4 · 本地工作区</small></div><button aria-label="模型设置" class="small-icon-button"><svg><use href="#i-settings"/></svg></button></div>
+          <button class="profile-row"><span class="avatar">F</span><span><strong>本地工作空间</strong><small>标准权限</small></span><svg class="profile-more"><use href="#i-more"/></svg></button>
+        </div>
+      </aside>
+
+      <main class="main-shell">
+        <header class="topbar">
+          <div class="breadcrumbs"><span class="crumb-muted">ForgeX</span><svg><use href="#i-chevron"/></svg><span class="crumb-current" id="breadcrumbCurrent">对话</span><span class="branch-pill"><svg><use href="#i-branch"/></svg>main</span></div>
+          <div class="topbar-actions"><button class="permission-pill"><span></span>工作区可写<svg><use href="#i-chevron-down"/></svg></button><span class="topbar-divider"></span><button class="icon-button" id="toggleDetails" title="显示或隐藏任务详情" aria-label="显示或隐藏任务详情"><svg><use href="#i-panel"/></svg></button><button class="avatar small-avatar">林</button></div>
+        </header>
+
+        <section class="workspace" id="chatView">
+          <div class="conversation-column">
+            <div class="conversation-header">
+              <div class="conversation-title"><div class="thread-mark"><svg><use href="#i-spark"/></svg></div><div><h1 id="threadTitle">桌面端交互重设计</h1><p><span class="active-indicator"></span><span id="threadSubtitle">正在执行 · 已完成 2 / 4 个步骤</span></p></div></div>
+              <div class="conversation-actions"><button class="icon-button" title="搜索会话" aria-label="搜索会话"><svg><use href="#i-search"/></svg></button><button class="icon-button" title="更多操作" aria-label="更多操作"><svg><use href="#i-more"/></svg></button></div>
+            </div>
+
+            <div class="messages" id="messages">
+              <div class="day-divider"><span>今天，14:32</span></div>
+              <article class="message user-message"><div class="message-avatar user-avatar">林</div><div class="message-body"><div class="message-author">你 <time>14:32</time></div><div class="user-bubble">帮我重新设计桌面端，参考一下 LobsterAI 的任务入口，把当前项目、执行步骤和 Git 变化放得更清楚。</div></div></article>
+
+              <article class="message assistant-message"><div class="assistant-avatar"><svg><use href="#i-spark"/></svg></div><div class="message-body"><div class="message-author">ForgeX <time>14:32</time><span class="model-tag">GPT-5.4</span></div><div class="assistant-copy"><p>我先梳理现有桌面端结构和工作流，再给你一版可以直接预览的网页原型。对话、任务记录和 Git 变更会放进同一个工作区。</p><p>当前原型会使用模拟数据，不会触发真实 Agent 或修改项目文件。</p></div></div></article>
+
+              <div class="activity-block" id="activityBlock">
+                <div class="activity-heading"><span class="activity-line"></span><span class="activity-icon"><svg><use href="#i-terminal"/></svg></span><strong>执行进度</strong><span class="activity-live"><i></i>进行中</span><button class="small-icon-button" id="collapseActivity" aria-label="折叠执行进度"><svg><use href="#i-chevron-down"/></svg></button></div>
+                <div class="activity-content" id="activityContent">
+                  <div class="step-row completed"><span class="step-marker"><svg><use href="#i-check"/></svg></span><span class="step-copy"><strong>阅读桌面端结构与功能入口</strong><small>已检查 8 个组件和 IPC 契约</small></span><span class="step-time">完成</span></div>
+                  <div class="step-row completed"><span class="step-marker"><svg><use href="#i-check"/></svg></span><span class="step-copy"><strong>参考 LobsterAI 信息架构</strong><small>任务入口、项目上下文、进度反馈</small></span><span class="step-time">完成</span></div>
+                  <div class="step-row current"><span class="step-marker"><span></span></span><span class="step-copy"><strong>搭建网页交互原型</strong><small>工作台 · 对话 · 任务记录 · Git 变更</small></span><span class="step-time">进行中</span></div>
+                  <div class="step-row upcoming"><span class="step-marker"></span><span class="step-copy"><strong>在浏览器检查版式</strong><small>等待原型完成</small></span></div>
+                </div>
+              </div>
+
+              <div class="assistant-tail"><span class="tiny-spark"><svg><use href="#i-spark"/></svg></span><span>每一步都可以查看，敏感操作会先征求你的同意。</span></div>
+            </div>
+
+            <div class="composer-wrap">
+              <form class="composer" id="composerForm">
+                <textarea id="promptInput" rows="2" placeholder="描述一个任务，或直接提问…" aria-label="描述任务或提问"></textarea>
+                <div class="composer-footer"><div class="composer-tools"><button type="button" class="attach-button" title="添加文件"><svg><use href="#i-clip"/></svg></button><span class="tool-divider"></span><div class="mode-toggle" role="group" aria-label="工作模式"><button type="button" class="mode-option selected" data-mode="task">执行任务</button><button type="button" class="mode-option" data-mode="chat">只聊天</button></div></div><div class="composer-submit"><span class="enter-hint">Enter 发送</span><button class="send-button" type="submit" aria-label="发送"><svg><use href="#i-send"/></svg></button></div></div>
+              </form>
+              <div class="composer-note">ForgeX 会在本地工作区内操作 · <button id="permissionInfo">查看权限</button></div>
+            </div>
+          </div>
+
+          <aside class="details-panel" id="detailsPanel">
+            <div class="details-header"><div><span class="details-eyebrow">当前任务</span><h2>桌面端交互重设计</h2></div><button class="small-icon-button" aria-label="更多任务选项"><svg><use href="#i-more"/></svg></button></div>
+            <div class="task-progress-card"><div class="progress-top"><span class="progress-label"><i></i>执行中</span><span>2 / 4</span></div><div class="progress-track"><span></span></div><p>网页原型完成后会在这里展示验收结果。</p></div>
+
+            <section class="detail-section"><div class="section-heading"><h3>工作计划</h3><button class="text-button">查看全部</button></div><div class="mini-steps"><div class="mini-step done"><span class="mini-step-icon"><svg><use href="#i-check"/></svg></span><span>检查现有工作流</span></div><div class="mini-step done"><span class="mini-step-icon"><svg><use href="#i-check"/></svg></span><span>确定页面信息架构</span></div><div class="mini-step active"><span class="mini-step-icon"><i></i></span><span>制作网页原型</span></div><div class="mini-step"><span class="mini-step-icon"></span><span>浏览器检查与交接</span></div></div></section>
+
+            <section class="detail-section files-section"><div class="section-heading"><h3>Git 变更</h3><button class="file-count" data-view="git">3 个文件</button></div><div class="file-row"><span class="file-type tsx">TSX</span><span class="file-name">renderer/App.tsx</span><span class="file-diff"><b>+24</b> <i>−8</i></span></div><div class="file-row"><span class="file-type css">CSS</span><span class="file-name">renderer/styles.css</span><span class="file-diff"><b>+96</b> <i>−31</i></span></div><div class="file-row"><span class="file-type ts">TS</span><span class="file-name">renderer/theme.ts</span><span class="file-diff"><b>+8</b> <i>−2</i></span></div><button class="review-link" data-view="git">审阅全部变更 <svg><use href="#i-chevron"/></svg></button></section>
+
+            <div class="details-bottom"><div class="detail-meta"><span>运行模式</span><strong>任务计划</strong></div><div class="detail-meta"><span>隔离方式</span><strong><svg><use href="#i-branch-small"/></svg>Git worktree</strong></div><p class="isolation-note">文件和分支与当前工作区隔离，进程和网络不隔离。</p></div>
+          </aside>
+        </section>
+
+        <section class="page-view" id="homeView" hidden></section>
+        <section class="page-view" id="tasksView" hidden></section>
+        <section class="page-view" id="gitView" hidden></section>
+        <div class="toast" id="toast" role="status" aria-live="polite"></div>
+      </main>
+    </div>
+    <script src="./app.js"></script>
+  </body>
+</html>
