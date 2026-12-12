@@ -87,6 +87,10 @@ describe('WorkspaceEditPreviewStore', () => {
     expect(store.approvalPreview(preview.previewId, 'session-a')).toContain('--- space file.ts ---');
     const result = await store.apply(preview.previewId, makeCtx());
     expect(result.files).toEqual(expect.arrayContaining(['space file.ts', 'b.ts']));
+    expect(result.fileChanges).toMatchObject([
+      { path: 'space file.ts', added: 1, removed: 1 },
+      { path: 'b.ts', added: 1, removed: 1 },
+    ]);
   });
 
   it('rejects stale source content and overlapping ranges', async () => {

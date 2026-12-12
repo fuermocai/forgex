@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { JsonValue, ToolContext, ToolDefinition, ToolOutcome } from '@forgex/shared';
 import { createUnifiedDiff } from '@forgex/shared';
-import { errorToOutcome, toolError, toolOk } from '../tool-result.js';
+import { errorToOutcome, fileChangeOk, toolError, toolOk } from '../tool-result.js';
 import { atomicWriteText, readWholeText, toWorkspaceRelative } from './fs-utils.js';
 
 const inputSchema = z.object({
@@ -46,7 +46,7 @@ export function createHashlineEditTool(): ToolDefinition<Input> {
         const rel = toWorkspaceRelative(ctx.workspaceRoot, absPath);
         const diff = createUnifiedDiff(original, updated, rel);
         const bytesWritten = await atomicWriteText(absPath, updated);
-        return toolOk(`Updated ${rel}`, {
+        return fileChangeOk(`Updated ${rel}`, {
           path: rel,
           line: input.line,
           changed: true,
@@ -55,7 +55,7 @@ export function createHashlineEditTool(): ToolDefinition<Input> {
           removed: diff.stat.removed,
           diff: diff.patch,
           bytesWritten,
-        });
+        }, diff.preview);
       } catch (error) {
         return errorToOutcome(error);
       }

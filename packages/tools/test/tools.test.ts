@@ -17,6 +17,7 @@ import {
   createReadFileTool,
   createReadLogsTool,
   createRunCommandTool,
+  createWriteFileTool,
   ToolRegistry,
   type ProcessResult,
 } from '../src/index.js';
@@ -147,6 +148,7 @@ describe('edit_file_hashline', () => {
     const anchor = (read.data as { lineHashes: Array<{ line: number; hash: string }> }).lineHashes[0]!;
     const edited = expectOk(await createHashlineEditTool().execute({ path: 'src/a.ts', line: anchor.line, lineHash: anchor.hash, newText: 'export const answer = 43;' }, makeCtx()));
     expect(edited.data).toMatchObject({ changed: true, line: 1 });
+    expect(edited.fileChanges).toMatchObject([{ path: 'src/a.ts', added: 1, removed: 1 }]);
     const stale = await createHashlineEditTool().execute({ path: 'src/a.ts', line: anchor.line, lineHash: anchor.hash, newText: 'bad' }, makeCtx());
     expect(stale.ok).toBe(false);
     if (!stale.ok) expect(stale.error.code).toBe('TOOL_FAILED');
@@ -180,6 +182,7 @@ describe('edit_file', () => {
       ),
     );
     expect(outcome.data).toMatchObject({ changed: true, added: 1, removed: 1 });
+    expect(outcome.fileChanges?.[0]?.lines).toContainEqual({ kind: 'add', newLine: 1, text: 'export const answer = 43;' });
     expect((outcome.data as { diff: string }).diff).toContain('+export const answer = 43;');
     const after = expectOk(await createReadFileTool().execute({ path: 'src/a.ts' }, makeCtx()));
     expect((after.data as { content: string }).content).toContain('answer = 43');
@@ -192,6 +195,24 @@ describe('edit_file', () => {
     );
     expect(outcome.ok).toBe(false);
     if (!outcome.ok) expect(outcome.error.code).toBe('TOOL_FAILED');
+  });
+});
+
+describe('write_file previews', () => {
+  it('shows the actual overwrite, and skips identical and refused writes', async () => {
+    const tool = createWriteFileTool();
+    const input = { path: 'README.md', content: 'new title\n', overwrite: true };
+    const refused = await tool.execute({ ...input, overwrite: false }, makeCtx());
+    expect(refused.ok).toBe(false);
+    expect(refused).not.toHaveProperty('fileChanges');
+    const changed = expectOk(await tool.execute(input, makeCtx()));
+    expect(changed.fileChanges?.[0]?.lines).toEqual([
+      { kind: 'del', oldLine: 1, text: '# Demo' },
+      { kind: 'add', newLine: 1, text: 'new title' },
+    ]);
+    expect(changed.data).not.toHaveProperty('diff');
+    const unchanged = expectOk(await tool.execute(input, makeCtx()));
+    expect(unchanged.fileChanges).toBeUndefined();
   });
 });
 

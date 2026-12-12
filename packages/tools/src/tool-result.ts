@@ -3,7 +3,7 @@
  *
  * 统一出口可以避免每个工具手写结构，减少"ok=false 却忘记带 error"这类缺陷。
  */
-import type { JsonValue, ToolErrorInfo, ToolOutcome } from '@forgex/shared';
+import type { FileChangePreview, JsonValue, ToolErrorInfo, ToolOutcome } from '@forgex/shared';
 
 /**
  * 成功结果。
@@ -14,13 +14,23 @@ export function toolOk<T>(
   summary: string,
   data?: T,
   truncated?: boolean,
-): ToolOutcome<JsonValue> {
+): Extract<ToolOutcome<JsonValue>, { ok: true }> {
   return {
     ok: true,
     summary,
     ...(data !== undefined ? { data: data as unknown as JsonValue } : {}),
     ...(truncated ? { truncated: true } : {}),
   };
+}
+
+/** Carries display-only changes outside the data sent to the model. */
+export function fileChangeOk(
+  summary: string,
+  data: unknown,
+  preview: FileChangePreview | FileChangePreview[] | undefined,
+): ToolOutcome<JsonValue> {
+  const changes = preview ? (Array.isArray(preview) ? preview : [preview]) : [];
+  return { ...toolOk(summary, data), ...(changes.length ? { fileChanges: changes } : {}) };
 }
 
 export function toolError(

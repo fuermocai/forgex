@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { JsonValue, ToolContext, ToolDefinition, ToolOutcome } from '@forgex/shared';
-import { errorToOutcome, toolOk } from '../tool-result.js';
+import { errorToOutcome, fileChangeOk } from '../tool-result.js';
 import { WorkspaceEditPreviewStore } from './workspace-edit.js';
 
 const inputSchema = z.object({ previewId: z.string().regex(/^[a-f0-9]{24}$/) });
@@ -28,8 +28,8 @@ export function createApplyWorkspaceEditTool(store: WorkspaceEditPreviewStore): 
     tags: ['coding', 'write', 'lsp'],
     async execute(input: Input, ctx: ToolContext): Promise<ToolOutcome<JsonValue>> {
       try {
-        const result = await store.apply(input.previewId, ctx);
-        return toolOk(result.changed ? `已应用 WorkspaceEdit：${result.files.length} 个文件` : 'WorkspaceEdit 没有内容变化', result);
+        const { fileChanges, ...result } = await store.apply(input.previewId, ctx);
+        return fileChangeOk(result.changed ? `已应用 WorkspaceEdit：${result.files.length} 个文件` : 'WorkspaceEdit 没有内容变化', result, fileChanges);
       } catch (error) {
         return errorToOutcome(error);
       }

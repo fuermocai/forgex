@@ -5,7 +5,8 @@ import { open, unlink } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { JsonValue, ToolContext, ToolDefinition, ToolOutcome } from '@forgex/shared';
-import { errorToOutcome, toolError, toolOk } from '../tool-result.js';
+import { createWritePreview } from '@forgex/shared';
+import { errorToOutcome, fileChangeOk, toolError } from '../tool-result.js';
 import { atomicWriteText, readWholeText, toWorkspaceRelative } from './fs-utils.js';
 
 const inputSchema = z.object({
@@ -35,16 +36,17 @@ export function createWriteFileTool(): ToolDefinition<Input> {
         }
         const absPath = await ctx.workspace.resolve(input.path, 'write', ctx.cwd);
         const rel = toWorkspaceRelative(ctx.workspaceRoot, absPath);
+        const original = input.overwrite ? await readBeforeOverwrite(absPath) : '';
         const bytesWritten = input.overwrite
           ? await atomicWriteText(absPath, input.content)
           : await createWithoutOverwrite(absPath, input.content);
         const persisted = await readWholeText(absPath, MAX_WRITE_BYTES);
-        return toolOk(`已写入 ${rel}（${bytesWritten} 字节）`, {
+        return fileChangeOk(`已写入 ${rel}（${bytesWritten} 字节）`, {
           path: rel,
           changed: true,
           contentHash: hashContent(persisted),
           bytesWritten,
-        });
+        }, original === undefined ? undefined : createWritePreview(original, persisted, rel));
       } catch (err) {
         if (err && typeof err === 'object' && 'code' in err && err.code === 'EEXIST') {
           return toolError('TOOL_FAILED', `文件已存在，拒绝覆盖: ${input.path}（如需替换，请设置 overwrite=true）`, {
@@ -55,6 +57,16 @@ export function createWriteFileTool(): ToolDefinition<Input> {
       }
     },
   };
+}
+
+// Previewing is best effort. Only ENOENT proves we can show all lines as new.
+async function readBeforeOverwrite(path: string): Promise<string | undefined> {
+  try {
+    return await readWholeText(path, MAX_WRITE_BYTES);
+  } catch (error) {
+    const cause = error instanceof Error ? error.cause : undefined;
+    return cause && typeof cause === 'object' && 'code' in cause && cause.code === 'ENOENT' ? '' : undefined;
+  }
 }
 
 function hashContent(content: string): string {

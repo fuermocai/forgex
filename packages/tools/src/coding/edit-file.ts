@@ -14,7 +14,7 @@ import { z } from 'zod';
 import { createHash } from 'node:crypto';
 import type { JsonValue, ToolContext, ToolDefinition, ToolOutcome } from '@forgex/shared';
 import { createUnifiedDiff } from '@forgex/shared';
-import { errorToOutcome, toolError, toolOk } from '../tool-result.js';
+import { errorToOutcome, fileChangeOk, toolError, toolOk } from '../tool-result.js';
 import { atomicWriteText, readWholeText, toWorkspaceRelative } from './fs-utils.js';
 
 const inputSchema = z.object({
@@ -83,7 +83,7 @@ export function createEditFileTool(): ToolDefinition<Input> {
         const bytesWritten = await atomicWriteText(absPath, updated);
         const persisted = await readWholeText(absPath, MAX_EDIT_BYTES);
 
-        return toolOk(
+        return fileChangeOk(
           `已修改 ${rel}：+${diff.stat.added} -${diff.stat.removed} 行` +
             (input.replaceAll && occurrences > 1 ? `（${occurrences} 处）` : ''),
           {
@@ -96,6 +96,7 @@ export function createEditFileTool(): ToolDefinition<Input> {
             diff: diff.patch,
             bytesWritten,
           },
+          diff.preview,
         );
       } catch (err) {
         return errorToOutcome(err);

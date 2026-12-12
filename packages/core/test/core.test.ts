@@ -233,6 +233,21 @@ function assertProtocolComplete(result: AgentRunResult, fixture: AgentFixture): 
 /* ------------------------------------------------------------------ */
 
 describe('AgentLoop 工具闭环', () => {
+  it('emits bounded write previews separately from model results and verification evidence', async () => {
+    fake = await startFakeModel((_body, index) => index === 0
+      ? { toolCalls: [toolCall('write', 'write_file', { path: 'large.ts', content: 'const sample = 123;\n'.repeat(600) })] }
+      : { content: 'done' });
+    const { agent, events } = createAgent({ baseUrl: fake.baseUrl, approve: true });
+    await agent.run('Create large.ts');
+    const event = events.find((item) => item.type === 'tool:end');
+    expect(event).toMatchObject({
+      fileChanges: [{ path: 'large.ts', added: 600, removed: 0, truncated: true }],
+      result: { ok: true, truncated: false, data: { changed: true, contentHash: expect.any(String) } },
+    });
+    expect(event?.result).not.toHaveProperty('fileChanges');
+    expect(lastToolContent(fake.requests[1])).not.toContain('const sample');
+  });
+
   it('模型调用 read_file，真实读取文件并把结果回传模型', async () => {
     fake = await startFakeModel((_body, index) => {
       if (index === 0) {
@@ -325,6 +340,7 @@ describe('安全链路', () => {
 
     expect(result.reason).toBe('completed');
     expect(result.text).toContain('拒绝');
+    expect(fixture.events.find((event) => event.type === 'tool:end')).not.toHaveProperty('fileChanges');
     expect(await readFile(join(root, 'a.ts'), 'utf8')).toContain('answer = 42');
     expect(result.metrics.approvals).toBe(1);
     expect(fixture.auditSink.all.some((event) => event.type === 'approval' && event.decision === 'denied')).toBe(true);
@@ -348,6 +364,13 @@ describe('安全链路', () => {
     const result = await fixture.agent.run('把 answer 改成 43');
 
     expect(result.text).toContain('diff 已应用');
+    expect(fixture.events.find((event) => event.type === 'tool:end')).toMatchObject({
+      fileChanges: [{ path: 'a.ts', lines: [
+        { kind: 'del', oldLine: 1, text: 'export const answer = 42;' },
+        { kind: 'add', newLine: 1, text: 'export const answer = 43;' },
+        { kind: 'equal', oldLine: 2, newLine: 2, text: '// 中文注释' },
+      ] }],
+    });
     expect(await readFile(join(root, 'a.ts'), 'utf8')).toContain('answer = 43');
     assertProtocolComplete(result, fixture);
   });

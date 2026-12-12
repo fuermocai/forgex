@@ -9,7 +9,14 @@
  * 规模超过阈值时退化为"整段替换"，保证不会因超大文件卡死。
  */
 
+import { stripVTControlCharacters } from 'node:util';
+import type { FileChangeLine, FileChangePreview } from '../types/index.js';
+import { redactText } from './redact.js';
+
 const MAX_DP_CELLS = 4_000_000;
+const MAX_PREVIEW_LINES = 40;
+const MAX_LINE_CHARS = 240;
+const MAX_OVERWRITE_LINES = 50_000;
 
 export interface DiffStat {
   added: number;
@@ -96,7 +103,10 @@ function toOps(oldLines: string[], newLines: string[]): Op[] {
 
 /** 统计新增/删除行数 */
 export function diffStat(oldText: string, newText: string): DiffStat {
-  const ops = toOps(splitLines(oldText), splitLines(newText));
+  return countChanges(toOps(splitLines(oldText), splitLines(newText)));
+}
+
+function countChanges(ops: Op[]): DiffStat {
   let added = 0;
   let removed = 0;
   for (const op of ops) {
@@ -104,6 +114,49 @@ export function diffStat(oldText: string, newText: string): DiffStat {
     else if (op.kind === 'del') removed += 1;
   }
   return { added, removed };
+}
+
+/** Keeps untrusted file text on one terminal row and masks quoted config values. */
+export function fileDisplayText(text: string): string {
+  const plain = stripVTControlCharacters(text)
+    .replace(/[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]/gu, (char) => char === '\t' ? '    ' : '');
+  // Quoted values can contain spaces or be cut off before their closing quote.
+  return redactText(plain.replace(
+    /((?:api[-_]?key|token|secret|password|passwd|authorization|cookie|private[-_]?key)["']?\s*[:=]\s*)(["'])(?:\\.|(?!\2)[^\\])*(?:\2|$)/gi,
+    '$1$2***$2',
+  ));
+}
+
+function hideContents(path: string, text: string): boolean {
+  return /(?:^|[\\/])(?:\.env(?:\..+)?|credentials\.json|id_rsa|id_ed25519)$/i.test(path)
+    || /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/.test(text);
+}
+
+function previewLine(text: string): string {
+  // Limit work even for minified files. Keep a lookahead for redaction before clipping.
+  const safe = fileDisplayText(text.slice(0, MAX_LINE_CHARS * 2));
+  if (safe.length <= MAX_LINE_CHARS && text.length <= MAX_LINE_CHARS * 2) return safe;
+  return safe.slice(0, MAX_LINE_CHARS).replace(/[\ud800-\udbff]$/, '') + '…';
+}
+
+/** Avoid constructing a full patch for a newly created file. */
+export function createWritePreview(original: string, updated: string, path: string): FileChangePreview | undefined {
+  if (original === updated) return undefined;
+  if (original === '') {
+    if (hideContents(path, updated)) return undefined;
+    let added = updated.endsWith('\n') ? 0 : 1;
+    for (const char of updated) {
+      if (char === '\n') added += 1;
+    }
+    const lines = updated.split(/\r?\n/, MAX_PREVIEW_LINES).slice(0, added)
+      .map<FileChangeLine>((text, index) => ({ kind: 'add', newLine: index + 1, text: previewLine(text) }));
+    return { path: fileDisplayText(path), added, removed: 0, lines, truncated: added > lines.length };
+  }
+  // A 2 MiB input can still contain millions of empty lines. Don't allocate a
+  // full operation list just for an optional UI preview of such an overwrite.
+  if (original.split('\n', MAX_OVERWRITE_LINES + 1).length > MAX_OVERWRITE_LINES ||
+      updated.split('\n', MAX_OVERWRITE_LINES + 1).length > MAX_OVERWRITE_LINES) return undefined;
+  return createUnifiedDiff(original, updated, path).preview;
 }
 
 /**
@@ -116,47 +169,64 @@ export function createUnifiedDiff(
   newText: string,
   filename = 'file',
   context = 3,
-): { patch: string; stat: DiffStat; hasChanges: boolean } {
+): { patch: string; stat: DiffStat; hasChanges: boolean; preview?: FileChangePreview } {
   const ops = toOps(splitLines(oldText), splitLines(newText));
-  const stat = diffStat(oldText, newText);
+  const stat = countChanges(ops);
   if (stat.added === 0 && stat.removed === 0) {
     return { patch: '', stat, hasChanges: false };
   }
 
   // 只保留变更附近 context 行的修改索引，并合并相邻区间
-  const changed: number[] = [];
-  ops.forEach((op, idx) => {
-    if (op.kind !== 'equal') changed.push(idx);
-  });
   const ranges: Array<[number, number]> = [];
-  for (const idx of changed) {
+  ops.forEach((op, idx) => {
+    if (op.kind === 'equal') return;
     const from = Math.max(0, idx - context);
     const to = Math.min(ops.length - 1, idx + context);
     const last = ranges[ranges.length - 1];
     if (last && from <= last[1] + 1) last[1] = Math.max(last[1], to);
     else ranges.push([from, to]);
-  }
+  });
 
   const lines: string[] = [`--- a/${filename}`, `+++ b/${filename}`];
+  const preview: FileChangePreview | undefined = hideContents(filename, oldText) || hideContents(filename, newText) ? undefined : {
+    path: fileDisplayText(filename), ...stat, lines: [], truncated: false,
+  };
+  let oldLine = 1;
+  let newLine = 1;
+  let cursor = 0;
+  let previous = -1;
+  let reservedAdditions = Math.min(stat.added, MAX_PREVIEW_LINES / 2);
   for (const [from, to] of ranges) {
-    let oldLine = 1;
-    let newLine = 1;
-    for (let k = 0; k < from; k += 1) {
-      if (ops[k]!.kind !== 'add') oldLine += 1;
-      if (ops[k]!.kind !== 'del') newLine += 1;
-    }
-    let oldCount = 0;
-    let newCount = 0;
-    for (let k = from; k <= to; k += 1) {
-      if (ops[k]!.kind !== 'add') oldCount += 1;
-      if (ops[k]!.kind !== 'del') newCount += 1;
-    }
-    lines.push(`@@ -${oldLine},${oldCount} +${newLine},${newCount} @@`);
+    // Only unchanged rows can fall between two hunks.
+    oldLine += from - cursor;
+    newLine += from - cursor;
+    const startOld = oldLine;
+    const startNew = newLine;
+    const header = lines.length;
+    lines.push('');
     for (let k = from; k <= to; k += 1) {
       const op = ops[k]!;
       const prefix = op.kind === 'add' ? '+' : op.kind === 'del' ? '-' : ' ';
       lines.push(`${prefix}${op.text}`);
+      // Reserve space for both sides of a large replacement.
+      if (op.kind === 'add' && reservedAdditions > 0) reservedAdditions -= 1;
+      const limit = MAX_PREVIEW_LINES - reservedAdditions;
+      if (preview && preview.lines.length < limit) {
+        preview.lines.push({
+          kind: op.kind, text: previewLine(op.text),
+          ...(op.kind !== 'add' ? { oldLine } : {}),
+          ...(op.kind !== 'del' ? { newLine } : {}),
+          ...(previous >= 0 && previous + 1 !== k ? { gapBefore: true } : {}),
+        });
+        previous = k;
+      } else if (preview) {
+        preview.truncated = true;
+      }
+      if (op.kind !== 'add') oldLine += 1;
+      if (op.kind !== 'del') newLine += 1;
     }
+    lines[header] = `@@ -${startOld},${oldLine - startOld} +${startNew},${newLine - startNew} @@`;
+    cursor = to + 1;
   }
-  return { patch: lines.join('\n'), stat, hasChanges: true };
+  return { patch: lines.join('\n'), stat, hasChanges: true, preview };
 }

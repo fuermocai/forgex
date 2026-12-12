@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { relative, sep } from 'node:path';
-import { ForgeError, createUnifiedDiff, type JsonValue, type ToolContext } from '@forgex/shared';
+import { ForgeError, createUnifiedDiff, type FileChangePreview, type ToolContext } from '@forgex/shared';
 import { atomicWriteText, readWholeText } from '../coding/fs-utils.js';
 
 const MAX_FILES = 128;
@@ -33,6 +33,7 @@ interface StoredFileEdit {
   relativePath: string;
   original: string;
   originalHash: string;
+  preview?: FileChangePreview;
   updated: string;
   version: number | null;
   diff: string;
@@ -132,6 +133,7 @@ export class WorkspaceEditPreviewStore {
         relativePath,
         original,
         originalHash: hashText(original),
+        preview: diff.preview,
         updated,
         version: document.version,
         diff: diff.patch,
@@ -160,7 +162,7 @@ export class WorkspaceEditPreviewStore {
   }
 
   /** Applies all files after revalidating snapshots, rolling back if a write fails. */
-  async apply(previewId: string, ctx: ToolContext): Promise<{ changed: boolean; files: string[] }> {
+  async apply(previewId: string, ctx: ToolContext): Promise<{ changed: boolean; files: string[]; fileChanges: FileChangePreview[] }> {
     const preview = this.get(previewId, ctx.sessionId);
     const resolvedPaths: string[] = [];
     for (const file of preview.files) {
@@ -202,7 +204,11 @@ export class WorkspaceEditPreviewStore {
     }
 
     this.previews.delete(previewId);
-    return { changed: written.length > 0, files: preview.files.map((file) => file.relativePath) };
+    return {
+      changed: written.length > 0,
+      files: preview.files.map((file) => file.relativePath),
+      fileChanges: written.flatMap((file) => file.preview ? [file.preview] : []),
+    };
   }
 
   private get(id: string, sessionId: string): StoredPreview {
