@@ -5,7 +5,7 @@ import { defineConfig } from 'tsup';
  *
  * 只把 CLI 及其内部 workspace 包打成一个 ESM 入口，避免把 15 个
  * `@forgex/*` 私有包逐个发布到 npm。`ink` / `react` / `ssh2` 保持
- * external，由 npm 安装；`zod` 直接打进 bundle。
+ * external，由 npm 安装；`zod` 进入 JS bundle，并作为 SDK 声明依赖发布。
  */
 export default defineConfig({
   entry: {
@@ -24,5 +24,9 @@ export default defineConfig({
   removeNodeProtocol: false,
   noExternal: [/^@forgex\//, 'zod'],
   external: ['ink', 'react', 'ssh2'],
-  dts: { resolve: true },
+  tsconfig: 'tsconfig.base.json',
+  dts: {
+    resolve: [/^@forgex\//, /^\.\.?\//],
+    compilerOptions: { composite: false, incremental: false },
+  },
 });

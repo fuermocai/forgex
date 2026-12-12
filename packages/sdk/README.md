@@ -1,11 +1,13 @@
 # ForgeX Agent SDK
 
-`@forgex/sdk` creates a UI-independent ForgeX Agent runtime for Node.js applications. It composes the existing model provider, Core Agent, Tool Dispatcher, workspace guard, approval manager, audit logger, and session store. It does not import the CLI, TUI, or Electron application.
+The SDK embeds one ForgeX Agent in a Node.js host. It exposes a small public facade for Agent runs, events, sessions, tools, model providers, and shutdown. Core, security, and tool registry classes stay private to the package.
 
-## Create a runtime
+The workspace package is `@forgex/sdk`. The root npm package exposes the same API from `forgex-agent/sdk`.
+
+## Create and close a runtime
 
 ```ts
-import { createForgeXRuntime } from '@forgex/sdk';
+import { createForgeXRuntime } from 'forgex-agent/sdk';
 
 const runtime = createForgeXRuntime({
   model: {
@@ -25,24 +27,29 @@ const unsubscribe = runtime.agent.events.on((event) => {
 });
 
 try {
-  const result = await runtime.agent.run('Summarize the current project.');
+  const result = await runtime.agent.run('Summarize the current project.', {
+    signal: AbortSignal.timeout(60_000),
+  });
   process.stdout.write(`\n${result.reason}\n`);
 } finally {
   unsubscribe();
-  runtime.close();
+  await runtime.close();
 }
 ```
 
-You can pass an existing `ModelProvider` instead of `model`. The SDK model defaults match the CLI: 32,768 context tokens, 4,096 output tokens, temperature `0.2`, 120 second request timeout, two retries, and streaming enabled.
-If `agent.systemPrompt` is omitted, the SDK uses a domain-neutral assistant prompt; provide your own for business-specific behavior.
+Pass an existing `ForgeXModelProvider` instead of `model` to manage model routing in the host. Built-in provider defaults are 32,768 context tokens, 4,096 output tokens, temperature `0.2`, a 120 second request timeout, two retries, and streaming enabled. If `agent.systemPrompt` is omitted, the SDK uses a domain-neutral assistant prompt.
+
+The stable customization points currently cover model providers and application tools. Core advisor, memory-manager, and extension classes are not part of the public contract.
+
+`close()` is idempotent. It aborts active runs, waits for them to settle, then closes the runtime-owned stores. The host remains responsible for the lifetime of injected model providers, tools, log sinks, and other resources it creates.
 
 ## Add application tools
 
-Tools are injected by the host application. The SDK registers none by default, so creating a runtime does not expose filesystem or command tools to the model.
+The SDK registers no filesystem or command tools by default. If evidence persistence is enabled, Core adds `read_evidence`, scoped to the active session. The Dispatcher validates tool input and applies policy, approval, timeout, cancellation, and audit handling. Path-aware tools can declare approval paths so the workspace guard checks their boundaries.
 
 ```ts
+import { defineForgeXTool, createForgeXRuntime } from 'forgex-agent/sdk';
 import { z } from 'zod';
-import { defineForgeXTool } from '@forgex/sdk';
 
 const lookupPolicy = defineForgeXTool({
   name: 'lookup_policy',
@@ -66,17 +73,17 @@ const runtime = createForgeXRuntime({
 });
 ```
 
-Set each tool's `riskLevel` accurately. For filesystem tools, resolve paths through the provided `ToolContext.workspace` and declare approval paths/previews where needed. The dispatcher validates tool input and applies policy, approval, timeout, cancellation, concurrency, and audit handling.
+For filesystem tools, resolve paths through `context.workspace.resolve()` and describe any write paths with approval metadata. Tool code runs in the host process. The SDK does not OS-sandbox arbitrary application tools; any command-capable host tool must use a fail-closed isolated executor itself.
 
-## Security and scope
+## Sessions, errors, and security
 
-- Permission mode defaults to `standard`; writes and command execution require approval by default. If no approval handler is supplied, approvals are denied.
-- Hard policy denials remain active in every permission mode.
-- Custom tool code runs in the host process. The SDK does not OS-sandbox arbitrary application tools. It does not add `run_command` by default; command-capable applications must provide a fail-closed isolated executor in their tool implementation.
-- Session events are kept in memory by default. Set `persistence.sessionPath` for durable sessions; evidence and separate audit files are opt-in.
-- An `Advisor` or `MemoryManager` can be injected through `agent`; the host application owns and closes those injected instances.
-- This SDK package covers the single-Agent runtime. CLI task Harness, TUI, Desktop UI, and CLI-managed subagent worktrees remain application-layer features.
+- `runtime.sessions` provides workspace-scoped `list`, `get`, `getMessages`, `fork`, `rename`, and `delete`. A session from another workspace cannot be resumed or accessed through this facade.
+- Catch `ForgeXError` for SDK operation failures. `code` and `retryable` are stable machine-readable fields; Agent model/tool outcomes are returned in `ForgeXRunResult`.
+- Permission mode defaults to `standard`; writes and command execution require approval by default. If no approval handler is supplied, approval requests are denied.
+- Hard policy denials stay active in every permission mode.
+- Session events are kept in memory by default. `sessionPath` enables durable sessions; evidence and separate audit files are opt-in.
+- The SDK is the single-Agent runtime layer. CLI task Harness, TUI, Desktop UI, and CLI-managed subagent worktrees remain application-layer features.
 
 ## Build
 
-From the ForgeX workspace, build `@forgex/sdk` with the repository TypeScript project build. The workspace package is private. The root npm packaging config exposes its bundle at `forgex-agent/sdk`; `pnpm build:npm` prepares that subpath for a later release.
+Build `@forgex/sdk` with the repository TypeScript project. The workspace package is private. `pnpm build:npm` bundles it at `forgex-agent/sdk` for the root npm package.

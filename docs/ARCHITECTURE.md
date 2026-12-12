@@ -166,7 +166,7 @@ crates/executor ──► serde / serde_json（独立进程，无 TS 依赖）
 2. **确定性压缩优先**：不引入摘要模型，压缩行为可预测、可测试、离线可复现。
 3. **安全集中化**：Dispatcher 是唯一执行入口，避免"某个工具忘了鉴权"。
 4. **Rust 克制使用**：只做系统级执行器，保留 Node 兜底，避免为跨语言而跨语言。
-5. **只为必要依赖付费**：zod、ink/react、serde；没有 Agent SDK、没有向量数据库、没有在线 CDN。
+5. **只为必要依赖付费**：zod、ink/react、serde；提供单 Agent 的 SDK façade，不引入向量数据库或在线 CDN。CLI 的任务 Harness 仍属于应用层。
 
 ## 8. 工具清单与注册条件
 

@@ -65,6 +65,7 @@ const manifest = {
     ink: '5.2.1',
     react: '18.3.1',
     ssh2: '^1.17.0',
+    zod: '3.25.76',
   },
   publishConfig: {
     access: 'public',

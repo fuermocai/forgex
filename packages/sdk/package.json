@@ -21,7 +21,8 @@
     "@forgex/models": "workspace:*",
     "@forgex/security": "workspace:*",
     "@forgex/shared": "workspace:*",
-    "@forgex/tools": "workspace:*"
+    "@forgex/tools": "workspace:*",
+    "zod": "3.25.76"
   },
   "devDependencies": {
     "@types/node": "22.18.0",
