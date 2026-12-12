@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import type { DesktopTaskDetail, DesktopTaskPlan, DesktopTaskRunOptions, DesktopTaskRunSummary, DesktopTaskWorktreeDiff, DesktopWorkflowOption } from '../../shared/desktop-api.js';
+import type { DesktopEvent, DesktopTaskDetail, DesktopTaskPlan, DesktopTaskRunOptions, DesktopTaskRunSummary, DesktopTaskWorktreeDiff, DesktopWorkflowOption } from '../../shared/desktop-api.js';
+import { FileChanges } from './FileChanges.js';
 
-export function TaskPanel(props: { projectPath: string; busy: boolean; initialPrompt?: string; onInitialPromptConsumed?(): void }) {
+export function TaskPanel(props: {
+  projectPath: string;
+  busy: boolean;
+  fileChanges: Extract<DesktopEvent, { type: 'task:file-changes' }> | null;
+  initialPrompt?: string;
+  onInitialPromptConsumed?(): void;
+}) {
   const [runs, setRuns] = useState<DesktopTaskRunSummary[]>([]);
   const [workflows, setWorkflows] = useState<DesktopWorkflowOption[]>([]);
   const [detail, setDetail] = useState<DesktopTaskDetail | null>(null);
@@ -218,6 +225,8 @@ export function TaskPanel(props: { projectPath: string; busy: boolean; initialPr
           <h2>运行进度</h2>
           <ol>{activity.map((item, index) => <li key={`${index}:${item}`}>{item}</li>)}</ol>
         </section>}
+        {props.fileChanges && (!selectedRunId || selectedRunId === props.fileChanges.runId) &&
+          <FileChanges key={props.fileChanges.runId} changes={props.fileChanges.changes} />}
         {draftPlan && <section className="task-detail task-plan-preview">
           <div className="task-kicker">计划预览</div><h2>{draftPlan.userRequest}</h2>
           <ol>{draftPlan.steps.map((step) => <li key={step.stepId}>

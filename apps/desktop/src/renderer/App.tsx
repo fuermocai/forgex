@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { DesktopAppState, DesktopApprovalRequest, DesktopEvent, DesktopMessage, DesktopTaskPlan, DesktopTaskRunSummary, DesktopTaskStep, GitStatusResult, PermissionMode, ProjectSelection, SessionSummary } from '../shared/desktop-api.js';
+import type { DesktopAppState, DesktopApprovalRequest, DesktopEvent, DesktopTaskPlan, DesktopTaskRunSummary, DesktopTaskStep, GitStatusResult, PermissionMode, ProjectSelection, SessionSummary } from '../shared/desktop-api.js';
 import { ProjectPicker } from './components/ProjectPicker.js';
 import { SessionList } from './components/SessionList.js';
 import { SetupScreen } from './components/SetupScreen.js';
-import { ChatView, type ToolActivity } from './components/ChatView.js';
+import { ChatView, type ChatMessage, type ToolActivity } from './components/ChatView.js';
 import { GitPanel } from './components/GitPanel.js';
 import { SshHostPanel } from './components/SshHostPanel.js';
 import { ApprovalDialog } from './components/ApprovalDialog.js';
@@ -14,10 +14,6 @@ import { Icon } from './components/Icon.js';
 import { WorkbenchHome } from './components/WorkbenchHome.js';
 import { PermissionModePicker } from './components/PermissionModePicker.js';
 import { applyTheme, readSavedTheme, saveTheme, type ThemeId } from './theme.js';
-
-interface ChatMessage extends DesktopMessage {
-  id: string;
-}
 
 interface PendingNavigation {
   project: ProjectSelection;
@@ -53,6 +49,7 @@ export default function App() {
   const [taskRuns, setTaskRuns] = useState<DesktopTaskRunSummary[]>([]);
   const [taskPhase, setTaskPhase] = useState('');
   const [taskSteps, setTaskSteps] = useState<DesktopTaskStep[]>([]);
+  const [taskChanges, setTaskChanges] = useState<Extract<DesktopEvent, { type: 'task:file-changes' }> | null>(null);
   const [gitStatus, setGitStatus] = useState<GitStatusResult | null>(null);
   const [pendingTaskPlan, setPendingTaskPlan] = useState<DesktopTaskPlan | null>(null);
   const [notice, setNotice] = useState('');
@@ -183,6 +180,10 @@ export default function App() {
         setTools((current) => current.map((tool) => tool.callId === event.callId
           ? { ...tool, status: event.ok ? 'done' : 'failed', detail: event.error ?? event.summary }
           : tool));
+        if (event.ok && event.fileChanges?.length) {
+          const message: ChatMessage = { id: crypto.randomUUID(), role: 'file-change', changes: event.fileChanges };
+          setMessages((current) => [...current, message]);
+        }
         break;
       case 'approval:request':
         setApprovalQueue((current) => current.some((item) => item.id === event.request.id) ? current : [...current, event.request]);
@@ -208,6 +209,7 @@ export default function App() {
         setBusy(true);
         setTaskPhase('正在生成计划');
         setTaskSteps([]);
+        setTaskChanges(null);
         setPendingTaskPlan(null);
         setError('');
         break;
@@ -220,6 +222,11 @@ export default function App() {
         break;
       case 'task:step':
         setTaskSteps((current) => [...current.filter((step) => step.stepId !== event.step.stepId), event.step].slice(-6));
+        break;
+      case 'task:file-changes':
+        setTaskChanges((current) => current?.runId === event.runId
+          ? { ...event, changes: [...current.changes, ...event.changes] }
+          : event);
         break;
       case 'task:run-created':
         void refreshTaskRuns().catch((reason: unknown) => setError(messageOf(reason)));
@@ -247,6 +254,8 @@ export default function App() {
       setProject(selected);
       setWorkspaceView('chat');
       setSession(opened);
+      setTools([]);
+      setTaskChanges(null);
       setMessages((await window.forgex.getSessionMessages(opened.id)).map((message, index) => ({ ...message, id: `${opened.id}:${index}` })));
       setStreamingText('');
       setSessions(await window.forgex.listSessions());
@@ -530,7 +539,7 @@ export default function App() {
                 </section>
               : workspaceView === 'tasks'
                 ? project
-                  ? <div className="workspace task-workspace"><TaskPanel key={project.path} projectPath={project.path} busy={busy} initialPrompt={taskPromptDraft} onInitialPromptConsumed={clearTaskPromptDraft} /></div>
+                  ? <div className="workspace task-workspace"><TaskPanel key={project.path} projectPath={project.path} busy={busy} fileChanges={taskChanges} initialPrompt={taskPromptDraft} onInitialPromptConsumed={clearTaskPromptDraft} /></div>
                   : <div className="workspace-view"><section className="empty-state"><h1>先选择一个项目</h1><p>任务计划和历史记录会按项目保存。</p><button className="project-button" onClick={() => void chooseProject()}>选择项目文件夹</button></section></div>
                 : project
                   ? <div className="workspace git-workspace"><GitPanel key={project.path} projectPath={project.path} visible={gitVisible} suspended={approval !== null} api={window.forgex} /></div>

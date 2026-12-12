@@ -27,6 +27,12 @@ Task records and snapshots use the configured ForgeX event store. The task histo
 
 The **Chat** view remains ordinary Agent conversation. Use **Tasks** when a request needs the CLI's structured plan, deterministic verification, quality gate, or recovery lifecycle.
 
+## Live file changes
+
+Chat shows a diff in conversation order after each successful edit, hashline replacement, file write or applied LSP workspace edit. Tasks shows the same previews below the run progress, including for isolated worktrees. Select a file name to collapse or expand its changes. The two columns show the original and updated line numbers.
+
+Previews show up to 40 lines per file. Long lines are shortened and common credentials are masked. Sensitive files and overwrites without a usable prior snapshot may show only a summary. These live previews stay in memory and are not replayed from session history. Use Git or the task worktree diff to review all tracked changes, including edits made by commands.
+
 ## Configuration and data
 
 - New installs use the light paper appearance by default. Existing saved appearance preferences are kept.

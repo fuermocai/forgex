@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import type { DesktopMessage } from '../../shared/desktop-api.js';
+import type { DesktopMessage, FileChangePreview } from '../../shared/desktop-api.js';
+import { FileChanges } from './FileChanges.js';
 import { MarkdownMessage } from './MarkdownMessage.js';
 import { Icon } from './Icon.js';
 
@@ -10,9 +11,8 @@ export interface ToolActivity {
   detail?: string;
 }
 
-interface ChatMessage extends DesktopMessage {
-  id: string;
-}
+/** Live file edits stay in conversation order even after more tools run. */
+export type ChatMessage = { id: string } & (DesktopMessage | { role: 'file-change'; changes: FileChangePreview[] });
 
 export function ChatView(props: {
   messages: ChatMessage[];
@@ -63,7 +63,9 @@ export function ChatView(props: {
     <div className="chat-view">
       <div className="chat-scroll" ref={scrollRef} onScroll={onScroll}>
         {props.messages.length === 0 && !props.busy && <div className="chat-empty"><div className="home-orbit"><Icon name="spark" /></div><h2>你想在这个项目里做什么？</h2><p>描述目标、问题或需要实现的功能。</p></div>}
-        {props.messages.map((message) => <article className={`message ${message.role}-message`} key={message.id}>
+        {props.messages.map((message) => message.role === 'file-change'
+          ? <FileChanges key={message.id} changes={message.changes} />
+          : <article className={`message ${message.role}-message`} key={message.id}>
           <div className={`message-avatar ${message.role === 'user' ? 'user-avatar' : 'assistant-avatar'}`}>{message.role === 'user' ? '你' : <Icon name="spark" />}</div>
           <div className="message-body"><div className="message-author">{message.role === 'user' ? '你' : 'ForgeX'}</div>
             <div className={message.role === 'user' ? 'user-bubble' : 'assistant-copy'}>{message.role === 'assistant' ? <MarkdownMessage content={message.content} /> : message.content}</div>
@@ -75,7 +77,9 @@ export function ChatView(props: {
             {props.busy && <span className="activity-live"><i />进行中</span>}
           </div>
           <div className="activity-content">{props.tools.slice(-5).map((tool) => <div className={`tool-activity ${tool.status}`} key={tool.callId}>
-            <span className={`tool-pulse ${tool.status}`} />{tool.name}<span>{tool.status === 'running' ? '运行中' : tool.status === 'done' ? '已完成' : '失败'}</span>
+            <span className={`tool-pulse ${tool.status}`} />{tool.name}
+            {tool.detail && <span className="tool-detail" title={tool.detail}>{tool.detail}</span>}
+            <span>{tool.status === 'running' ? '运行中' : tool.status === 'done' ? '已完成' : '失败'}</span>
           </div>)}</div>
         </section>}
       </div>

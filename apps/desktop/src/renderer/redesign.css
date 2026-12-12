@@ -259,9 +259,42 @@ kbd { padding: 2px 5px; border: 1px solid var(--ui-line); border-radius: 5px; co
 .activity-heading strong { color: var(--ui-ink-soft); font-size: 10px; font-weight: 600; }
 .activity-live { display: flex; align-items: center; margin-left: auto; color: var(--ui-green); gap: 5px; font-size: 9px; }
 .activity-live i { width: 5px; height: 5px; border-radius: 50%; background: var(--ui-green); }
-.activity-content { display: grid; gap: 3px; }
-.tool-activity { display: flex; min-height: 27px; align-items: center; color: var(--ui-ink-soft); gap: 8px; font: 9px 'Cascadia Code', Consolas, monospace; }
-.tool-activity > span:last-child { margin-left: auto; color: var(--ui-muted); font: 9px 'Segoe UI Variable', 'Segoe UI', sans-serif; }
+.activity-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
+.tool-activity { display: flex; min-width: 0; min-height: 27px; margin: 0; align-items: center; color: var(--ui-ink-soft); gap: 8px; font: 10px var(--code-font); }
+.tool-detail { overflow: hidden; color: var(--ui-muted); text-overflow: ellipsis; white-space: nowrap; }
+.tool-activity > span:last-child { flex-shrink: 0; margin-left: auto; color: var(--ui-muted); font: 9px 'Segoe UI Variable', 'Segoe UI', sans-serif; }
+
+.file-changes { max-width: 760px; margin: 0 auto 18px; }
+.task-main > .file-changes { max-width: 900px; }
+.file-change { overflow: hidden; border: 1px solid var(--ui-line-strong); border-radius: 8px; background: var(--ui-surface); }
+.file-change + .file-change { margin-top: 8px; }
+.file-change summary {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 12px;
+  color: var(--ui-ink);
+  background: var(--ui-surface-soft);
+  font: 600 12px/1.5 var(--code-font);
+  cursor: pointer;
+}
+.file-change summary:hover { background: var(--ui-hover); }
+.file-change summary:focus-visible, .file-change-body:focus-visible { outline: 2px solid var(--ui-blue); outline-offset: -2px; }
+.file-change summary svg { width: 14px; height: 14px; flex-shrink: 0; color: var(--ui-ink-soft); }
+.file-change[open] summary svg { transform: rotate(90deg); }
+.file-change-path { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.file-change-body { overflow: auto; max-height: 19rem; border-top: 1px solid var(--ui-line); }
+.file-change table { width: 100%; border-collapse: collapse; color: var(--ui-ink-soft); font: 12px/1.75 var(--code-font); }
+.file-change-number, .file-change-sign { width: 1%; min-width: 4ch; padding: 0 6px; text-align: right; user-select: none; }
+.file-change-sign { min-width: 3ch; text-align: center; font-weight: 700; }
+.file-change-code { padding: 0 12px 0 0; white-space: pre; }
+.file-change-add { background: var(--ui-green-soft); }
+.file-change-del { background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.file-change-add, .file-change-added { color: var(--success); }
+.file-change-del, .file-change-removed { color: var(--danger); }
+.file-change-gap, .file-change-note { color: var(--ui-ink-soft); background: var(--ui-surface-soft); }
+.file-change-gap td { padding-left: 3ch; user-select: none; }
+.file-change-note { padding: 6px 12px; font-size: 11px; }
 .tool-pulse { width: 6px; height: 6px; flex: 0 0 6px; border-radius: 50%; background: var(--ui-blue); }
 .tool-pulse.done { background: var(--ui-green); }
 .tool-pulse.failed { background: #c95e60; }

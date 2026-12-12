@@ -1,7 +1,7 @@
 import type { RemoteDiagAction } from '../../../../packages/devops/src/ssh/types.js';
-import type { PermissionMode } from '../../../../packages/shared/src/types/index.js';
+import type { FileChangePreview, PermissionMode } from '../../../../packages/shared/src/types/index.js';
 
-export type { PermissionMode } from '../../../../packages/shared/src/types/index.js';
+export type { FileChangePreview, PermissionMode } from '../../../../packages/shared/src/types/index.js';
 
 export const IPC_CHANNELS = {
   appState: 'forgex:app-state',
@@ -249,7 +249,7 @@ export type DesktopEvent =
   | { type: 'assistant:delta'; text: string }
   | { type: 'assistant:message'; text: string }
   | { type: 'tool:start'; callId: string; name: string }
-  | { type: 'tool:end'; callId: string; name: string; ok: boolean; summary: string; error?: string; durationMs: number }
+  | { type: 'tool:end'; callId: string; name: string; ok: boolean; summary: string; error?: string; durationMs: number; fileChanges?: FileChangePreview[] }
   | { type: 'notice'; level: 'info' | 'warn' | 'error'; message: string }
   | { type: 'metrics'; totalTokens: number; totalMs: number; toolCalls: number }
   | { type: 'turn:end'; reason: string }
@@ -257,6 +257,7 @@ export type DesktopEvent =
   | { type: 'task:plan'; plan: DesktopTaskPlan }
   | { type: 'task:planned'; plan: DesktopTaskPlan }
   | { type: 'task:run-created'; runId: string }
+  | { type: 'task:file-changes'; runId: string; changes: FileChangePreview[] }
   | { type: 'task:step'; runId: string; step: DesktopTaskStep }
   | { type: 'task:phase'; phase: string; kind: string; message: string }
   | { type: 'task:finished'; runId?: string; status: DesktopTaskStatus | 'rejected'; message: string }

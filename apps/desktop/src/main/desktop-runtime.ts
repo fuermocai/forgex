@@ -509,6 +509,9 @@ export class DesktopRuntime {
         this.activeTaskRunId = runId;
         this.emit({ type: 'task:run-created', runId });
       },
+      onFileChanges: (changes) => {
+        if (this.activeTaskRunId) this.emit({ type: 'task:file-changes', runId: this.activeTaskRunId, changes });
+      },
       onStepResult: (result) => {
         const planned = this.activeTaskPlan?.steps.find((step) => step.stepId === result.step_id);
         const step: DesktopTaskStep = {
@@ -591,6 +594,7 @@ export class DesktopRuntime {
           name: event.name,
           ok: event.result.ok,
           summary: redactText(event.result.summary),
+          ...(event.result.ok && event.fileChanges?.length ? { fileChanges: event.fileChanges } : {}),
           ...(event.result.error ? { error: redactText(event.result.error.message) } : {}),
           durationMs: event.result.durationMs,
         });
