@@ -39,6 +39,7 @@ import {
 import { App } from '../ui/App.js';
 import { ApprovalBridge } from '../ui/approval-bridge.js';
 import { runPlainChat } from '../ui/plain.js';
+import { watchTaskFileChanges } from '../ui/file-changes.js';
 
 export async function chatCommand(args: ParsedArgs, options: { cwd: string }): Promise<void> {
   const configFlag = flagString(args.flags, 'config');
@@ -138,6 +139,7 @@ async function runHarnessGoal(
   process.once('SIGINT', onSigint);
 
   let runtime: ForgeRuntime | undefined;
+  let stopFileChanges: (() => void) | undefined;
   let rl: ReturnType<typeof createInterface> | undefined;
   try {
     runtime = createRuntime({
@@ -152,6 +154,7 @@ async function runHarnessGoal(
     const workspace = runtime.settings.workspaceRoots[0] ?? options.cwd;
     const repairEnabled = flagBool(args.flags, 'repair');
     const json = flagBool(args.flags, 'json');
+    stopFileChanges = watchTaskFileChanges(runtime.agent.events, json);
 
     const harness = new UnifiedHarness<TaskPlan, ExecutionSummary, QGResult>({
       generatePlan: async (task, ctx) => {
@@ -249,6 +252,7 @@ async function runHarnessGoal(
       stdout.write(formatHarnessResult(result));
     }
   } finally {
+    stopFileChanges?.();
     process.removeListener('SIGINT', onSigint);
     rl?.close();
     bridge.cancel();

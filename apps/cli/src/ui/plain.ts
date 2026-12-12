@@ -8,7 +8,8 @@
  */
 import { createInterface } from 'node:readline/promises';
 import { stdin, stdout } from 'node:process';
-import { formatMs, type AgentEvent } from '@forgex/shared';
+import { fileDisplayText, formatMs, type AgentEvent } from '@forgex/shared';
+import { formatFileChanges } from './file-changes.js';
 import type { ForgeRuntime } from '../runtime/create-runtime.js';
 import { dispatchWorkerHubCommand, isWorkerHubCommand } from '../runtime/worker-hub.js';
 import { dispatchMemoryCommand, isMemoryCommand } from '../runtime/memory-command.js';
@@ -344,8 +345,11 @@ function printEvent(event: AgentEvent, state: { streamed: boolean }): void {
     case 'tool:end':
       stdout.write(
         `[工具] ${event.name} ${event.result.ok ? '成功' : '失败'} (${formatMs(event.result.durationMs)}) ` +
-          `${event.result.summary}\n`,
+          `${event.fileChanges ? fileDisplayText(event.result.summary) : event.result.summary}\n`,
       );
+      if (event.result.ok && event.fileChanges) {
+        stdout.write(formatFileChanges(event.fileChanges, event.name === 'apply_workspace_edit'));
+      }
       break;
     case 'notice':
       stdout.write(`[提示] ${event.message}\n`);

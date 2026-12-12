@@ -4,7 +4,7 @@
  * 设计：
  *  - 历史消息用 <Static> 渲染（只追加，避免整屏闪烁）；
  *  - 底部固定「输入框 + 状态栏」，上方是流式输出与运行中的工具；
- *  - 用户消息 `❯`、助手消息 `◆`、工具调用 `⏺`，工具结果折叠成一行；
+ *  - 用户消息 `❯`、助手消息 `◆`、工具调用 `⏺`，文件修改附带局部差异；
  *  - 输入 `/` 弹出命令面板（↑/↓ 选择、Tab 补全、Enter 运行）；
  *  - 审批与 /connect 向导以圆角面板替换输入区，避免普通输入误触。
  *
@@ -16,7 +16,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Static, Text, useApp, useInput, useStdout } from 'ink';
 import stringWidth from 'string-width';
-import { formatMs, redactText, type AgentEvent, type ApprovalRequest, type RunMetrics } from '@forgex/shared';
+import { fileDisplayText, formatMs, redactText, type AgentEvent, type ApprovalRequest, type FileChangePreview, type RunMetrics } from '@forgex/shared';
 import { createProvider, type ModelConfig } from '@forgex/models';
 import type { ForgeRuntime } from '../runtime/create-runtime.js';
 import { REVIEW_TOOLS, buildReviewPrompt } from '../runtime/review-prompt.js';
@@ -30,6 +30,7 @@ import { VERSION } from '../version.js';
 import type { ApprovalBridge } from './approval-bridge.js';
 import { applyInputKey, type EditKeyState } from './input-edit.js';
 import { paginateApprovalPreview } from './approval-preview.js';
+import { fileChangeRows } from './file-changes.js';
 import {
   PERMISSION_MODES,
   PERMISSION_MODE_LABELS,
@@ -59,6 +60,7 @@ interface Line {
   text: string;
   detail?: string;
   status?: ToolStatus;
+  fileChanges?: FileChangePreview[];
 }
 
 interface ActiveTool {
@@ -221,7 +223,7 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
 
   /* ---------------- 消息与事件 ---------------- */
 
-  const push = useCallback((kind: LineKind, text: string, extra?: { detail?: string; status?: ToolStatus }) => {
+  const push = useCallback((kind: LineKind, text: string, extra?: Pick<Line, 'detail' | 'status' | 'fileChanges'>) => {
     counter.current += 1;
     // id 必须在调用时就取定：setLines 的更新函数是在渲染阶段才执行的，
     // 若在更新函数内部读 counter.current，同一 tick 里的多次 push（比如
@@ -299,10 +301,9 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
         case 'tool:end': {
           setActiveTools((prev) => prev.filter((tool) => tool.callId !== event.callId));
           const ok = event.result.ok;
-          const detail = ok
-            ? `${redactText(event.result.summary)} · ${formatMs(event.result.durationMs)}`
-            : `${redactText(event.result.error?.message ?? event.result.summary)} · ${formatMs(event.result.durationMs)}`;
-          push('tool', event.name, { detail, status: ok ? 'ok' : 'fail' });
+          const summary = ok ? event.result.summary : event.result.error?.message ?? event.result.summary;
+          const detail = `${event.fileChanges ? fileDisplayText(summary) : redactText(summary)} · ${formatMs(event.result.durationMs)}`;
+          push('tool', event.name, { detail, status: ok ? 'ok' : 'fail', fileChanges: ok ? event.fileChanges : undefined });
           break;
         }
         case 'session:rotated':
@@ -1334,17 +1335,24 @@ function LineView({ line }: { line: Line }): React.ReactElement {
       );
     case 'tool':
       return (
-        <Box paddingLeft={2}>
-          <Text color={line.status === 'fail' ? THEME.error : THEME.success}>
-            {line.status === 'fail' ? '✗ ' : '⏺ '}
-          </Text>
-          <Text bold>{line.text}</Text>
-          {line.detail ? (
-            <Text color={line.status === 'fail' ? THEME.error : undefined} dimColor={line.status !== 'fail'}>
-              {'  '}
-              {line.detail}
+        <Box paddingLeft={2} flexDirection="column">
+          <Text>
+            <Text color={line.status === 'fail' ? THEME.error : THEME.success}>
+              {line.status === 'fail' ? '✗ ' : '⏺ '}
             </Text>
-          ) : null}
+            <Text bold>{line.text}</Text>
+            {line.detail ? (
+              <Text color={line.status === 'fail' ? THEME.error : undefined} dimColor={line.status !== 'fail'}>
+                {'  '}{line.detail}
+              </Text>
+            ) : null}
+          </Text>
+          {line.fileChanges && fileChangeRows(line.fileChanges, line.text === 'apply_workspace_edit').map((row, index) => (
+            <Text key={index} wrap="truncate-end" dimColor={row.tone === 'equal'} bold={row.tone === 'header'}
+              color={row.tone === 'add' ? THEME.success : row.tone === 'del' ? THEME.error : undefined}>
+              {'  '}{row.text}
+            </Text>
+          ))}
         </Box>
       );
     case 'error':
@@ -1884,7 +1892,7 @@ function wizardPlaceholder(wizard: WizardStep): string {
 function describeToolInput(input: unknown): string {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return '';
   const record = input as Record<string, unknown>;
-  if (typeof record.path === 'string') return redactText(truncateMiddle(record.path, 56));
+  if (typeof record.path === 'string') return truncateMiddle(fileDisplayText(record.path), 56);
   if (typeof record.program === 'string') {
     const args = Array.isArray(record.args) ? record.args.map(String).join(' ') : '';
     return redactText(truncateMiddle(`${record.program} ${args}`.trim(), 64));

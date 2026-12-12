@@ -45,7 +45,8 @@
  */
 import { createInterface } from 'node:readline/promises';
 import { stdin, stdout, stderr } from 'node:process';
-import { ForgeError, JsonlEventStore, createLogger, type Logger } from '@forgex/shared';
+import { ForgeError, JsonlEventStore, createLogger, type FileChangePreview, type Logger } from '@forgex/shared';
+import { watchTaskFileChanges } from '../ui/file-changes.js';
 import { createProvider } from '@forgex/models';
 import { RequirementTraceStore } from '@forgex/requirement-engine';
 import { BudgetLedger, PlanManager, StepExecutor, TaskPlanner, type CheckpointRecord, type PlanManagerOptions, type StepExecResult, type TaskPlan } from '@forgex/core';
@@ -92,6 +93,7 @@ export interface RunCommandHost {
   approvePlan?: (plan: TaskPlan, requirements?: RequirementReport) => boolean | Promise<boolean>;
   onPlan?: (plan: TaskPlan, requirements?: RequirementReport) => void;
   onRunCreated?: (runId: string) => void;
+  onFileChanges?: (changes: FileChangePreview[]) => void;
   onStepResult?: (result: StepExecResult) => void;
   onHarnessEvent?: (event: HarnessEvent) => void;
 }
@@ -152,6 +154,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
   let abortReason = '';
   let runId: string | undefined;
   let runtime: ForgeRuntime | undefined;
+  let stopFileChanges: (() => void) | undefined;
   let worktree: ReviewWorktreeRecord | undefined;
   const taskStartedAt = Date.now();
   let priorDurationMs = 0;
@@ -505,6 +508,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
       runtime = options.runtimeFactory?.(runtimeOptions) ?? createRuntime(runtimeOptions);
       ownsRuntime = true;
     }
+    stopFileChanges = watchTaskFileChanges(runtime.agent.events, json, options.onFileChanges);
     store.updateRun(runId, { session_id: runtime.agent.sessionId });
 
     if (worktree) {
@@ -838,6 +842,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
     }
     throw err;
   } finally {
+    stopFileChanges?.();
     // [P4] 如果 aborted 但 finally 还没走到 updateRun（比如计划生成前就 SIGINT），
     //      或者执行中途 SIGINT 但 StepExecutor 还没来得及写入 aborted 状态
     if (aborted && runId) {
