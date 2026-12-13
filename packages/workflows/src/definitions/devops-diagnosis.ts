@@ -66,7 +66,9 @@ export function createDevopsDiagnosisWorkflow(): WorkflowDefinition {
     type: 'task',
     description: '生成诊断报告，提供修复方案（不直接执行生产重启）',
     dependencies: [verify.id],
-    required_tools: [],
+    // 报告节点也必须声明只读工具：步骤执行器对空工具集是 fail closed，
+    // 且验收只认外部工具证据——没有工具就无法产出可核对的诊断结论。
+    required_tools: ['read_file', 'read_logs', 'grep_search'],
     risk_level: 'read',
     idempotent: true,
   });

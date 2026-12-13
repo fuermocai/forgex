@@ -124,6 +124,19 @@ export class ToolDispatcher {
     this.backgroundTasks = options.backgroundTasks;
   }
 
+  /**
+   * 已注册的工具名（只读快照）。
+   *
+   * 用途：执行前校验"计划/工作流节点声明的工具是否真的可用"。
+   * 工具是条件注册的（ssh_inspect、lsp、dap_debug、browser_automation、
+   * code_session、delegate_task、memory_*、background_* 取决于配置），
+   * 声明了未注册工具的步骤，模型连工具定义都看不到，必然拿不到验收所需的
+   * 外部证据。调用方应据此 fail closed，而不是跑到那一步才失败。
+   */
+  registeredToolNames(): readonly string[] {
+    return this.registry.names();
+  }
+
   /** 执行一批工具调用；返回顺序与入参 calls 一致 */
   async executeMany(calls: ReadonlyArray<ToolCall>, options: ExecuteOptions): Promise<ToolResult[]> {
     const results = new Array<ToolResult>(calls.length);

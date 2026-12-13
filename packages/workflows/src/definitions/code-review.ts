@@ -44,7 +44,9 @@ export function createCodeReviewWorkflow(): WorkflowDefinition {
     type: 'task',
     description: '生成审查报告，列出问题和建议',
     dependencies: [review.id],
-    required_tools: [],
+    // 报告节点也必须声明只读工具：步骤执行器对空工具集是 fail closed，
+    // 且验收只认外部工具证据——没有工具就无法产出可核对的报告。
+    required_tools: ['read_file', 'git_diff'],
     risk_level: 'read',
     idempotent: true,
   });

@@ -57,6 +57,9 @@ import { modelSetupHint } from '../config/setup-hint.js';
 import { createRuntime, type CreateRuntimeOptions, type ForgeRuntime } from '../runtime/create-runtime.js';
 import { TaskPlanGenerator, TaskPlanGeneratorError } from '../task-run/task-plan-generator.js';
 import { getWorkflow } from '../task-run/workflow-catalog.js';
+import { deriveWorkflowPlan, preflightWorkflow, toRunnerDefinition } from '../task-run/workflow-plan.js';
+import { WorkflowNodeExecutor } from '../task-run/workflow-node-executor.js';
+import { WorkflowCheckpoint, WorkflowRunner } from '@forgex/workflows';
 import { createRequirementReport, type RequirementReport } from '../task-run/requirement-report.js';
 import { ProductionQualityGate, type QGResult } from '../task-run/production-quality-gate.js';
 import { assessGateRepair, buildGateRepairPrompt, type GateRepairSummary } from '../task-run/gate-repair.js';
@@ -123,9 +126,20 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
   if (workflowId && !workflow) {
     throw new ForgeError('CONFIG_INVALID', `没有找到工作流 ${workflowId}；运行 forgex workflows 查看可用项`);
   }
-  const workflowGuidance = workflow
-    ? `${workflow.name}:\n${workflow.nodes.map((node, index) => `${index + 1}. ${node.name}: ${node.description}`).join('\n')}`
-    : undefined;
+  // 工作流节点现在就是执行步骤（不再是"规划参考"）。执行前先做 fail closed 预检：
+  // 永远无法验收的节点、无法安全执行的节点，直接拒绝，不产生任何副作用。
+  // 人工审批通道 = 交互式 readline（--json / 宿主审批钩子下都没有可提问的终端）。
+  const humanApprovalAvailable = Boolean(stdin.isTTY) && !json && !options.approvePlan;
+  const workflowPreflightErrors = workflow
+    ? preflightWorkflow(workflow, { humanApprovalAvailable })
+    : [];
+  if (workflow && workflowPreflightErrors.length > 0) {
+    throw new ForgeError(
+      'CONFIG_INVALID',
+      `工作流 ${workflow.id} 无法执行：\n${workflowPreflightErrors.map((error) => `  - ${error.message}`).join('\n')}`,
+      { details: { workflowId: workflow.id, errors: workflowPreflightErrors } },
+    );
+  }
   if (resumeRunId && (useWorktree || planOnly || workflowId || useRequirements)) {
     throw new ForgeError('CONFIG_INVALID', '--resume 不能与 --worktree / --plan / --workflow / --requirements 组合：恢复任务沿用中断前的计划和记录');
   }
@@ -307,12 +321,29 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
     const planManager = new PlanManager({ checkpoint: store.createCheckpointManager() } satisfies PlanManagerOptions);
 
     // ==============================================================
-    // [1] 生成计划（只需要 provider：不传 tools，模型看不到任何工具定义）
+    // [1] 生成计划
+    //     - --workflow：节点确定性派生为步骤（不调用模型，节点即步骤）
+    //     - 否则：模型直连生成（不传 tools，模型看不到任何工具定义）
     // ==============================================================
     let plan: TaskPlan;
+    let derivedWorkflow: ReturnType<typeof deriveWorkflowPlan> | undefined;
     if (resumed) {
       emitText(stderr, json, `\n🔁 恢复任务 ${resumed.summary.runId}（快照时间 ${resumed.record.snapshot_at}）\n`);
       plan = planManager.restoreFromCheckpoint(resumed.record);
+    } else if (workflow) {
+      // 节点 → 步骤：依赖、工具白名单、风险等级、验证类型全部来自节点定义。
+      // PlanManager 仍会做自环 / 悬空依赖 / 环检测，定义有问题就在这里失败关闭。
+      derivedWorkflow = deriveWorkflowPlan(workflow);
+      plan = planManager.createPlan({
+        user_request: prompt,
+        steps: derivedWorkflow.steps,
+        metadata: {
+          generated_at: new Date().toISOString(),
+          workflow_id: workflow.id,
+          workflow_version: workflow.version,
+        },
+      });
+      emitText(stderr, json, `\n🧭 工作流 ${workflow.id}：${plan.steps.length} 个节点将按依赖顺序执行\n`);
     } else {
       emitText(stderr, json, '🔎 正在让模型拆解任务...\n');
       // [P1 加固] 用 provider 直连模型生成计划，完全绕开 AgentLoop 和 ToolDispatcher
@@ -321,7 +352,6 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
       try {
         const { plan: generatedPlan, adjustments, modelCallCount, tokenUsage } = await generator.generate(prompt, {
           signal: abort.signal,
-          ...(workflowGuidance ? { workflowGuidance } : {}),
         });
         if (abort.signal.aborted) throw abort.signal.reason;
         plan = generatedPlan;
@@ -511,6 +541,21 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
     stopFileChanges = watchTaskFileChanges(runtime.agent.events, json, options.onFileChanges);
     store.updateRun(runId, { session_id: runtime.agent.sessionId });
 
+    // 工作流的第二次预检：工具是条件注册的，只有运行时建好才知道实际注册了哪些。
+    // 声明了未注册工具的节点，模型看不到工具定义 → 必然无法通过验收；
+    // 在这里拒绝，保证不会有任何步骤被执行（此时可能已建 worktree，按既有策略保留供人工清理）。
+    if (workflow) {
+      const registeredTools = new Set(runtime.agent.dispatcher.registeredToolNames());
+      const toolErrors = preflightWorkflow(workflow, { humanApprovalAvailable, registeredTools });
+      if (toolErrors.length > 0) {
+        throw new ForgeError(
+          'CONFIG_INVALID',
+          `工作流 ${workflow.id} 无法执行：\n${toolErrors.map((error) => `  - ${error.message}`).join('\n')}`,
+          { details: { workflowId: workflow.id, errors: toolErrors } },
+        );
+      }
+    }
+
     if (worktree) {
       // 审计里留下生效工作区：工具调用的相对路径都要靠这条事件才能还原成绝对位置
       await runtime.audit.record({
@@ -617,6 +662,43 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
       generatePlan: async () => plan,
       executePlan: async () => {
         const startedAt = Date.now();
+        if (workflow && derivedWorkflow) {
+          // 工作流：由 WorkflowRunner 按节点依赖驱动，节点执行委托 StepExecutor。
+          // 计划步骤状态仍由 PlanManager/StepExecutor 维护，两边共享同一份 checkpoint。
+          const runner = new WorkflowRunner({
+            nodeExecutor: new WorkflowNodeExecutor({
+              stepExecutor: executor,
+              planId: plan.plan_id,
+              nodeToStepId: derivedWorkflow.nodeToStepId,
+              onStepResult: persistStepResult,
+              // approval 节点：一律人工确认。预检已保证这里一定有交互通道。
+              requestApproval: async (node) => {
+                if (!rl) return false;
+                emitText(stderr, false, `\n[工作流审批] ${node.name}：${node.description}\n批准继续？(y/N) `);
+                const answer = (await rl.question('')).trim();
+                return /^y(es)?$/i.test(answer);
+              },
+            }),
+            ...(planOnly ? {} : { checkpoint: new WorkflowCheckpoint(new JsonlEventStore(taskDbPath)) }),
+            signal: abort.signal,
+            maxSteps: workflow.metadata?.maxSteps ?? plan.steps.length + 2,
+          });
+          const { report } = await runner.run(toRunnerDefinition(workflow));
+          const finalPlan = planManager.getPlan(plan.plan_id);
+          const result = {
+            plan_id: plan.plan_id,
+            plan_status: finalPlan.status,
+            total_steps: finalPlan.steps.length,
+            completed: finalPlan.steps.filter((s) => s.status === 'completed').length,
+            failed: finalPlan.steps.filter((s) => s.status === 'failed').length,
+            cancelled: finalPlan.steps.filter((s) => s.status === 'cancelled').length,
+            results: [],
+            duration_ms: Date.now() - startedAt,
+            truncated: report.error !== undefined && report.state !== 'completed',
+          };
+          execResult = result;
+          return { ...result, total: result.total_steps, durationMs: Date.now() - startedAt };
+        }
         const result = await planner.runSingle(plan.plan_id, {
           maxSteps: plan.steps.length + 2,
           onStepResult: persistStepResult,

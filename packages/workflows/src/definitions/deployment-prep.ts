@@ -67,7 +67,10 @@ export function createDeploymentPrepWorkflow(): WorkflowDefinition {
     type: 'task',
     description: '交付部署产物（不自动部署，等待人工执行部署）',
     dependencies: [approve.id],
-    required_tools: [],
+    // 交付节点只做"核对产物并交由人工部署"，因此只给只读工具：
+    // 步骤执行器对空工具集是 fail closed，且验收只认外部工具证据。
+    // 风险等级仍是 deploy（声明值与工具推断取更严格者），不因只读工具而降级。
+    required_tools: ['read_file', 'list_directory'],
     risk_level: 'deploy',
     idempotent: false,
   });
