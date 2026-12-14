@@ -24,6 +24,7 @@ import {
   type PermissionMode,
   type PolicySettings,
   type RunMetrics,
+  type ToolResult,
   uuid,
 } from '@forgex/shared';
 import { MODEL_ROLES, type ChatResponse, type ModelProvider, type ModelRole } from '@forgex/models';
@@ -34,6 +35,7 @@ import type { Advisor } from './advisor.js';
 import { ExtensionRegistry, type ExtensionCommand, type ForgeExtension } from './extensions.js';
 import { buildSystemPrompt } from './system-prompt.js';
 import { CONTEXT_ROTATION_THRESHOLD, ContextManager } from '../context/context-manager.js';
+import { renderRepositoryContext } from '../context/repository-context.js';
 import { EventBus } from '../events/event-bus.js';
 import { MetricsCollector } from '../runtime/metrics.js';
 import { ToolDispatcher } from '../runtime/tool-dispatcher.js';
@@ -90,6 +92,8 @@ export interface AgentOptions {
   advisor?: Advisor;
   /** Workspace-scoped project memory; no store is opened unless explicitly enabled by the caller. */
   memory?: { manager: MemoryManager; autoRecall: boolean; autoSave: boolean };
+  /** Opt in to a bounded, dispatcher-mediated hybrid search before each loop run. */
+  autoRepositoryContext?: boolean;
   evidenceStore?: EvidenceStore;
   /** Optional default tool allowlist used when a run does not provide its own. */
   defaultAllowedTools?: ReadonlySet<string>;
@@ -180,6 +184,9 @@ export class Agent {
   private readonly extensions = new ExtensionRegistry();
   private readonly advisor: Advisor | undefined;
   private readonly memory: AgentOptions['memory'];
+  private readonly autoRepositoryContext: boolean;
+  /** Search results for the current loop run, collected only through ToolDispatcher. */
+  private repositoryContextMessages: ReadonlyArray<ChatMessage> = [];
   private readonly defaultAllowedTools: AgentOptions['defaultAllowedTools'];
   private readonly defaultTaskBudget: TaskBudgetLimits | undefined;
   private readonly approvals: ApprovalManager;
@@ -194,6 +201,7 @@ export class Agent {
     this.provider = options.provider;
     this.advisor = options.advisor;
     this.memory = options.memory;
+    this.autoRepositoryContext = options.autoRepositoryContext === true;
     this.settings = options.settings;
     this.logger = options.logger;
     this.store = options.store;
@@ -293,7 +301,10 @@ export class Agent {
       ...(options.maxIterations ? { maxIterations: options.maxIterations } : {}),
       ...(options.logger ? { logger: options.logger } : {}),
       persistMessage: (message) => this.persist(message),
-      getContextMessages: (userText) => this.recallMemoryContext(userText),
+      getContextMessages: (userText) => [
+        ...this.recallMemoryContext(userText),
+        ...this.repositoryContextMessages,
+      ],
       takeSteering: () => this.takeInputs('steer'),
       onDeterministicCompaction: (info) => {
         this.store?.appendEvent('context.compacted', {
@@ -351,13 +362,27 @@ export class Agent {
     let allToolResults: NonNullable<LoopResult['toolResults']> = [];
     try {
       for (;;) {
-        this.context.setSystemPrompt(this.activeSystemPrompt());
-        result = await this.loop.run(nextText, {
+        const retrieval = await this.retrieveRepositoryContext(nextText, {
           signal,
-          metrics,
-          budgetLedger,
           allowedTools: options.allowedTools ?? this.defaultAllowedTools,
+          budgetLedger,
         });
+        this.repositoryContextMessages = retrieval.message ? [retrieval.message] : [];
+        if (retrieval.result) {
+          totalToolCalls += 1;
+          allToolResults.push({ toolName: 'hybrid_search', result: retrieval.result });
+        }
+        this.context.setSystemPrompt(this.activeSystemPrompt());
+        try {
+          result = await this.loop.run(nextText, {
+            signal,
+            metrics,
+            budgetLedger,
+            allowedTools: options.allowedTools ?? this.defaultAllowedTools,
+          });
+        } finally {
+          this.repositoryContextMessages = [];
+        }
         totalIterations += result.iterations;
         totalToolCalls += result.toolCalls;
         allToolResults = allToolResults.concat(result.toolResults ?? []);
@@ -374,6 +399,7 @@ export class Agent {
       }
       await this.proposeExplicitMemory(userMessageBaseline, signal);
     } finally {
+      this.repositoryContextMessages = [];
       this.context.setSystemPrompt(this.activeSystemPrompt());
       this.running = false;
       this.emitInputQueue();
@@ -580,6 +606,59 @@ export class Agent {
 
   private emitInputQueue(): void {
     this.events.emit({ type: 'input:queue', items: this.listQueuedInputs().map(({ id, mode, text }) => ({ id, mode, text })), ts: Date.now() });
+  }
+
+  private async retrieveRepositoryContext(
+    userText: string,
+    options: {
+      signal: AbortSignal;
+      allowedTools?: ReadonlySet<string>;
+      budgetLedger?: TaskBudgetController;
+    },
+  ): Promise<{ message: ChatMessage | null; result: ToolResult | null }> {
+    const toolName = 'hybrid_search';
+    if (
+      !this.autoRepositoryContext
+      || options.signal.aborted
+      || !this.dispatcher.registeredToolNames().includes(toolName)
+      || (options.allowedTools !== undefined && !options.allowedTools.has(toolName))
+    ) return { message: null, result: null };
+    if (options.budgetLedger && !options.budgetLedger.recordToolCalls(1)) {
+      return { message: null, result: null };
+    }
+
+    try {
+      const [result] = await this.dispatcher.executeMany([{
+        id: `context-search-${uuid()}`,
+        type: 'function',
+        function: {
+          name: toolName,
+          arguments: JSON.stringify({
+            query: userText.slice(0, 1_000),
+            path: '.',
+            maxPerLayer: 5,
+            maxResults: 6,
+          }),
+        },
+      }], {
+        sessionId: this.sessionId,
+        signal: options.signal,
+        ...(options.allowedTools !== undefined ? { allowedTools: options.allowedTools } : {}),
+        ...(options.budgetLedger ? { taskBudget: options.budgetLedger } : {}),
+      });
+      if (!result) return { message: null, result: null };
+      this.activeMetrics?.recordTool(result);
+      return {
+        result,
+        message: result.ok ? renderRepositoryContext(result.data) : null,
+      };
+    } catch (error) {
+      this.logger?.warn('repository context retrieval failed; continuing without repository hints', {
+        workspace: this.workspaceRoot,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return { message: null, result: null };
+    }
   }
 
   private activeSystemPrompt(): string {
