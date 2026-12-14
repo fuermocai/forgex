@@ -11,7 +11,7 @@ export type ModelRole = (typeof MODEL_ROLES)[number];
 
 export const MODEL_CAPABILITIES = ['coding', 'vision', 'reasoning', 'chat', 'fast', 'cheap', 'large-context'] as const;
 export type ModelCapability = (typeof MODEL_CAPABILITIES)[number];
-export type ModelProtocol = 'openai-compatible';
+export type ModelProtocol = 'openai-compatible' | 'anthropic-messages' | 'openai-responses';
 export type ModelCredentialSource = 'env' | 'credentials' | 'file' | null;
 
 export interface TokenUsage {
@@ -35,7 +35,9 @@ export interface ModelToolSpec {
 }
 
 export interface ModelConfig {
-  /** OpenAI-compatible 服务的 base url，例如 https://api.deepseek.com/v1 */
+  /** Protocol used by createProvider. Defaults to the existing OpenAI-compatible adapter. */
+  protocol?: ModelProtocol;
+  /** Provider API root, optionally including its /v1 prefix. */
   baseUrl: string;
   /** API Key。禁止写入日志、会话与审计。 */
   apiKey?: string;
@@ -58,6 +60,8 @@ export interface ModelConfig {
   headers?: Record<string, string>;
   /** Optional OpenAI-compatible prompt cache routing key; only sent when configured. */
   promptCacheKey?: string;
+  /** Enable Anthropic's native ephemeral prompt caching for Messages API requests. */
+  anthropicPromptCaching?: boolean;
   /** provider 展示名，仅用于日志 */
   name?: string;
 }

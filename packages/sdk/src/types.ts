@@ -1,5 +1,5 @@
 import type { AgentEvent, ChatMessage } from '@forgex/shared';
-import type { ModelConfig, ModelProvider, ModelRole } from '@forgex/models';
+import type { ModelConfig, ModelProtocol, ModelProvider, ModelRole } from '@forgex/models';
 import type { ZodType } from 'zod';
 
 /** JSON data accepted by tools and returned from structured tool results. */
@@ -11,7 +11,7 @@ export type ForgeXAgentEvent = AgentEvent;
 /** A chat message stored in a ForgeX session. */
 export type ForgeXMessage = ChatMessage;
 
-/** OpenAI-compatible provider configuration used by the built-in provider. */
+/** Model provider configuration used by the built-in provider. */
 export type ForgeXModelConfig = ModelConfig;
 
 /** Provider interface for supplying a host-managed model implementation. */
@@ -22,6 +22,7 @@ export type ForgeXModelRole = ModelRole;
 
 /** Model configuration accepted when the SDK creates its provider. */
 export interface ForgeXModelOptions {
+  protocol?: ModelProtocol;
   baseUrl: string;
   model: string;
   apiKey?: string;
@@ -35,6 +36,8 @@ export interface ForgeXModelOptions {
   headers?: Record<string, string>;
   promptCacheKey?: string;
   name?: string;
+  /** Supplies an OAuth bearer token for protocols that require host-managed auth. */
+  getAccessToken?: () => Promise<string>;
 }
 
 /** Effective workspace permission mode selected by the host application. */

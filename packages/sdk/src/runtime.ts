@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { Agent, EvidenceStore, SessionStore } from '@forgex/core';
 import type { AgentRunResult as CoreAgentRunResult } from '@forgex/core';
 import { createProvider } from '@forgex/models';
-import type { ModelConfig } from '@forgex/models';
+import type { ModelConfig, ModelProvider } from '@forgex/models';
 import { ApprovalManager, AuditLogger, WorkspaceGuard, createDefaultPolicySettings } from '@forgex/security';
 import type { ToolContext, ToolDefinition as CoreToolDefinition } from '@forgex/shared';
 import { createLogger, ForgeError, redactText } from '@forgex/shared';
@@ -48,7 +48,7 @@ function createRuntime(options: ForgeXRuntimeOptions): ForgeXRuntime {
   validateOptions(options);
   const workspaceRoot = resolveWorkspaceRoot(options.workspaceRoot);
   const logger = makeLogger(options);
-  const provider = options.provider ?? createProvider(resolveModelConfig(options.model), { logger });
+  const provider = options.provider ?? createConfiguredProvider(options.model, logger);
   validateProvider(provider);
   const security = options.security ?? {};
   const settings = createDefaultPolicySettings({
@@ -508,7 +508,15 @@ function resolveWorkspaceRoot(root: string): string {
   }
 }
 
-function resolveModelConfig(options: ForgeXModelOptions): ModelConfig {
+function createConfiguredProvider(options: ForgeXModelOptions, logger: Logger): ModelProvider {
+  const { getAccessToken, ...modelOptions } = options;
+  return createProvider(resolveModelConfig(modelOptions), {
+    logger,
+    ...(getAccessToken ? { getAccessToken } : {}),
+  });
+}
+
+function resolveModelConfig(options: Omit<ForgeXModelOptions, 'getAccessToken'>): ModelConfig {
   return {
     ...options,
     contextWindow: options.contextWindow ?? 32_768,

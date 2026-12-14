@@ -43,6 +43,7 @@ interface AccumulatedToolCall {
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 const MAX_ERROR_BODY = 2000;
+const MAX_RETRY_AFTER_MS = 60_000;
 
 export class OpenAICompatibleProvider implements ModelProvider {
   readonly name: string;
@@ -90,7 +91,10 @@ export class OpenAICompatibleProvider implements ModelProvider {
         const aborted = request.signal?.aborted === true;
         if (!retryable || aborted || attempt >= this.config.maxRetries) throw err;
         attempt += 1;
-        const delay = Math.min(4000, 300 * 2 ** attempt) + Math.floor(Math.random() * 200);
+        const serverDelay = err instanceof ForgeError ? err.details?.retryAfterMs : undefined;
+        const delay = typeof serverDelay === 'number'
+          ? serverDelay
+          : Math.min(4000, 300 * 2 ** attempt) + Math.floor(Math.random() * 200);
         this.logger?.warn('模型请求失败，准备重试', {
           attempt,
           delayMs: delay,
@@ -230,6 +234,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
     const body = text.slice(0, MAX_ERROR_BODY);
     const status = response.status;
     const retryable = status === 429 || status >= 500;
+    const retryAfterMs = parseRetryAfter(response.headers.get('retry-after'));
     const code =
       status === 429 ? 'PROVIDER_RATE_LIMIT' : status === 401 || status === 403 ? 'PROVIDER_ERROR' : 'PROVIDER_ERROR';
     const hint =
@@ -240,7 +245,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
           : '';
     return new ForgeError(code, `模型服务返回 HTTP ${status}${hint}: ${body}`, {
       retryable,
-      details: { status },
+      details: { status, ...(retryAfterMs !== undefined ? { retryAfterMs } : {}) },
     });
   }
 
@@ -473,6 +478,22 @@ function fallbackUsage(messages: ChatMessage[], content: string, calls: ToolCall
 
 function num(v: unknown): number | undefined {
   return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+}
+
+function parseRetryAfter(value: string | null, now = Date.now()): number | undefined {
+  const header = value?.trim();
+  if (!header) return undefined;
+
+  if (/^\d+$/.test(header)) {
+    const seconds = Number(header);
+    if (!Number.isFinite(seconds)) return undefined;
+    return Math.min(MAX_RETRY_AFTER_MS, seconds * 1000);
+  }
+
+  const retryAt = Date.parse(header);
+  if (!Number.isFinite(retryAt)) return undefined;
+  const delayMs = retryAt - now;
+  return delayMs > 0 ? Math.min(MAX_RETRY_AFTER_MS, delayMs) : undefined;
 }
 
 function errorMessage(err: unknown): string {

@@ -1,12 +1,16 @@
 export * from './types.js';
 export * from './openai-compatible.js';
+export * from './anthropic-messages.js';
+export * from './openai-responses.js';
 export { ModelRouter } from './model-router.js';
 export type { ModelDescriptor, RoutedExecution, RoutingRequest } from './model-router.js';
 export { RoutedModelProvider } from './routed-provider.js';
 
-import type { Logger } from '@forgex/shared';
+import { ForgeError, type Logger } from '@forgex/shared';
+import { AnthropicMessagesProvider } from './anthropic-messages.js';
 import { OpenAICompatibleProvider } from './openai-compatible.js';
-import type { ModelConfig, ModelProvider } from './types.js';
+import { OpenAIResponsesProvider } from './openai-responses.js';
+import type { ModelConfig, ModelProtocol, ModelProvider } from './types.js';
 
 /**
  * Provider 工厂。
@@ -15,11 +19,21 @@ import type { ModelConfig, ModelProvider } from './types.js';
  */
 export function createProvider(
   config: ModelConfig,
-  options: { logger?: Logger; fetchImpl?: typeof fetch } = {},
+  options: { logger?: Logger; fetchImpl?: typeof fetch; getAccessToken?: () => Promise<string> } = {},
 ): ModelProvider {
-  return new OpenAICompatibleProvider({
+  const providerOptions = {
     config,
     ...(options.logger ? { logger: options.logger } : {}),
     ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
-  });
+  };
+  const protocol: ModelProtocol = config.protocol ?? 'openai-compatible';
+  if (protocol === 'anthropic-messages') return new AnthropicMessagesProvider(providerOptions);
+  if (protocol === 'openai-compatible') return new OpenAICompatibleProvider(providerOptions);
+  if (protocol === 'openai-responses') {
+    if (!options.getAccessToken) {
+      throw new ForgeError('CONFIG_INVALID', 'The OpenAI Responses provider requires a ChatGPT plan token provider');
+    }
+    return new OpenAIResponsesProvider({ ...providerOptions, getAccessToken: options.getAccessToken });
+  }
+  throw new ForgeError('CONFIG_INVALID', `Unsupported model protocol: ${String(protocol)}`);
 }

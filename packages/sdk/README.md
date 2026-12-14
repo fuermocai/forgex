@@ -39,6 +39,8 @@ try {
 
 Pass an existing `ForgeXModelProvider` instead of `model` to manage model routing in the host. Built-in provider defaults are 32,768 context tokens, 4,096 output tokens, temperature `0.2`, a 120 second request timeout, two retries, and streaming enabled. If `agent.systemPrompt` is omitted, the SDK uses a domain-neutral assistant prompt.
 
+For a host-managed OAuth model provider such as OpenAI Responses, set `model.protocol` and pass a `model.getAccessToken` callback. The SDK does not perform sign-in or store host credentials; the host owns token storage and refresh.
+
 The stable customization points currently cover model providers and application tools. Core advisor, memory-manager, and extension classes are not part of the public contract.
 
 `close()` is idempotent. It aborts active runs, waits for them to settle, then closes the runtime-owned stores. The host remains responsible for the lifetime of injected model providers, tools, log sinks, and other resources it creates.
