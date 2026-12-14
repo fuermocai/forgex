@@ -37,10 +37,9 @@ export default defineConfig({
       { text: 'CLI', link: '/cli/' },
       { text: '架构', link: '/architecture/' },
       { text: '安全', link: '/security/' },
-      { text: '桌面端', link: '/desktop/' },
       { text: '开发者', link: '/developer/' },
       { text: '更新日志', link: '/changelog/' },
-      { text: '下载', link: 'https://github.com/fuermocai/forgex/releases' },
+      { text: '下载', link: '/desktop/' },
     ],
 
     sidebar: [

@@ -13,8 +13,8 @@ hero:
       text: 查看源码
       link: https://github.com/fuermocai/forgex
     - theme: alt
-      text: 下载
-      link: https://github.com/fuermocai/forgex/releases
+      text: 下载桌面端
+      link: /desktop/
 
 features:
   - title: Agent Runtime
