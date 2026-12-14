@@ -11,3 +11,5 @@ export { ReviewManager } from './git/review-manager.js';
 export { type PipelineAdapter, LocalPipelineAdapter } from './ci/pipeline-adapter.js';
 export { GitLabAdapter, type GitLabConfig } from './gitlab/gitlab-adapter.js';
 export { JenkinsAdapter, type JenkinsConfig } from './jenkins/jenkins-adapter.js';
+export { createMcpTools } from './mcp/mcp-tool-adapter.js';
+export type { McpToolAdapterOptions, McpToolCallResult, McpToolDefinition, McpToolTransport } from './mcp/mcp-tool-adapter.js';
