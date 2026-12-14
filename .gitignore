@@ -19,6 +19,10 @@ target/
 # tsup 构建时在根目录生成的临时配置副本
 tsup.npm.config.bundled_*.mjs
 
+# 官网（apps/website）：构建产物与本地缓存
+apps/website/.vitepress/dist/
+apps/website/.vitepress/cache/
+
 # 评测输出（CI 作为 artifact 上传，不入库）
 eval/results/
 

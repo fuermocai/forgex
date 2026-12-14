@@ -1,0 +1,15 @@
+{
+  "name": "@forgex/website",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "ForgeX 官方网站（VitePress），部署在 GitHub Pages",
+  "scripts": {
+    "dev": "vitepress dev",
+    "build": "vitepress build",
+    "preview": "vitepress preview"
+  },
+  "devDependencies": {
+    "vitepress": "^1.6.4"
+  }
+}

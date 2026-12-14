@@ -1,0 +1,66 @@
+name: website
+
+# 官网部署：只构建 apps/website，产物发布到 GitHub Pages。
+# 需要先在仓库 Settings → Pages 把 Source 设为 GitHub Actions。
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - 'apps/website/**'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'package.json'
+      - '.github/workflows/website.yml'
+  pull_request:
+    paths:
+      - 'apps/website/**'
+      - '.github/workflows/website.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: website-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+
+      - name: Install website dependencies
+        # 只装官网所需依赖，避免拉取 Electron 等桌面端构建产物
+        run: pnpm install --frozen-lockfile --filter "@forgex/website..."
+
+      - name: Build website
+        run: pnpm --filter @forgex/website build
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: apps/website/.vitepress/dist
+
+  deploy:
+    name: deploy
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

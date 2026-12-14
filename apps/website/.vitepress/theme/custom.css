@@ -1,0 +1,230 @@
+/**
+ * ForgeX 官网主题：深色、极简、终端风格。
+ *
+ * 只覆盖 VitePress 的 CSS 变量与少量结构性样式，保持默认主题的可维护性。
+ */
+
+:root {
+  --fx-accent: #3ddc97;
+  --fx-accent-soft: rgba(61, 220, 151, 0.12);
+  --fx-mono: 'JetBrains Mono', 'Cascadia Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+
+  --vp-c-brand-1: #0f9d63;
+  --vp-c-brand-2: #12b472;
+  --vp-c-brand-3: #3ddc97;
+  --vp-c-brand-soft: rgba(15, 157, 99, 0.14);
+}
+
+.dark {
+  --vp-c-bg: #0b0f12;
+  --vp-c-bg-alt: #080b0e;
+  --vp-c-bg-soft: #111820;
+  --vp-c-bg-elv: #111820;
+  --vp-c-divider: #1d262e;
+  --vp-c-gutter: #0e1319;
+  --vp-c-text-1: #e6edf3;
+  --vp-c-text-2: #9aa7b2;
+  --vp-c-text-3: #6b7885;
+
+  --vp-c-brand-1: #3ddc97;
+  --vp-c-brand-2: #35c98a;
+  --vp-c-brand-3: #3ddc97;
+  --vp-c-brand-soft: rgba(61, 220, 151, 0.14);
+}
+
+.dark body {
+  background-image:
+    radial-gradient(1100px 480px at 50% -160px, rgba(61, 220, 151, 0.10), transparent 70%),
+    radial-gradient(800px 400px at 90% 10%, rgba(56, 139, 253, 0.06), transparent 70%);
+  background-repeat: no-repeat;
+}
+
+/* ---------------- 首页 Hero ---------------- */
+
+.VPHero .name,
+.VPHero .text {
+  letter-spacing: -0.02em;
+}
+
+.VPHero .name .clip {
+  background: linear-gradient(120deg, #3ddc97 0%, #7ce8bd 45%, #e6edf3 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.VPHero .text {
+  font-family: var(--fx-mono);
+  font-size: clamp(28px, 4vw, 44px);
+  line-height: 1.2;
+  max-width: 22ch;
+}
+
+.VPHero .tagline {
+  max-width: 46ch;
+  line-height: 1.7;
+}
+
+.VPHero .actions .VPButton.brand {
+  font-family: var(--fx-mono);
+}
+
+/* 首页首屏的"开源"角标 */
+.fx-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 auto 18px;
+  padding: 5px 12px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 999px;
+  background: var(--vp-c-bg-soft);
+  font-family: var(--fx-mono);
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--vp-c-text-2);
+}
+
+.fx-eyebrow::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--fx-accent);
+  box-shadow: 0 0 0 4px var(--fx-accent-soft);
+}
+
+/* ---------------- 终端演示 ---------------- */
+
+.fx-demo {
+  max-width: 760px;
+  margin: 8px auto 0;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 14px;
+  overflow: hidden;
+  background: #070a0d;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  text-align: left;
+}
+
+.fx-demo__bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--vp-c-divider);
+  background: #0c1116;
+}
+
+.fx-demo__dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #2a343d;
+}
+
+.fx-demo__title {
+  margin-left: auto;
+  font-family: var(--fx-mono);
+  font-size: 12px;
+  color: var(--vp-c-text-3);
+}
+
+.fx-demo__body {
+  padding: 18px 20px 22px;
+  font-family: var(--fx-mono);
+  font-size: 13.5px;
+  line-height: 1.9;
+}
+
+.fx-line {
+  margin: 0;
+  color: #c9d5df;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.fx-line.fx-gap {
+  margin-top: 10px;
+}
+
+.fx-prompt {
+  color: var(--fx-accent);
+  margin-right: 8px;
+}
+
+.fx-cmd {
+  color: #e6edf3;
+}
+
+.fx-ok {
+  color: var(--fx-accent);
+  margin-right: 8px;
+}
+
+.fx-dim {
+  color: #7c8b98;
+}
+
+.fx-caret {
+  color: var(--fx-accent);
+  animation: fx-blink 1.1s steps(1) infinite;
+}
+
+@keyframes fx-blink {
+  50% { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fx-caret { animation: none; }
+}
+
+/* ---------------- Feature 卡片 ---------------- */
+
+.VPFeatures .VPFeature {
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.02), transparent);
+  transition: border-color 0.2s ease, transform 0.2s ease;
+}
+
+.VPFeatures .VPFeature:hover {
+  border-color: rgba(61, 220, 151, 0.45);
+  transform: translateY(-2px);
+}
+
+.VPFeature .title {
+  font-family: var(--fx-mono);
+  font-size: 15px;
+}
+
+.VPFeature .details {
+  line-height: 1.7;
+}
+
+/* ---------------- 文档正文 ---------------- */
+
+.vp-doc h1,
+.vp-doc h2,
+.vp-doc h3 {
+  letter-spacing: -0.01em;
+}
+
+.vp-doc div[class*='language-'] {
+  border: 1px solid var(--vp-c-divider);
+}
+
+.vp-doc table {
+  display: table;
+  width: 100%;
+}
+
+.vp-doc .fx-note {
+  margin: 20px 0;
+  padding: 12px 16px;
+  border-left: 3px solid var(--vp-c-brand-1);
+  background: var(--vp-c-brand-soft);
+  border-radius: 0 8px 8px 0;
+  color: var(--vp-c-text-1);
+}

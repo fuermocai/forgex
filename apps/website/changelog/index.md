@@ -1,0 +1,46 @@
+# 版本与更新日志
+
+当前版本 **0.7.2**（以仓库根目录 `package.json` 与 npm 包 `forgex-agent` 为准）。
+
+完整发布记录、安装包与变更明细见 [GitHub Releases](https://github.com/fuermocai/forgex/releases)。
+
+## 近期能力
+
+以下内容描述的是当前代码库已经具备的能力，具体版本对应关系以 Releases 与提交记录为准。
+
+### 执行与调度
+
+- 统一的工具调度通路：参数校验 → 策略 → 审批 → 执行 → 限流 → 审计。
+- 同批工具并发执行，按资源冲突串行化。
+- **后台任务**：`run_command` 支持 `runInBackground`，长命令跨轮次运行；提供 `background_list` / `background_output` / `background_wait` / `background_stop`；日志落盘、截断、分页；进程崩溃后未结束任务标记为 `unknown`，禁止自动重试。
+- 分层预算账本：任务、Agent 与子 Worker 的用量分别核算，恢复任务沿用持久化用量。
+
+### 任务与质量
+
+- 结构化计划：步骤、验收规则与必需工具白名单。
+- 确定性步骤验收 + 生产质量门禁；`unverified` 不会被标记为 `completed`。
+- 显式修复流程：最多一次修复 + 一次门禁重跑，权限拒绝/取消/超时/截断不修复。
+- worktree 隔离执行，补丁需人工审阅。
+- 中断诊断与安全恢复：副作用未知的步骤必须先人工核对。
+
+### 安全
+
+- 四档权限模式；硬性拒绝不能被审批覆盖。
+- 工作区路径校验（`realpath` + 越界检测）、命令结构校验、环境变量白名单。
+- 平台沙箱后端与能力探测；`yolo` 模式在沙箱不可用时拒绝执行。
+- 结构化审计与事件流。
+
+### 接入方式
+
+- CLI 与 TUI（Ink）。
+- Electron 桌面端（预览）。
+- `@forgex/sdk`：把运行时嵌入到其他应用中。
+
+## 升级提示
+
+```bash
+npm install -g forgex-agent@latest
+forgex doctor
+```
+
+升级后建议运行一次 `forgex doctor` 与 `forgex sandbox`，确认 Node 版本、工作区与沙箱能力与当前平台一致。

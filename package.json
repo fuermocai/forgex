@@ -19,6 +19,8 @@
     "desktop:dev": "pnpm --filter forgex-desktop dev",
     "desktop:build": "pnpm --filter forgex-desktop build",
     "desktop:package:win": "pnpm --filter forgex-desktop package:win",
+    "website:dev": "pnpm --filter @forgex/website dev",
+    "website:build": "pnpm --filter @forgex/website build",
     "smoke:npm": "node scripts/install-smoke.mjs",
     "typecheck": "tsc -b tsconfig.build.json",
     "clean": "tsc -b tsconfig.build.json --clean",
