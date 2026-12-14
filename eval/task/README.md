@@ -129,6 +129,18 @@ FORGEX_EVAL_LIVE=1 pnpm eval:task:live -- --config ~/.forgex/config.json
 FORGEX_EVAL_LIVE=1 FORGEX_BASE_URL=... FORGEX_MODEL=... FORGEX_API_KEY=... pnpm eval:task:live
 ```
 
+Live 评测可用 `--only L01,L02` 选择场景，用 `--repeat 3` 重复运行所选场景。重复次数限制为 20，避免误触发大量付费请求。报告会记录每次运行及汇总的模型调用、工具调用、token 用量和质量门禁阶段通过率。使用 `--compare <report.json>` 可与覆盖相同场景的历史 live 报告对比。
+
+内置 live 场景目前仍是小型 fixture，只适合作为冒烟回归，不能代表真实仓库基准或 SWE-bench 分数。
+
+可通过 `--repo-suite <manifest.json>` 加载本地仓库任务，例如：
+
+```bash
+FORGEX_EVAL_LIVE=1 pnpm eval:task:live -- --config ~/.forgex/config.json --repo-suite ./eval/my-repo-suite.json --only DOCS-001
+```
+
+manifest 格式、文件白名单、固定 Git commit、验证命令和限制见 [repo-benchmark.md](./repo-benchmark.md)。加载只从本地 Git 对象库读取指定跟踪文件，不 clone、checkout、安装依赖或改动源仓库。验证命令会在临时评测工作区执行，但**不具备 OS 级沙箱**；只运行你信任的 manifest，并在可丢弃环境中执行。仓库任务 ID 必须与内置场景 ID 不重复。
+
 判定标准与离线一致：跑完自己再 `node test.js` 一次，用退出码判断"是不是真的修好了"，
 而不是看模型说"已完成"。没有 `FORGEX_EVAL_LIVE=1` 时直接退出 2，避免误触发付费调用。
 

@@ -127,7 +127,15 @@ export async function runScenario(scenario, options = {}) {
 
   let fake = null;
   let run = null;
-  const observed = { taskStatus: null, dbStatus: null, gateVerdict: null, toolCalls: null, exitCode: null };
+  const observed = {
+    taskStatus: null,
+    dbStatus: null,
+    gateVerdict: null,
+    toolCalls: null,
+    exitCode: null,
+    modelUsage: null,
+    qualityGate: { stages: 0, passedStages: 0 },
+  };
   try {
     await prepareWorkspace(ws, scenario);
     // 场景可以在运行前改动工作区（例如故意留下未提交改动）
@@ -172,6 +180,18 @@ export async function runScenario(scenario, options = {}) {
     observed.dbStatus = ctx.db.runs[0]?.status ?? null;
     observed.gateVerdict = ctx.db.gates[0]?.final_message ?? null;
     observed.toolCalls = executedToolNames(ctx.audit).length;
+    const runSummary = ctx.db.runs[0];
+    if (runSummary) {
+      observed.modelUsage = {
+        modelCalls: nullableNumber(runSummary.model_calls),
+        toolCalls: nullableNumber(runSummary.tool_calls),
+        totalTokens: nullableNumber(runSummary.total_tokens),
+      };
+    }
+    observed.qualityGate = {
+      stages: ctx.db.gates.length,
+      passedStages: ctx.db.gates.filter((gate) => gate.passed === 1).length,
+    };
     if (expect.taskStatus !== undefined) {
       checks.push(check('任务状态', ctx.json?.taskStatus === expect.taskStatus, {
         expected: expect.taskStatus,
@@ -562,6 +582,12 @@ export function diffSnapshots(before, after) {
 }
 
 export { shorten };
+
+function nullableNumber(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
 
 function shorten(text, max = 160) {
   const flat = text.replace(/\s+/g, ' ').trim();
