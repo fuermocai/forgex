@@ -46,9 +46,10 @@ ForgeX 的定位是"可控执行"，所以安全边界不是提示词约定，�
 
 | 平台 | 状态 |
 | --- | --- |
-| Linux | 支持，CI 中在真实环境验证（bwrap + Rust 执行器齐备才视为已验证） |
-| Windows | 原生 SRT 后端为 **Alpha**，当前主要覆盖 `run_command`，子 Agent 功能受限 |
-| macOS | 由对应后端提供隔离，具体能力以探测结果为准 |
+| Linux | Bubblewrap 后端；CI 在 Ubuntu 上以真实 `bwrap` 和 Rust 执行器运行隔离集成验证。缺少任一条件时不能视为已验证。 |
+| Windows 原生 | SRT 后端为 **Alpha**，当前主要覆盖 `run_command`，子 Agent 功能受限；运行时探测结果决定本机是否可用。 |
+| Windows + WSL 2 | 可通过 WSL 2 发行版中的 Bubblewrap 隔离 **Linux 命令**；要求 WSL 2、Bubblewrap 和真实探测均成功。不能隔离或启动 Windows 原生 `.exe`，目前 CI 未运行真实 WSL 隔离集成验证。 |
+| macOS | Seatbelt 后端；必须通过本机真实探测才可使用。CI 覆盖 macOS 构建与测试，但真实 OS 沙箱集成验证目前只在 Linux 运行。 |
 
 需要 OS 沙箱的操作在沙箱不可用或探测失败时必须拒绝执行，不会静默降级为无隔离执行。
 

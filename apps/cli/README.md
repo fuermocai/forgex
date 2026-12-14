@@ -39,9 +39,14 @@ forgex
 
 # 方式二：先单独配置，会做一次连通性测试
 forgex connect
+
+# 方式三：使用 ChatGPT 计划内额度
+forgex auth login
 ```
 
-首次运行会在 `~/.forgex/config.json` 生成配置。API Key 不写入配置文件，而是保存到环境变量（Windows 用户级环境变量；Unix 会提示 export 命令）。
+`forgex connect` 会将模型配置写入 `~/.forgex/config.json`，并把 API Key 保存到 `~/.forgex/credentials.json`；ChatGPT OAuth 令牌单独保存在 `~/.forgex/chatgpt-auth.json`。
+
+`forgex auth login` 会通过系统浏览器执行 Sign in with ChatGPT，并请求用户授权使用 ChatGPT 计划额度；令牌保存在 `~/.forgex/chatgpt-auth.json`，模型配置只记录 Responses API 协议和模型名。`forgex auth status` 查看连接，`forgex auth logout` 清除本机令牌；要撤销 OpenAI 侧的应用授权，还需在 ChatGPT 设置中管理连接。可以用 `--model <slug>` 指定模型；默认选择授权账号模型目录中排在最前的可见模型。
 
 如果只想用环境变量，也可以完全不建配置文件——启动时会按 Key 自动识别 Provider：
 
@@ -90,11 +95,15 @@ forgex
 
 ```bash
 forgex connect                 # 配置模型连接
+forgex auth login              # 登录 ChatGPT 并授权计划用量
+forgex auth status             # 查看 ChatGPT 连接状态
+forgex auth logout             # 清除本机 ChatGPT 令牌
 forgex                          # 启动 TUI（非 TTY 时自动纯文本模式）
 forgex run "检查端口 8080"       # 单次任务
 forgex run --json "..."         # JSON 输出
 forgex run "修复空指针" --worktree  # 在独立 Git worktree + 分支中执行，产物可审阅
 forgex task list|show|diff|clean  # 审阅/清理 worktree 任务产物
+forgex task usage [--limit 50]    # 汇总最近任务的 tokens；传入两个 USD/1M token 费率可估算费用
 forgex workflows                 # 列出内置工作流
 forgex workflows feature-dev     # 查看工作流阶段
 forgex run "实现功能" --workflow feature-dev --requirements
@@ -106,6 +115,9 @@ forgex config                   # 查看最终生效配置（Key 脱敏）
 ```
 
 `forgex run` 支持 `--session <id>` 继续历史会话，`--yes` 跳过审批（仅建议在隔离环境使用）。
+`forgex task usage` 默认不估算费用；可显式传入输入和输出费率，例如
+`forgex task usage --limit 50 3.00 15.00`（分别为 USD/1M 输入 tokens 和 USD/1M 输出 tokens，费率应用于所列所有模型）。
+历史任务没有完整输入/输出 token 明细、明细未持久化或无法与任务总量核对时，会标为不可估算；不会用总 tokens 猜测输入/输出比例。
 任务闭环会生成计划、逐步执行并运行项目质量门禁（如 `npm test`），最终状态以 JSON 输出与
 `forgex task list` 为准：`completed` / `unverified` / `failed` 等；`unverified` 表示项目没有可运行的
 门禁命令，不能当作验证通过。
@@ -134,7 +146,7 @@ forgex config                   # 查看最终生效配置（Key 脱敏）
 }
 ```
 
-支持 OpenAI-compatible Chat Completions 接口；目前不会将兼容端点冒充为原生 Provider。Provider 预设见 `forgex connect`。多个模型可在 `models` 中配置，并通过 `modelRoles` 为不同任务指定模型：
+支持 OpenAI-compatible Chat Completions、原生 Anthropic Messages，以及使用 Sign in with ChatGPT 令牌的 OpenAI Responses。ChatGPT 计划授权只向 `https://api.openai.com/v1/responses` 发送请求；请求使用流式传输并设置 `store: false`。Provider 预设见 `forgex connect`。多个模型可在 `models` 中配置，并通过 `modelRoles` 为不同任务指定模型：
 
 ```json
 {
@@ -161,11 +173,15 @@ forgex config                   # 查看最终生效配置（Key 脱敏）
 
 旧式 `model` 配置仍然可用。`/models check <model-id>` 可在实际任务前检查连通性；凭据只从指定环境变量或现有凭据文件读取。
 
+ChatGPT 计划授权是本地开源工具的 Sign in with ChatGPT 流程，用户需在浏览器中同意 `chatgpt.tokens.use.direct` 权限。访问令牌到期后 ForgeX 会刷新并原子更新本机凭据。它只提供模型推理授权，不会启动 Codex Harness；ForgeX 继续使用自己的 Agent Runtime、工具权限和沙箱策略。远程托管或商业部署的授权资格应按 OpenAI 当前接入说明另行确认。
+
 ### Worker Hub 与 Advisor
 
 父 Agent 可将独立任务派发给本地 worker。每个 worker 在隔离 Git worktree 中运行，Hub 提供状态、进度、用量、摘要和 transcript 查看，以及 steer/cancel/retry/wait 控制；产物需要审阅，不会自动合并。Hub 仅管理本地父子 Agent，不提供远程实时共享会话。
 
 Advisor 默认关闭。启用后可按轮检查计划、工具调用、工具结果和最终答复，输出提醒或阻塞意见；Advisor 失败或超时不会阻塞主 Agent。可用 `advisor.modelId` 指定已配置模型，否则使用 reasoning 角色或默认模型。
+
+仓库上下文检索默认关闭。设置 `agent.autoRepositoryContext` 为 `true` 后，主 Agent 每轮会通过只读 `hybrid_search` 检索当前工作区，并把最多 6 条、约 5,000 字符的命中作为不可信上下文提示。检索仍经过工具分发、工作区校验、策略和审计；显式工具白名单未包含 `hybrid_search` 时不会运行，策略要求审批时仍会请求审批。
 
 ### 项目记忆
 

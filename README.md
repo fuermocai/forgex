@@ -1,6 +1,6 @@
 # ForgeX
 
-ForgeX 是面向本地代码库与 DevOps 工作流的 Coding Agent。它使用 OpenAI-compatible Chat Completions 接口连接模型，在受控工作区中读取、修改和验证项目；CLI 提供交互式会话与可恢复的单次任务运行。
+ForgeX 是面向本地代码库与 DevOps 工作流的 Coding Agent。模型层支持 OpenAI-compatible Chat Completions、Anthropic Messages，以及通过 Sign in with ChatGPT 使用本机 ChatGPT 计划额度的 Responses API；CLI 提供交互式会话与可恢复的单次任务运行。
 
 ForgeX 自己维护 Agent Runtime、工具权限、任务 Harness、预算治理和恢复流程。系统命令和第三方基础设施仍受平台沙箱能力、配置与用户审批约束。
 
@@ -25,6 +25,8 @@ forgex connect
 ```
 
 `forgex connect` 会引导配置模型端点和凭据。API Key 可通过环境变量提供，避免把密钥写入项目文件。
+
+本机开源使用也可运行 `forgex auth login`，在浏览器中登录 ChatGPT 并授权计划用量；访问令牌保存在用户目录的 ForgeX 凭据文件中，不会写入项目配置。
 
 ### 从源码运行
 
@@ -87,6 +89,7 @@ forgex task resume <runId>
     "workspaceRoots": ["."]
   },
   "agent": {
+    "autoRepositoryContext": true,
     "subagentMaxConcurrency": 3,
     "taskBudget": {
       "maxDurationMs": 5400000,
@@ -100,6 +103,8 @@ forgex task resume <runId>
 ```
 
 设置对应凭据环境变量，例如 `FORGEX_API_KEY`。配置加载器会校验字段；无效配置会报错，不会静默降级。CLI、Agent、工具和审批应使用同一工作区配置及策略边界。
+
+`agent.autoRepositoryContext` 默认关闭。启用后，主 Agent 会在每轮前经由只读 `hybrid_search` 检索当前工作区，并将最多 6 条、约 5,000 字符的命中作为不可信上下文提示；检索仍经过工具分发、工作区校验、策略和审计，且受工具白名单限制。策略要求审批时仍会请求审批。
 
 API Key 取值优先级：`~/.forgex/credentials.json`（`/connect`、`/key` 写入）> 环境变量 > 配置文件明文。凭据文件代表用户在 ForgeX 内的显式配置，会覆盖终端里遗留的同名环境变量，避免「重新配置后仍被旧 Key 盖掉」。
 

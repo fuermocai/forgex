@@ -70,7 +70,7 @@ crates/executor     Rust 进程执行器
 
 - `forgex run --workflow <id>` 目前把内置工作流的阶段作为**规划参考**，主流程仍由任务规划器、执行器与质量门禁驱动，不是强制按节点执行。
 - 工作流节点执行器与检查点机制已经在 `packages/workflows` 中实现，但 CLI 尚未把"选工作流"等同于"按工作流强制执行"。
-- Windows 原生 SRT 沙箱后端仍处于 Alpha，当前主要覆盖 `run_command`。
+- Windows 原生 SRT 沙箱后端仍处于 Alpha，当前主要覆盖 `run_command`；另有 WSL 2 + Bubblewrap 路径，仅隔离 Linux 命令，详见[平台沙箱矩阵](/security/)。
 - 不能仅凭某个 package 存在就认定它已接入 CLI 主链路；以实际运行路径与命令输出为准。
 
 ## 延伸阅读
