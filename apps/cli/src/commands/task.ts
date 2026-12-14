@@ -20,7 +20,8 @@
  *   - 没有"自动合并"或"自动复制回原工作区"的子命令——那是用户的决定，不是工具的决定。
  */
 import { stdout } from 'node:process';
-import { ForgeError } from '@forgex/shared';
+import { ForgeError, JsonlEventStore, type JsonlEvent, type RunMetrics } from '@forgex/shared';
+import { createUsageReport, type UsageMetricsEvent, type UsageRates, type UsageRunInput } from '@forgex/observability';
 import { flagBool, flagNumber, type ParsedArgs } from '../args.js';
 import { loadConfig } from '../config/load-config.js';
 import { TaskRunStore, type TaskRunSummary } from '../task-run/task-run-store.js';
@@ -40,6 +41,8 @@ const USAGE = [
   '  forgex task diagnose <runId> [--json]',
   '  forgex task reconcile <runId> [--step <id>] [--confirm-done|--confirm-retry|--block] [--note <文本>]',
   '  forgex task resume <runId> [--json]',
+  '  forgex task usage [--limit <n>] [--json] [<input USD/1M tokens> <output USD/1M tokens>]',
+  '    Example: forgex task usage --limit 50 3.00 15.00',
   '',
 ].join('\n');
 
@@ -58,6 +61,8 @@ export async function taskCommand(args: ParsedArgs, options: { cwd: string }): P
     switch (sub) {
       case 'list':
         return listTasks(store, flagNumber(args.flags, 'limit') ?? 20, json);
+      case 'usage':
+        return usageTasks(store, loaded.config.session.dbPath, args, json);
       case 'show':
         return showTask(store, requireRunId(runId), json);
       case 'diff':
@@ -101,6 +106,169 @@ function listTasks(store: TaskRunStore, limit: number, json: boolean): number {
     if (run.worktreePath) stdout.write(`   产物: ${run.worktreePath}（分支 ${run.worktreeBranch ?? '?'}）\n`);
   }
   return 0;
+}
+
+function usageTasks(store: TaskRunStore, dbPath: string, args: ParsedArgs, json: boolean): number {
+  const rates = parseUsageRates(args.positionals);
+  const requestedLimit = flagNumber(args.flags, 'limit') ?? 50;
+  const limit = Math.max(1, Math.min(200, Math.floor(requestedLimit)));
+  const runs = store.listRuns(limit);
+  const eventStore = new JsonlEventStore(dbPath, { createIfMissing: false });
+  let events: JsonlEvent[];
+  try {
+    events = eventStore.readAll();
+  } finally {
+    eventStore.close();
+  }
+
+  const report = createUsageReport(buildUsageInputs(events, runs), rates);
+  if (json) {
+    stdout.write(JSON.stringify(report, null, 2) + '\n');
+    return 0;
+  }
+
+  const totals = report.totals;
+  stdout.write(`任务用量（最近 ${runs.length} 条，最多展示 ${limit} 条）\n`);
+  stdout.write(`模型调用 ${totals.modelCalls} 次；工具调用 ${totals.toolCalls} 次；总 tokens ${totals.totalTokens}\n`);
+  stdout.write(`输入/输出明细：${totals.completeUsageRuns}/${totals.runs} 条任务可核对`);
+  if (totals.promptTokens !== null && totals.completionTokens !== null) {
+    stdout.write(`；输入 ${totals.promptTokens}，输出 ${totals.completionTokens}`);
+  } else {
+    stdout.write('；汇总不可用（至少一条任务缺少完整明细）');
+  }
+  stdout.write('\n');
+  if (rates) {
+    stdout.write(`估算费率：输入 $${rates.inputUsdPerMillionTokens}/1M tokens，输出 $${rates.outputUsdPerMillionTokens}/1M tokens\n`);
+    stdout.write('本组费率应用于列表中的所有模型；缓存输入 token 按输入费率计价，如需缓存折扣请传入加权输入费率。\n');
+  }
+  if (totals.estimatedUsd === null) {
+    stdout.write(`估算费用：不可用（${totals.estimatedUsdUnavailableReason}）\n`);
+  } else {
+    stdout.write(`估算费用：$${totals.estimatedUsd.toFixed(6)} USD\n`);
+  }
+
+  if (report.runs.length > 0) {
+    stdout.write('\nRUN ID             状态          模型                         tokens       输入/输出                   估算 USD\n');
+    for (const run of report.runs) {
+      const breakdown = run.promptTokens === null || run.completionTokens === null
+        ? '不可用'
+        : `${run.promptTokens}/${run.completionTokens}`;
+      const cost = run.estimatedUsd === null ? '不可用' : `$${run.estimatedUsd.toFixed(6)}`;
+      stdout.write(`${pad(run.runId, 18)} ${pad(run.status, 12)} ${pad(truncate(run.model, 27), 28)} ${pad(String(run.totalTokens), 12)} ${pad(breakdown, 26)} ${cost}\n`);
+    }
+  }
+  return 0;
+}
+
+function parseUsageRates(positionals: readonly string[]): UsageRates | null {
+  if (positionals.length > 3) {
+    throw new ForgeError('CONFIG_INVALID', `task usage 最多接受输入和输出两个费率\n\n${USAGE}`);
+  }
+  const inputText = positionals[1];
+  const outputText = positionals[2];
+  if (inputText === undefined && outputText === undefined) return null;
+  if (inputText === undefined || outputText === undefined) {
+    throw new ForgeError('CONFIG_INVALID', '输入与输出费率必须同时提供，单位均为 USD/1M tokens');
+  }
+  const inputUsdPerMillionTokens = parseRate(inputText, '输入');
+  const outputUsdPerMillionTokens = parseRate(outputText, '输出');
+  return { inputUsdPerMillionTokens, outputUsdPerMillionTokens };
+}
+
+function parseRate(raw: string, label: string): number {
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < 0) {
+    throw new ForgeError('CONFIG_INVALID', `${label}费率无效：${raw}；请使用非负数，单位为 USD/1M tokens`);
+  }
+  return value;
+}
+
+function buildUsageInputs(events: readonly JsonlEvent[], runs: readonly TaskRunSummary[]): UsageRunInput[] {
+  const lifecycles = new Map<string, { startMs: number; endMs: number; sessionIds: Set<string> }>();
+  for (const event of events) {
+    const runId = stringValue(event.data.run_id);
+    if (!runId) continue;
+    if (event.type === 'task.run.created') {
+      const sessionIds = new Set<string>();
+      const sessionId = stringValue(event.data.session_id);
+      if (sessionId) sessionIds.add(sessionId);
+      const createdAt = Date.parse(stringValue(event.data.created_at) ?? event.ts);
+      lifecycles.set(runId, { startMs: finiteTimestamp(createdAt, event.ts), endMs: Date.parse(event.ts), sessionIds });
+      continue;
+    }
+    const lifecycle = lifecycles.get(runId);
+    if (!lifecycle) continue;
+    lifecycle.endMs = Math.max(lifecycle.endMs, Date.parse(event.ts));
+    if (event.type === 'task.run.updated' && isRecord(event.data.patch)) {
+      const sessionId = stringValue(event.data.patch.session_id);
+      if (sessionId) lifecycle.sessionIds.add(sessionId);
+    }
+  }
+
+  return runs.map((run) => {
+    const lifecycle = lifecycles.get(run.runId);
+    const startMs = lifecycle?.startMs ?? finiteTimestamp(Date.parse(run.createdAt), run.createdAt);
+    const summaryEndMs = finiteTimestamp(Date.parse(run.updatedAt), run.updatedAt);
+    const endMs = run.status === 'running'
+      ? Date.now()
+      : Math.max(summaryEndMs, lifecycle?.endMs ?? summaryEndMs);
+    const sessionIds = new Set(lifecycle?.sessionIds ?? []);
+    const inWindow = events.filter((event) => inTimeWindow(event.ts, startMs, endMs));
+
+    // Include child sessions created during this task and explicit context rotations.
+    // The time window prevents an old fork/rotation from being charged to this run.
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const event of inWindow) {
+        const parentSessionId = stringValue(event.data.parentSessionId);
+        if (!parentSessionId || !sessionIds.has(parentSessionId)) continue;
+        const childSessionId = event.type === 'session.rotated'
+          ? stringValue(event.data.sessionId)
+          : event.type === 'session.created' ? stringValue(event.data.id) : undefined;
+        if (childSessionId && !sessionIds.has(childSessionId)) {
+          sessionIds.add(childSessionId);
+          changed = true;
+        }
+      }
+    }
+
+    const metrics: UsageMetricsEvent[] = [];
+    for (const event of inWindow) {
+      if (event.type !== 'metrics.recorded') continue;
+      const sessionId = stringValue(event.data.sessionId);
+      if (!sessionId || !sessionIds.has(sessionId) || !isRecord(event.data.metrics)) continue;
+      metrics.push({ sessionId, timestamp: event.ts, metrics: event.data.metrics as Partial<RunMetrics> });
+    }
+    return {
+      runId: run.runId,
+      createdAt: run.createdAt,
+      status: run.status,
+      model: run.model,
+      modelCalls: run.modelCalls,
+      toolCalls: run.toolCalls,
+      totalTokens: run.totalTokens,
+      metricsSource: run.metricsSource,
+      metrics,
+    };
+  });
+}
+
+function stringValue(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length > 0 ? value : undefined;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function finiteTimestamp(value: number, fallback: string): number {
+  return Number.isFinite(value) ? value : Date.parse(fallback);
+}
+
+function inTimeWindow(timestamp: string, startMs: number, endMs: number): boolean {
+  const eventMs = Date.parse(timestamp);
+  return Number.isFinite(eventMs) && eventMs >= startMs && eventMs <= endMs;
 }
 
 /* ------------------------------------------------------------------ */

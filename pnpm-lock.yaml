@@ -41,6 +41,9 @@ importers:
       '@forgex/models':
         specifier: workspace:*
         version: link:../../packages/models
+      '@forgex/observability':
+        specifier: workspace:*
+        version: link:../../packages/observability
       '@forgex/requirement-engine':
         specifier: workspace:*
         version: link:../../packages/requirement-engine

@@ -18,6 +18,7 @@
     "@forgex/core": "workspace:*",
     "@forgex/devops": "workspace:*",
     "@forgex/models": "workspace:*",
+    "@forgex/observability": "workspace:*",
     "@forgex/requirement-engine": "workspace:*",
     "@forgex/sandbox": "workspace:*",
     "@forgex/security": "workspace:*",
