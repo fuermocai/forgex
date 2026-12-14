@@ -7,7 +7,7 @@
  * 落盘策略沿用 connect-core：Windows 写用户环境变量，其余平台写
  * `~/.forgex/credentials.json`（0600），下次启动由 loadConfig 兜底注入。
  */
-import { createProvider, type ModelConfig } from '@forgex/models';
+import type { ModelConfig } from '@forgex/models';
 import { PROVIDERS } from '../config/providers.js';
 import { defaultConfigPath, maskKey, persistApiKey, writeModelSelection } from './connect-core.js';
 import type { ForgeRuntime } from './create-runtime.js';
@@ -53,13 +53,16 @@ export interface ApplyApiKeyResult {
 export function applyApiKey(runtime: ForgeRuntime, key: string): ApplyApiKeyResult {
   const trimmed = key.trim();
   if (!trimmed) throw new Error('API Key 不能为空');
+  if (runtime.config.model.protocol === 'openai-responses') {
+    throw new Error('当前使用 ChatGPT 计划授权；请运行 `forgex auth login` 管理连接，不要通过 /key 设置 API Key');
+  }
 
   // 优先沿用配置里声明的环境变量名：否则「配置写 DEEPSEEK_API_KEY、这里存 FORGEX_API_KEY」
   // 会导致下次启动两边对不上，Key 等于白填
   const envName = currentApiKeyEnv(runtime);
   const next: ModelConfig = { ...runtime.config.model, apiKey: trimmed, apiKeyEnv: envName };
 
-  const provider = createProvider(next, { logger: runtime.logger });
+  const provider = runtime.createProvider(next);
   runtime.agent.setProvider(provider);
   runtime.config.model = next;
 

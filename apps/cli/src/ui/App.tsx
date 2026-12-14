@@ -17,7 +17,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Box, Static, Text, useApp, useInput, useStdout } from 'ink';
 import stringWidth from 'string-width';
 import { fileDisplayText, formatMs, redactText, type AgentEvent, type ApprovalRequest, type FileChangePreview, type RunMetrics } from '@forgex/shared';
-import { createProvider, type ModelConfig } from '@forgex/models';
+import type { ModelConfig } from '@forgex/models';
 import type { ForgeRuntime } from '../runtime/create-runtime.js';
 import { REVIEW_TOOLS, buildReviewPrompt } from '../runtime/review-prompt.js';
 import { ProductionQualityGate } from '../task-run/production-quality-gate.js';
@@ -436,6 +436,7 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
 
       const next: ModelConfig = {
         ...runtime.config.model,
+        protocol: preset?.protocol ?? 'openai-compatible',
         baseUrl,
         model,
         apiKey,
@@ -444,7 +445,7 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
         ...(preset ? { contextWindow: preset.contextWindow, maxOutputTokens: preset.maxOutputTokens } : {}),
       };
       try {
-        agent.setProvider(createProvider(next, { logger: runtime.logger }));
+        agent.setProvider(runtime.createProvider(next));
         runtime.config.model = next;
         setModelName(model);
       } catch (err) {

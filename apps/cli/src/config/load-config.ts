@@ -20,11 +20,13 @@ import type { BrowserAutomationConfig, DebugAdapterConfig, LspServerConfig } fro
 import { PROVIDERS } from './providers.js';
 import { parsePermissionMode, permissionModeList } from './permission-mode.js';
 import { VerificationConfigSchema, type VerificationConfig } from './verification.js';
+import { defaultChatGptAuthPath, hasChatGptPlanCredentialsSync } from '../runtime/chatgpt-auth.js';
 
 const DEFAULT_BASE_URL = 'http://127.0.0.1:8000/v1';
 const DEFAULT_MODEL = 'local-model';
 
 const ModelSchema = z.object({
+  protocol: z.enum(['openai-compatible', 'anthropic-messages', 'openai-responses']).default('openai-compatible'),
   baseUrl: z.string().min(1).default(DEFAULT_BASE_URL),
   apiKey: z.string().optional(),
   /** 从环境变量读取 API Key 的变量名（推荐，避免明文写入配置） */
@@ -38,14 +40,15 @@ const ModelSchema = z.object({
   stream: z.boolean().default(true),
   headers: z.record(z.string()).optional(),
   promptCacheKey: z.string().trim().min(1).max(256).optional(),
+  anthropicPromptCaching: z.boolean().optional(),
   name: z.string().optional(),
 });
 
 const ModelCatalogEntrySchema = z.object({
   id: z.string().trim().min(1).max(128),
-  protocol: z.literal('openai-compatible').default('openai-compatible'),
+  protocol: z.enum(['openai-compatible', 'anthropic-messages', 'openai-responses']).default('openai-compatible'),
   baseUrl: z.string().url().refine((value) => /^https?:\/\//i.test(value), 'baseUrl must use HTTP or HTTPS'),
-  apiKeyEnv: z.string().trim().min(1).regex(/^[A-Za-z_][A-Za-z0-9_]*$/),
+  apiKeyEnv: z.string().trim().min(1).regex(/^[A-Za-z_][A-Za-z0-9_]*$/).optional(),
   model: z.string().trim().min(1),
   contextWindow: z.number().int().min(1024),
   maxOutputTokens: z.number().int().min(256),
@@ -54,11 +57,16 @@ const ModelCatalogEntrySchema = z.object({
   maxRetries: z.number().int().min(0).max(5).default(2),
   stream: z.boolean().default(true),
   promptCacheKey: z.string().trim().min(1).max(256).optional(),
+  anthropicPromptCaching: z.boolean().optional(),
   name: z.string().optional(),
   capabilities: z.array(z.enum(MODEL_CAPABILITIES)).min(1).default(['chat']),
   costTier: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]).default(3),
   speedTier: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]).default(3),
-}).strict();
+}).strict().superRefine((entry, context) => {
+  if (entry.protocol !== 'openai-responses' && !entry.apiKeyEnv) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['apiKeyEnv'], message: 'apiKeyEnv is required for API-key model providers' });
+  }
+});
 
 const ModelRolesSchema = z.object({
   default: z.string().trim().min(1).optional(),
@@ -101,6 +109,8 @@ const SessionSchema = z.object({
 const AgentSchema = z.object({
   /** 未配置时不因模型请求次数截断；可通过 FORGEX_MAX_ITERATIONS 显式设置 */
   maxIterations: z.number().int().min(1).optional(),
+  /** 主 Agent 是否在每轮前通过受策略与工作区校验的 hybrid_search 补充仓库上下文 */
+  autoRepositoryContext: z.boolean().default(false),
   maxConcurrency: z.number().int().min(1).max(8).default(3),
   /** 子 Agent 并发数；0 表示不设并发上限。 */
   subagentMaxConcurrency: z.number().int().min(0).max(32).default(3),
@@ -247,7 +257,7 @@ export interface ResolvedConfig {
     remoteHosts: RemoteHostConfig[];
   };
   session: { dbPath: string };
-  agent: { maxIterations?: number; maxConcurrency: number; subagentMaxConcurrency: number; taskBudget: { maxDurationMs: number; maxTokens: number; maxToolCalls: number; maxIterations: number; maxConcurrentWorkers: number } | null };
+  agent: { maxIterations?: number; autoRepositoryContext: boolean; maxConcurrency: number; subagentMaxConcurrency: number; taskBudget: { maxDurationMs: number; maxTokens: number; maxToolCalls: number; maxIterations: number; maxConcurrentWorkers: number } | null };
   advisor: {
     enabled: boolean;
     modelId?: string;
@@ -292,6 +302,8 @@ export interface LoadedConfig {
   apiKeySource: ApiKeySource;
   /** 凭据文件路径（无论是否读到都返回，便于提示该放哪） */
   credentialsPath: string;
+  /** Sign in with ChatGPT credential file path. */
+  chatgptAuthPath: string;
 }
 
 /** API Key 来源：环境变量 / 凭据文件 / 配置文件明文 / 未配置 */
@@ -309,6 +321,8 @@ export interface LoadConfigOptions {
   skipGlobal?: boolean;
   /** 凭据文件路径（默认 ~/.forgex/credentials.json） */
   credentialsPath?: string;
+  /** Sign in with ChatGPT credential path (test isolation and custom profiles). */
+  chatgptAuthPath?: string;
   /** 跳过凭据文件（测试隔离用，生产默认 false） */
   skipCredentials?: boolean;
 }
@@ -387,6 +401,13 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
     throw new ForgeError('CONFIG_INVALID', `配置校验失败: ${issues}`);
   }
   const value = parsed.data;
+  const chatgptAuthPath = options.chatgptAuthPath ?? defaultChatGptAuthPath();
+  const usesChatGptPlan = value.model.protocol === 'openai-responses'
+    || (value.models?.some((entry) => entry.protocol === 'openai-responses') ?? false);
+  const chatgptPlanConfigured = usesChatGptPlan && !options.skipCredentials
+    ? hasChatGptPlanCredentialsSync(chatgptAuthPath)
+    : false;
+  if (chatgptPlanConfigured) sources.push(`Sign in with ChatGPT 凭据 ${chatgptAuthPath}`);
 
   // API Key：优先 apiKeyEnv 指向的环境变量，其次配置文件 / FORGEX_API_KEY 提供的明文。
   // 这里必须保留第二档：配置声明了 DEEPSEEK_API_KEY、Key 却是从 FORGEX_API_KEY
@@ -416,6 +437,7 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
   const modelConfigured = determineModelConfigured(fileData, env, value);
 
   const model: ModelConfig = {
+    protocol: value.model.protocol,
     baseUrl: normalizeBaseUrl(value.model.baseUrl),
     model: value.model.model,
     contextWindow: value.model.contextWindow,
@@ -428,19 +450,23 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
     ...(envKeyName ? { apiKeyEnv: envKeyName } : {}),
     ...(value.model.headers ? { headers: value.model.headers } : {}),
     ...(value.model.promptCacheKey ? { promptCacheKey: value.model.promptCacheKey } : {}),
+    ...(value.model.anthropicPromptCaching !== undefined
+      ? { anthropicPromptCaching: value.model.anthropicPromptCaching }
+      : {}),
     ...(value.model.name ? { name: value.model.name } : {}),
   };
 
   const models: ConfiguredModel[] = value.models
     ? value.models.map((entry) => {
-        const apiKey = env[entry.apiKeyEnv];
+        const apiKey = entry.apiKeyEnv ? env[entry.apiKeyEnv] : undefined;
         const credentialSource: ModelCredentialSource = apiKey
-          ? injectedFromCredentials.has(entry.apiKeyEnv) ? 'credentials' : 'env'
-          : null;
+          ? entry.apiKeyEnv && injectedFromCredentials.has(entry.apiKeyEnv) ? 'credentials' : 'env'
+          : entry.protocol === 'openai-responses' && chatgptPlanConfigured ? 'credentials' : null;
         const modelConfig: ModelConfig = {
+          protocol: entry.protocol,
           baseUrl: normalizeBaseUrl(entry.baseUrl),
           model: entry.model,
-          apiKeyEnv: entry.apiKeyEnv,
+          ...(entry.apiKeyEnv ? { apiKeyEnv: entry.apiKeyEnv } : {}),
           contextWindow: entry.contextWindow,
           maxOutputTokens: entry.maxOutputTokens,
           temperature: entry.temperature,
@@ -448,6 +474,9 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
           maxRetries: entry.maxRetries,
           stream: entry.stream,
           ...(entry.promptCacheKey ? { promptCacheKey: entry.promptCacheKey } : {}),
+          ...(entry.anthropicPromptCaching !== undefined
+            ? { anthropicPromptCaching: entry.anthropicPromptCaching }
+            : {}),
           ...(apiKey ? { apiKey } : {}),
           ...(entry.name ? { name: entry.name } : {}),
         };
@@ -459,19 +488,26 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
           costTier: entry.costTier,
           speedTier: entry.speedTier,
           credentialSource,
-          available: entry.id === 'legacy-default' || Boolean(apiKey),
+          available: entry.protocol === 'openai-responses'
+            ? chatgptPlanConfigured
+            : entry.id === 'legacy-default' || Boolean(apiKey),
         };
       })
     : [{
         id: 'legacy-default',
-        protocol: 'openai-compatible',
+        protocol: model.protocol ?? 'openai-compatible',
         config: model,
         capabilities: ['chat'],
         costTier: 3,
         speedTier: 3,
-        credentialSource: apiKeySource,
-        // The legacy model supports keyless OpenAI-compatible local endpoints.
-        available: true,
+        credentialSource: value.model.protocol === 'openai-responses' && chatgptPlanConfigured
+          ? 'credentials'
+          : apiKeySource,
+        // Keyless local OpenAI-compatible endpoints remain available; native
+        // Anthropic requires a configured credential before routing can use it.
+        available: model.protocol === 'openai-responses'
+          ? chatgptPlanConfigured
+          : (model.protocol ?? 'openai-compatible') === 'openai-compatible' || Boolean(apiKey),
       }];
   const modelRoles: Partial<Record<ModelRole, string>> = { ...value.modelRoles };
   modelRoles.default ??= models[0]?.id;
@@ -511,6 +547,7 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
       session: { dbPath },
       agent: {
         ...(value.agent.maxIterations !== undefined ? { maxIterations: value.agent.maxIterations } : {}),
+        autoRepositoryContext: value.agent.autoRepositoryContext,
         maxConcurrency: value.agent.maxConcurrency,
         subagentMaxConcurrency: value.agent.subagentMaxConcurrency,
         taskBudget: value.agent.taskBudget,
@@ -536,6 +573,7 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
     modelConfigured,
     apiKeySource,
     credentialsPath,
+    chatgptAuthPath,
   };
 }
 
@@ -682,10 +720,16 @@ function determineModelConfigured(
   const model = fileData.model;
   if (model && typeof model === 'object') {
     const record = model as Record<string, unknown>;
-    if (typeof record.baseUrl === 'string' || typeof record.model === 'string') return true;
+    if (
+      typeof record.baseUrl === 'string'
+      || typeof record.model === 'string'
+      || record.protocol === 'anthropic-messages'
+    ) return true;
   }
   // 配置了自定义端口或模型名（非默认占位值）也视为已配置
-  return parsed.model.baseUrl !== DEFAULT_BASE_URL || parsed.model.model !== DEFAULT_MODEL;
+  return parsed.model.protocol !== 'openai-compatible'
+    || parsed.model.baseUrl !== DEFAULT_BASE_URL
+    || parsed.model.model !== DEFAULT_MODEL;
 }
 
 function numberEnv(raw: string | undefined): number | undefined {

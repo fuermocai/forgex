@@ -23,6 +23,7 @@ export function configCommand(args: ParsedArgs, options: { cwd: string }): numbe
         modelConfigured: loaded.modelConfigured,
         apiKeySource: loaded.apiKeySource,
         credentialsPath: loaded.credentialsPath,
+        chatgptAuthPath: loaded.chatgptAuthPath,
         model: { ...safeModel, ...(apiKey ? { apiKey: '***已配置***' } : {}) },
         security: loaded.config.security,
         session: loaded.config.session,

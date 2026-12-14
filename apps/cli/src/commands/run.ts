@@ -55,6 +55,7 @@ import { flagBool, flagString, type ParsedArgs } from '../args.js';
 import { loadConfig } from '../config/load-config.js';
 import { modelSetupHint } from '../config/setup-hint.js';
 import { createRuntime, type CreateRuntimeOptions, type ForgeRuntime } from '../runtime/create-runtime.js';
+import { createChatGptAccessTokenProvider } from '../runtime/chatgpt-auth.js';
 import { TaskPlanGenerator, TaskPlanGeneratorError } from '../task-run/task-plan-generator.js';
 import { getWorkflow } from '../task-run/workflow-catalog.js';
 import { deriveWorkflowPlan, preflightWorkflow, toRunnerDefinition } from '../task-run/workflow-plan.js';
@@ -347,7 +348,12 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
     } else {
       emitText(stderr, json, '🔎 正在让模型拆解任务...\n');
       // [P1 加固] 用 provider 直连模型生成计划，完全绕开 AgentLoop 和 ToolDispatcher
-      const generator = new TaskPlanGenerator(createProvider(loaded.config.model, { logger }), planManager);
+      const generator = new TaskPlanGenerator(createProvider(loaded.config.model, {
+        logger,
+        ...(loaded.config.model.protocol === 'openai-responses'
+          ? { getAccessToken: createChatGptAccessTokenProvider(loaded.chatgptAuthPath) }
+          : {}),
+      }), planManager);
 
       try {
         const { plan: generatedPlan, adjustments, modelCallCount, tokenUsage } = await generator.generate(prompt, {

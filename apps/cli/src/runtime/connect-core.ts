@@ -217,6 +217,7 @@ export function buildConfig(
     ...existing,
     model: {
       ...existing.model,
+      protocol: 'openai-compatible',
       baseUrl: patch.baseUrl,
       model: patch.model,
       apiKeyEnv: patch.envName,
@@ -254,6 +255,7 @@ export function writeModelSelection(
     baseUrl: string;
     contextWindow: number;
     maxOutputTokens: number;
+    protocol?: 'openai-compatible' | 'anthropic-messages' | 'openai-responses';
     /** 显式指定 Key 的环境变量名（`/key` 用它保证「存哪读哪」） */
     apiKeyEnv?: string;
   },
@@ -267,16 +269,23 @@ export function writeModelSelection(
       baseUrl: patch.baseUrl,
       contextWindow: patch.contextWindow,
       maxOutputTokens: patch.maxOutputTokens,
+      ...(patch.protocol ? { protocol: patch.protocol } : {}),
     };
     // Key 的环境变量名跟着 baseUrl 走：切到 DeepSeek 就该存 DEEPSEEK_API_KEY，
     // 否则 /key 落盘的位置和配置里声明的对不上，下次启动读不到。
     // 调用方显式给了 apiKeyEnv（`/key` 场景）时以它为准——写入方和读取方必须是同一个名字。
-    const normalizedBaseUrl = patch.baseUrl.replace(/\/+$/, '');
-    const matched = Object.values(PROVIDERS).find(
-      (preset) => preset.defaultBaseUrl.replace(/\/+$/, '') === normalizedBaseUrl,
-    );
-    const existingEnv = typeof model.apiKeyEnv === 'string' ? model.apiKeyEnv : undefined;
-    model.apiKeyEnv = patch.apiKeyEnv ?? matched?.apiKeyEnv ?? existingEnv ?? 'FORGEX_API_KEY';
+    if (patch.protocol === 'openai-responses') {
+      delete model.apiKey;
+      delete model.apiKeyEnv;
+      delete model.headers;
+    } else {
+      const normalizedBaseUrl = patch.baseUrl.replace(/\/+$/, '');
+      const matched = Object.values(PROVIDERS).find(
+        (preset) => preset.defaultBaseUrl.replace(/\/+$/, '') === normalizedBaseUrl,
+      );
+      const existingEnv = typeof model.apiKeyEnv === 'string' ? model.apiKeyEnv : undefined;
+      model.apiKeyEnv = patch.apiKeyEnv ?? matched?.apiKeyEnv ?? existingEnv ?? 'FORGEX_API_KEY';
+    }
     const oldRoles = existing.modelRoles && typeof existing.modelRoles === 'object' && !Array.isArray(existing.modelRoles)
       ? existing.modelRoles as Record<string, unknown>
       : {};

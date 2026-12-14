@@ -27,6 +27,7 @@ import { connectCommand } from './commands/connect.js';
 import { sandboxCommand } from './commands/sandbox.js';
 import { taskCommand } from './commands/task.js';
 import { workflowsCommand } from './commands/workflows.js';
+import { authCommand } from './commands/auth.js';
 import { VERSION } from './version.js';
 
 async function main(argv: string[]): Promise<number> {
@@ -83,6 +84,8 @@ async function main(argv: string[]): Promise<number> {
       return configCommand(args, { cwd });
     case 'connect':
       return await connectCommand(args, { cwd });
+    case 'auth':
+      return await authCommand(args, { cwd });
     case 'sandbox':
       return await sandboxCommand(args, { cwd });
     case 'task':
@@ -105,6 +108,8 @@ function printHelp(): void {
       '',
       '命令：',
       '  connect            交互式连接模型（写入 ~/.forgex/config.json + 持久化 API Key）',
+      '  auth login|status|logout [--config <path>] [--model <slug>]',
+      '                     使用 Sign in with ChatGPT 连接本机 ChatGPT 计划用量',
       '  chat [--plain] [--session <id>] [--config <path>] [--mode <模式>] [--plan] [--prompt "<目标>"] [--repair]',
       '      进入交互式会话（TTY 下使用 Ink TUI，管道/--plain 使用纯文本）',
       '      --prompt  显式进入统一任务闭环（计划→步骤验收→门禁→可选修复重跑）；不传则为纯对话',

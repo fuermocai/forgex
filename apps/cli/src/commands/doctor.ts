@@ -87,18 +87,30 @@ export async function doctorCommand(args: ParsedArgs, options: { cwd: string }):
     const apiKey = catalogPrimary?.config.apiKey ?? loaded.config.model.apiKey;
     const keyEnv = catalogPrimary?.config.apiKeyEnv ?? loaded.config.model.apiKeyEnv ?? 'FORGEX_API_KEY';
     const apiKeySource = catalogPrimary?.credentialSource ?? loaded.apiKeySource;
-    const sourceLabel: Record<Exclude<ApiKeySource, null>, string> = {
-      env: '环境变量',
-      credentials: `凭据文件 ${loaded.credentialsPath}`,
-      file: '配置文件明文（建议改用 /key 或环境变量）',
-    };
-    checks.push({
-      name: 'API Key',
-      status: apiKey ? (apiKeySource === 'file' ? 'warn' : 'ok') : 'warn',
-      detail: apiKey
-        ? `${maskKey(apiKey)}（${apiKeySource ? sourceLabel[apiKeySource] : '来源未知'}）`
-        : `未配置：/key <API Key> 或 export ${keyEnv}=...（凭据文件路径 ${loaded.credentialsPath}）`,
-    });
+    const usesChatGptPlan = (catalogPrimary?.protocol ?? loaded.config.model.protocol) === 'openai-responses';
+    if (usesChatGptPlan) {
+      const ready = catalogPrimary?.available ?? false;
+      checks.push({
+        name: 'ChatGPT 计划授权',
+        status: ready ? 'ok' : 'warn',
+        detail: ready
+          ? `令牌与计划用量权限已就绪（${loaded.chatgptAuthPath}）`
+          : `未连接或未授权计划用量：运行 forgex auth login（凭据文件 ${loaded.chatgptAuthPath}）`,
+      });
+    } else {
+      const sourceLabel: Record<Exclude<ApiKeySource, null>, string> = {
+        env: '环境变量',
+        credentials: `凭据文件 ${loaded.credentialsPath}`,
+        file: '配置文件明文（建议改用 /key 或环境变量）',
+      };
+      checks.push({
+        name: 'API Key',
+        status: apiKey ? (apiKeySource === 'file' ? 'warn' : 'ok') : 'warn',
+        detail: apiKey
+          ? `${maskKey(apiKey)}（${apiKeySource ? sourceLabel[apiKeySource] : '来源未知'}）`
+          : `未配置：/key <API Key> 或 export ${keyEnv}=...（凭据文件路径 ${loaded.credentialsPath}）`,
+      });
+    }
     // 权限模式直接决定"能不能动手"，自检时必须让它可见：yolo 单独告警
     checks.push({
       name: '权限模式',

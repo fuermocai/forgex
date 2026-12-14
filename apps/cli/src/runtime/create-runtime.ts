@@ -22,6 +22,7 @@ import { createIsolatedCommandExecutor } from './isolated-command.js';
 import { isWindowsSrtBackend } from './sandbox-backend.js';
 import type { LoadedConfig, ResolvedConfig } from '../config/load-config.js';
 import { SubagentManager } from './subagent-manager.js';
+import { createChatGptAccessTokenProvider } from './chatgpt-auth.js';
 import { dirname, join } from 'node:path';
 
 export interface CreateRuntimeOptions {
@@ -47,6 +48,8 @@ export interface ForgeRuntime {
   gateDispatcher: ToolDispatcher;
   /** 直连模型的 provider（TaskPlanGenerator 用它纯 JSON 生成计划，不经过 AgentLoop/ToolDispatcher） */
   provider: ModelProvider;
+  /** Creates a model adapter with runtime-owned authentication dependencies. */
+  createProvider(modelConfig: ResolvedConfig['model']): ModelProvider;
   /** Role aware provider router used by the primary Agent. */
   modelRouter: ModelRouter;
   /** Process-local worker control surface for the local Agent Hub. */
@@ -112,12 +115,17 @@ export function createRuntime(options: CreateRuntimeOptions): ForgeRuntime {
     logger,
   });
 
-  const provider = createProvider(config.model, { logger });
+  const chatgptTokenProvider = createChatGptAccessTokenProvider(loaded.chatgptAuthPath);
+  const createConfiguredProvider = (modelConfig: typeof config.model): ModelProvider => createProvider(modelConfig, {
+    logger,
+    ...(modelConfig.protocol === 'openai-responses' ? { getAccessToken: chatgptTokenProvider } : {}),
+  });
+  const provider = createConfiguredProvider(config.model);
   const modelRouter = new ModelRouter();
   for (const model of config.models) {
     modelRouter.register({
       id: model.id,
-      provider: createProvider(model.config, { logger }),
+      provider: createConfiguredProvider(model.config),
       capabilities: model.capabilities,
       tier: model.speedTier,
       speedTier: model.speedTier,
@@ -216,6 +224,7 @@ export function createRuntime(options: CreateRuntimeOptions): ForgeRuntime {
     advisor,
     evidenceStore,
     ...(memory ? { memory: { manager: memory, autoRecall: config.memory.autoRecall, autoSave: config.memory.autoSave } } : {}),
+    autoRepositoryContext: config.agent.autoRepositoryContext,
     cwd: workspaceCwd,
     ...(config.agent.maxIterations !== undefined ? { maxIterations: config.agent.maxIterations } : {}),
     maxConcurrency: config.agent.maxConcurrency,
@@ -258,6 +267,7 @@ export function createRuntime(options: CreateRuntimeOptions): ForgeRuntime {
     agent,
     gateDispatcher,
     provider,
+    createProvider: createConfiguredProvider,
     modelRouter,
     workers: subagents,
     backgroundTasks,

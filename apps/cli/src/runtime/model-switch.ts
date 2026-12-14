@@ -3,7 +3,7 @@
  *
  * 只替换 Provider 与上下文预算，不重建会话：历史消息、工具注册、权限策略全部保留。
  */
-import { createProvider, MODEL_ROLES, type ConfiguredModel, type ModelCapability, type ModelConfig, type ModelRole } from '@forgex/models';
+import { MODEL_ROLES, type ConfiguredModel, type ModelCapability, type ModelConfig, type ModelRole } from '@forgex/models';
 import { PROVIDERS } from '../config/providers.js';
 import type { ForgeRuntime } from './create-runtime.js';
 import { defaultConfigPath, findModelPreset, testConnectivity, writeModelRoleSelection, writeModelSelection } from './connect-core.js';
@@ -140,6 +140,7 @@ export function switchModel(runtime: ForgeRuntime, name: string): SwitchModelRes
     model: trimmed,
     ...(preset
       ? {
+          protocol: 'openai-compatible',
           baseUrl: preset.baseUrl,
           contextWindow: preset.contextWindow,
           maxOutputTokens: preset.maxOutputTokens,
@@ -160,11 +161,11 @@ export function switchModel(runtime: ForgeRuntime, name: string): SwitchModelRes
   }
 
   // 先构造 Provider 再改状态：构造失败时保持原模型不变
-  const provider = createProvider(next, { logger: runtime.logger });
+  const provider = runtime.createProvider(next);
   runtime.config.model = next;
   const legacyModel: ConfiguredModel = {
     id: 'legacy-default',
-    protocol: 'openai-compatible',
+    protocol: next.protocol ?? 'openai-compatible',
     config: next,
     capabilities: ['chat'],
     costTier: 3,
@@ -196,6 +197,7 @@ export function switchModel(runtime: ForgeRuntime, name: string): SwitchModelRes
     baseUrl: next.baseUrl,
     contextWindow: next.contextWindow,
     maxOutputTokens: next.maxOutputTokens,
+    ...(next.protocol ? { protocol: next.protocol } : {}),
   });
 
   return {
