@@ -421,8 +421,28 @@ async function requestTokens(body: URLSearchParams): Promise<TokenResponse> {
     }
     if (!response.ok) {
       const record = isRecord(parsed) ? parsed : {};
-      const code = typeof record.error === 'string' ? record.error : 'oauth_error';
-      throw new ForgeError('PROVIDER_ERROR', `OpenAI token exchange failed (HTTP ${response.status}, ${code})`, {
+      const nestedError = isRecord(record.error) ? record.error : undefined;
+      const code = typeof record.error === 'string'
+        ? record.error
+        : typeof nestedError?.code === 'string'
+          ? nestedError.code
+          : typeof nestedError?.type === 'string'
+            ? nestedError.type
+            : 'oauth_error';
+      const description = [
+        record.error_description,
+        record.detail,
+        nestedError?.message,
+        record.message,
+      ].find((value): value is string => typeof value === 'string' && value.trim().length > 0);
+      const safeDescription = description?.replace(/\s+/g, ' ').trim().slice(0, 500);
+      const requestId = response.headers.get('x-request-id')
+        ?? response.headers.get('openai-request-id')
+        ?? (typeof record.request_id === 'string' ? record.request_id : undefined);
+      const diagnostic = [safeDescription, requestId ? `request_id=${requestId}` : undefined]
+        .filter((value): value is string => Boolean(value))
+        .join('; ');
+      throw new ForgeError('PROVIDER_ERROR', `OpenAI token exchange failed (HTTP ${response.status}, ${code})${diagnostic ? `: ${diagnostic}` : ''}`, {
         details: { status: response.status },
       });
     }
