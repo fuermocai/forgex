@@ -26,7 +26,7 @@ forgex connect
 
 `forgex connect` 会引导配置模型端点和凭据。API Key 可通过环境变量提供，避免把密钥写入项目文件。
 
-本机开源使用也可运行 `forgex auth login`，在浏览器中登录 ChatGPT 并授权计划用量；访问令牌保存在用户目录的 ForgeX 凭据文件中，不会写入项目配置。
+本机开源使用也可运行 `forgex auth login`，在浏览器中登录 ChatGPT 并授权计划用量；访问令牌保存在用户目录的 ForgeX 凭据文件中，不会写入项目配置。登录成功后，ChatGPT 计划模型会加入模型目录并设为默认模型。该授权受 OpenAI 当前支持的国家/地区与账号资格限制；ForgeX 不绕过这些限制。
 
 ### 从源码运行
 

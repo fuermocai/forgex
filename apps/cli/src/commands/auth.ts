@@ -117,27 +117,26 @@ function writeChatGptModelConfig(path: string, modelName: string): void {
       stream: true,
     },
   };
-  if (Array.isArray(existing.models)) {
-    updated.models = [
-      ...existing.models.filter((entry) => !isRecord(entry) || entry.id !== 'chatgpt-plan'),
-      {
-        id: 'chatgpt-plan',
-        protocol: 'openai-responses',
-        baseUrl: 'https://api.openai.com/v1',
-        model: modelName,
-        contextWindow: 128_000,
-        maxOutputTokens: 16_384,
-        capabilities: ['chat'],
-        costTier: 3,
-        speedTier: 3,
-        name: 'OpenAI ChatGPT plan',
-      },
-    ];
-    updated.modelRoles = {
-      ...(isRecord(existing.modelRoles) ? existing.modelRoles : {}),
-      default: 'chatgpt-plan',
-    };
-  }
+  updated.models = [
+    ...(Array.isArray(existing.models) ? existing.models : [])
+      .filter((entry) => !isRecord(entry) || entry.id !== 'chatgpt-plan'),
+    {
+      id: 'chatgpt-plan',
+      protocol: 'openai-responses',
+      baseUrl: 'https://api.openai.com/v1',
+      model: modelName,
+      contextWindow: 128_000,
+      maxOutputTokens: 16_384,
+      capabilities: ['chat'],
+      costTier: 3,
+      speedTier: 3,
+      name: 'OpenAI ChatGPT plan',
+    },
+  ];
+  updated.modelRoles = {
+    ...(isRecord(existing.modelRoles) ? existing.modelRoles : {}),
+    default: 'chatgpt-plan',
+  };
   writeJsonConfig(path, updated);
 }
 

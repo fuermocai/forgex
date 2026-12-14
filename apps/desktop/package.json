@@ -1,6 +1,6 @@
 {
   "name": "forgex-desktop",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "private": true,
   "type": "module",
   "description": "ForgeX desktop coding agent",

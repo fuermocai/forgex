@@ -46,7 +46,9 @@ forgex auth login
 
 `forgex connect` 会将模型配置写入 `~/.forgex/config.json`，并把 API Key 保存到 `~/.forgex/credentials.json`；ChatGPT OAuth 令牌单独保存在 `~/.forgex/chatgpt-auth.json`。
 
-`forgex auth login` 会通过系统浏览器执行 Sign in with ChatGPT，并请求用户授权使用 ChatGPT 计划额度；令牌保存在 `~/.forgex/chatgpt-auth.json`，模型配置只记录 Responses API 协议和模型名。`forgex auth status` 查看连接，`forgex auth logout` 清除本机令牌；要撤销 OpenAI 侧的应用授权，还需在 ChatGPT 设置中管理连接。可以用 `--model <slug>` 指定模型；默认选择授权账号模型目录中排在最前的可见模型。
+`forgex auth login` 会通过系统浏览器执行 Sign in with ChatGPT，并请求用户授权使用 ChatGPT 计划额度；令牌保存在 `~/.forgex/chatgpt-auth.json`，模型配置只记录 Responses API 协议和模型名。登录成功后，`chatgpt-plan` 会加入 `models` 并设为默认模型，可在 `/models` 中查看。`forgex auth status` 查看连接，`forgex auth logout` 清除本机令牌；要撤销 OpenAI 侧的应用授权，还需在 ChatGPT 设置中管理连接。可以用 `--model <slug>` 指定模型；默认选择授权账号模型目录中排在最前的可见模型。
+
+该授权受 OpenAI 当前支持的国家/地区与账号资格限制；在不支持的地区，授权可能在换取令牌时被拒绝。ForgeX 不绕过这些限制。
 
 如果只想用环境变量，也可以完全不建配置文件——启动时会按 Key 自动识别 Provider：
 
