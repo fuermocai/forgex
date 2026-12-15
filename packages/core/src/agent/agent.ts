@@ -33,7 +33,7 @@ import type { ApprovalManager, AuditLogger, WorkspaceGuard } from '@forgex/secur
 import { AgentLoop, type LoopResult } from './agent-loop.js';
 import type { Advisor } from './advisor.js';
 import { ExtensionRegistry, type ExtensionCommand, type ForgeExtension } from './extensions.js';
-import { buildSystemPrompt } from './system-prompt.js';
+import { buildSystemPrompt, buildCodingSystemPrompt } from './system-prompt.js';
 import { CONTEXT_ROTATION_THRESHOLD, ContextManager } from '../context/context-manager.js';
 import { renderRepositoryContext } from '../context/repository-context.js';
 import { EventBus } from '../events/event-bus.js';
@@ -166,6 +166,7 @@ export class Agent {
   private readonly settings: PolicySettings;
   /** 未叠加计划模式提示词的基础系统提示（切换计划模式时用于还原） */
   private readonly baseSystemPrompt: string;
+  private readonly codingPrompt?: (allowed: ReadonlySet<string>) => string;
   private readonly context: ContextManager;
   private readonly loop: AgentLoop;
   /** 公共只读：CLI 层质量门禁等需要直接走 ToolDispatcher 执行工具（绕开 AgentLoop，保持确定性） */
@@ -268,6 +269,7 @@ export class Agent {
       options.memory ? MEMORY_CONTEXT_RULE : undefined,
     ].filter((part): part is string => Boolean(part)).join('\n\n');
 
+    if (options.systemPrompt === undefined) this.codingPrompt = allowed => [buildCodingSystemPrompt({workspaceRoot,permissionMode:this.settings.mode,toolNames:options.registry.names().filter(name=>allowed.has(name)),platform:process.platform}),options.systemPromptSuffix,options.memory ? MEMORY_CONTEXT_RULE : undefined].filter((part):part is string=>Boolean(part)).join('\n\n');
     this.context = new ContextManager({
       systemPrompt: this.baseSystemPrompt,
       contextWindow: options.provider.config.contextWindow,
@@ -374,7 +376,8 @@ export class Agent {
           totalToolCalls += 1;
           allToolResults.push({ toolName: 'hybrid_search', result: retrieval.result });
         }
-        this.context.setSystemPrompt(this.activeSystemPrompt());
+        const codingTools = options.allowedTools ?? this.defaultAllowedTools;
+        this.context.setSystemPrompt(options.contextProfile === 'compact' && !this.planMode && codingTools && this.codingPrompt ? this.codingPrompt(codingTools) : this.activeSystemPrompt());
         try {
           result = await this.loop.run(nextText, {
             signal,

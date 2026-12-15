@@ -73,6 +73,10 @@ API Key 模式默认只运行 ForgeX；不能与 Codex 混跑或回退至订阅�
 
 compact 增加写入前验收预算余量估算（预留约两次当前输入规模的请求 + 1024 Token），预算不足则在执行整批工具前拒绝。配置 verification.commands 中 name=tests 的前台、工作区根目录、完全匹配 program/args、未截断、完成且 exitCode=0 的调用才记录 checkpoint；只记录观测修改序号和文件哈希指纹，并非可还原源码快照。后续写入或非匹配命令使该证据失效。连续两个观察版本通过同一配置验收后，继续无新失败证据的写入被阻止；实际前台非零退出码可重新打开修改机会。模型会收到明确的测试结果提示，仍须满足全部需求；不会自动标记成功、跳过最终 Quality Gate、恢复文件或重跑模型。报告新增 convergenceTrace，以及独立验收 failureKind（固定错误类型，不含原始 stderr 或隐藏断言）。预算估算不是计费硬上限。
 
+## Coding 编辑与自动路由
+
+--execution auto 使用保守本地规则：只有明确单个源码路径、局部修改意图、无复杂任务信号时选择 fast；其余使用 plan，不新增模型分类请求、不自动重跑。auto + compact 在选中 plan 时使用 standard。报告记录 selectedExecution（若 CLI 未输出计划则为 null）。Fast Path 开放 edit_file_hashline；支持每行哈希校验的连续范围替换，过期锚点整批拒绝，不模糊写入。compact 将行哈希压成按 startLine 索引的数组，并保留实际哈希。exact replace 失败提供最多五个候选行号；不会自动修改。coding 专用提示词仅用于默认系统提示、显式 compact 且受限工具的非计划模式；宿主自定义提示词和后缀保留。现有安全策略不变。独立 apply_patch 工具与跨路径自动升级尚未实现。
+
 ## 数据集与判分
 
 forgex-source-v2 保留原始固定源码及独立验收条件，给两种 Agent 同样的显式目标文件路径和公开测试命令，不提供修复答案。与 v1 成绩区分。新增 stepTrace（每步工具白名单、验证类型、最近工具的成功/截断/错误码/有限错误说明），不保存原始工具输出。

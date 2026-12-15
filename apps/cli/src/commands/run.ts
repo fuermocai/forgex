@@ -125,8 +125,11 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
   const useWorktree = flagBool(args.flags, 'worktree');
   const workflowId = flagString(args.flags, 'workflow');
   const useRequirements = flagBool(args.flags, 'requirements');
-  const executionPath = resolveExecutionPath(flagString(args.flags, 'execution'), Boolean(resumeRunId || planOnly || workflowId || useRequirements));
-  const contextProfile = flagString(args.flags, 'context-profile') ?? 'standard';
+  const requestedExecution = flagString(args.flags, 'execution');
+  const executionPath = resolveExecutionPath(requestedExecution, Boolean(resumeRunId || planOnly || workflowId || useRequirements), prompt);
+  const requestedProfile = flagString(args.flags, 'context-profile') ?? 'standard';
+  const contextProfile = requestedExecution === 'auto' && executionPath === 'plan' && requestedProfile === 'compact' ? 'standard' : requestedProfile;
+  if (requestedExecution === 'auto') emitText(stderr,json,`Auto route: ${executionPath}, context: ${contextProfile}\n`);
   if (contextProfile !== 'standard' && contextProfile !== 'compact') throw new ForgeError('CONFIG_INVALID', '--context-profile must be standard or compact');
   if (contextProfile === 'compact' && executionPath !== 'fast') throw new ForgeError('CONFIG_INVALID', 'compact context currently requires --execution fast');
   const workflow = workflowId ? getWorkflow(workflowId) : undefined;

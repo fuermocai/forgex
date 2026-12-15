@@ -186,6 +186,18 @@ describe('read_file', () => {
 });
 
 describe('edit_file_hashline', () => {
+  it('replaces a fully anchored range and rejects a stale interior line without writing', async () => {
+    const {readFile,writeFile}=await import('node:fs/promises');
+    await writeFile(join(root,'src','range.ts'),'one\r\ntwo\r\nthree\r\n');
+    const read=expectOk(await createReadFileTool().execute({path:'src/range.ts'},makeCtx()));
+    const hashes=(read.data as {lineHashes:Array<{line:number;hash:string}>}).lineHashes;
+    const input={path:'src/range.ts',line:1,lineHash:hashes[0]!.hash,followingHashes:[hashes[1]!.hash],newText:'alpha\nbeta\ngamma'};
+    const stale=await createHashlineEditTool().execute({...input,followingHashes:['000000000000']},makeCtx());
+    expect(stale.ok).toBe(false);
+    expect(await readFile(join(root,'src','range.ts'),'utf8')).toBe('one\r\ntwo\r\nthree\r\n');
+    expectOk(await createHashlineEditTool().execute(input,makeCtx()));
+    expect(await readFile(join(root,'src','range.ts'),'utf8')).toBe('alpha\r\nbeta\r\ngamma\r\nthree\r\n');
+  });
   it('replaces the anchored line and rejects stale anchors', async () => {
     const read = expectOk(await createReadFileTool().execute({ path: 'src/a.ts' }, makeCtx()));
     const anchor = (read.data as { lineHashes: Array<{ line: number; hash: string }> }).lineHashes[0]!;

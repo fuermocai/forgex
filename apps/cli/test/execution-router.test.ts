@@ -7,12 +7,17 @@ describe('execution router', () => {
     expect(resolveExecutionPath('fast', false)).toBe('fast');
     expect(() => resolveExecutionPath('fast', true)).toThrow();
     expect(() => resolveExecutionPath('unknown', false)).toThrow();
+    expect(resolveExecutionPath('auto',false,'Fix src/a.ts typo')).toBe('fast');
+    expect(resolveExecutionPath('auto',false,'Refactor src/a.ts and src/b.ts')).toBe('plan');
+    expect(resolveExecutionPath('auto',false,'Improve parser src/a.ts; preserve compatibility')).toBe('plan');
+    expect(resolveExecutionPath('auto',true,'Fix src/a.ts typo')).toBe('plan');
   });
   it('builds one coding step without adding remote, deployment or worker tools', () => {
     const step = createFastStep('Fix src/a.ts and run the test');
     expect(step.description).toContain('Fix src/a.ts');
     expect(step.required_tools).toContain('read_file');
     expect(step.required_tools).toContain('edit_file');
+    expect(step.required_tools).toContain('edit_file_hashline');
     expect(step.required_tools).toContain('run_command');
     expect(step.required_tools).not.toContain('ssh_execute');
     expect(step.verification.type).toBe('tool_return_ok');

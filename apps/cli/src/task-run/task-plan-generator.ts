@@ -35,11 +35,11 @@ const PLAN_PROMPT = `你是任务拆解器。根据下方用户请求，输出�
 - step_id 必须唯一，用 step_ + 3位数字格式。
 - risk_level 只能是 read | modify | run | deploy | critical 之一。
 - verification.type 只能是 tool_return_ok | file_exists | file_changed | file_content | command_exit_zero | git_no_conflict | custom | auto。
-- 验收本步骤创建或修改文件时必须用 file_changed；新建文件用 write_file，修改已有文件用 edit_file；file_exists 仅用于只要求文件已存在的步骤。
+- 验收本步骤创建或修改文件时必须用 file_changed；新建文件用 write_file，修改已有文件用 edit_file 或 edit_file_hashline；file_exists 仅用于只要求文件已存在的步骤。
 - 需要验证文件内容时使用 file_content，并提供 target 与 expected_content（目标文件的完整预期内容）。
 - 每个 step 的 dependencies 必须引用前面已声明的 step_id，不能悬空。
 - 至少 2 个步骤。简单修复优先合并读取和修改，再执行验证，避免将同一文件重复拆成多轮探索。
-- required_tools 是本步骤唯一可调用的工具白名单，不是建议清单。修改已有文件时必须包含 read_file 与 edit_file；不假设此前步骤已经取得可直接使用的完整原文。
+- required_tools 是本步骤唯一可调用的工具白名单，不是建议清单。修改已有文件时必须包含 read_file 与 edit_file 或 edit_file_hashline；不假设此前步骤已经取得可直接使用的完整原文。
 - 对明确指定的路径使用 read_file，不需要先进行全仓库搜索。不要生成仅要求模型口头分析、却需要工具成功证据的步骤。
 - 若需要执行测试，使用用户明确提供的测试命令，不猜测其他构建工具。
 - file_changed / file_exists / file_content 必须提供 target（工作区相对路径）；不要省略 target。
@@ -50,7 +50,7 @@ const ALLOWED_VERIFY: ReadonlySet<string> = new Set([
   'tool_return_ok', 'file_exists', 'file_changed', 'file_content', 'command_exit_zero', 'git_no_conflict', 'custom', 'auto',
 ]);
 const ALLOWED_TOOLS: ReadonlySet<string> = new Set([
-  'read_file', 'list_directory', 'grep_search', 'edit_file', 'write_file', 'delete_file',
+  'read_file', 'list_directory', 'grep_search', 'edit_file', 'edit_file_hashline', 'write_file', 'delete_file',
   'git_status', 'git_diff', 'run_command', 'inspect_process', 'inspect_port', 'inspect_disk',
   'inspect_memory', 'read_logs', 'hybrid_search', 'correlate_code_runtime',
 ]);
@@ -198,7 +198,7 @@ export class TaskPlanGenerator {
       if (verification.type === 'file_changed' && !verification.target) {
         throw new TaskPlanGeneratorError('PLANNING_VALIDATION_FAILED', `步骤 ${stepId} file_changed 验证缺少 target`);
       }
-      if (verification.type === 'file_changed' && !requiredTools.some((tool) => tool === 'edit_file' || tool === 'write_file')) {
+      if (verification.type === 'file_changed' && !requiredTools.some((tool) => tool === 'edit_file' || tool === 'edit_file_hashline' || tool === 'write_file')) {
         throw new TaskPlanGeneratorError('PLANNING_VALIDATION_FAILED', `步骤 ${stepId} 使用 file_changed 时 required_tools 必须包含 edit_file 或 write_file`);
       }
       if (verification.type === 'file_content' && !verification.target) {
@@ -207,7 +207,7 @@ export class TaskPlanGenerator {
       if (verification.type === 'file_content' && verification.expectedContent === undefined) {
         throw new TaskPlanGeneratorError('PLANNING_VALIDATION_FAILED', `步骤 ${stepId} file_content 验证缺少 expected_content`);
       }
-      if (verification.type === 'file_content' && !requiredTools.some((tool) => ['read_file', 'edit_file', 'write_file'].includes(tool))) {
+      if (verification.type === 'file_content' && !requiredTools.some((tool) => ['read_file', 'edit_file', 'edit_file_hashline', 'write_file'].includes(tool))) {
         throw new TaskPlanGeneratorError('PLANNING_VALIDATION_FAILED', `步骤 ${stepId} 使用 file_content 时 required_tools 必须包含 read_file、edit_file 或 write_file`);
       }
 
@@ -292,7 +292,7 @@ function normalizeStringArray(value: unknown): string[] {
 function inferRisk(tools: string[]): RiskLevel {
   const set = new Set(tools);
   if (set.has('write_file') || set.has('delete_file')) return 'modify';
-  if (set.has('edit_file')) return 'modify';
+  if (set.has('edit_file') || set.has('edit_file_hashline')) return 'modify';
   if (set.has('run_command')) return 'run';
   return 'read';
 }

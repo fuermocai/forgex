@@ -13,7 +13,7 @@ describe('model-only context projection',()=>{
     const m=read('a','first\nsecond');
     expect(data(projectCodingMessages([m],false)[0]!).lineHashes).toBeUndefined();
     expect(data(m).lineHashes).toHaveLength(1);
-    expect(data(projectCodingMessages([m],true)[0]!).lineHashes).toHaveLength(1);
+    expect(data(projectCodingMessages([m],true)[0]!).lineHashes).toEqual(['abcd']);
   });
   it('references only an identical full range still visible in this request',()=>{
     const a=read('a','first\nsecond'),b=read('b','first\nsecond'),changed=read('c','first\nthird');

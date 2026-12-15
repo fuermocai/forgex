@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 /** End-to-end local fake-model checks: no paid calls. */
 const buggy = 'module.exports = (a, b) => a - b;\n';
 const fixed = 'module.exports = (a, b) => a + b;\n';
@@ -6,6 +7,7 @@ const files = {'src/math.js': buggy, 'test.js': test};
 const read = {toolCalls:[{name:'read_file',arguments:{path:'src/math.js'}}]};
 const edit = {toolCalls:[{name:'edit_file',arguments:{path:'src/math.js',oldText:'a - b',newText:'a + b'}}]};
 const done = {text:'已完成。'};
+const hashlineEdit = {toolCalls:[{name:'edit_file_hashline',arguments:{path:'src/math.js',line:1,lineHash:createHash('sha256').update(buggy.trimEnd()).digest('hex').slice(0,12),newText:'module.exports = (a, b) => a + b;'}}]};
 const runTest={toolCalls:[{name:'run_command',arguments:{program:'node',args:['test.js']}}]};
 const explicitTest={auto:false,commands:[{name:'tests',program:'node',args:['test.js']}]};
 const verifyFast = ctx => {
@@ -30,6 +32,13 @@ export const fastScenarios = [
     cliArgs:['--yes','--execution','fast','--context-profile','compact'],
     expect:{taskStatus:'completed',exitCode:0,dbStatus:'completed',gateVerdict:'passed',files:{'src/math.js':fixed},toolsExecuted:['read_file','edit_file','run_command']},
     verify:ctx=>[...verifyFast(ctx),{name:'Observed verification checkpoint is persisted',pass:ctx.db.runs[0]?.convergence_trace?.some(x=>x.kind==='checkpoint'&&x.observedFileCount===1&&typeof x.fingerprint==='string')===true}]
+  },
+  {
+    id:'FAST05',name:'Compact: hashline edit through approved dispatcher and real gate',tags:['fast','gate'],critical:true,
+    prompt:'修复 src/math.js 的加法实现',files,model:{turns:[read,hashlineEdit,done]},
+    cliArgs:['--yes','--execution','fast','--context-profile','compact'],
+    expect:{taskStatus:'completed',exitCode:0,dbStatus:'completed',gateVerdict:'passed',files:{'src/math.js':fixed},toolsExecuted:['read_file','edit_file_hashline','run_command']},
+    verify:verifyFast
   },
   {
     id:'FAST02',name:'Fast path: model claims completion but unchanged buggy source fails real gate',tags:['fast','gate','redline'],critical:true,

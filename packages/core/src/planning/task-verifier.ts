@@ -73,7 +73,7 @@ export function verifyStep(step: TaskStep, result?: ExecutionResult): VerifyResu
     if (!result?.success) return { passed: false, reason: toolEvidenceFailure(result), type: vtype };
     const target = normalizePath(step.verification.target ?? '');
     if (!target) return { passed: false, reason: 'file_changed 验证缺少目标路径', type: vtype };
-    const targetOperations = fileOperationsFor(result, target, ['edit_file', 'write_file']);
+    const targetOperations = fileOperationsFor(result, target, ['edit_file', 'edit_file_hashline', 'write_file']);
     const finalOperation = targetOperations.at(-1);
     if (!finalOperation || finalOperation.ok !== true || finalOperation.truncated || finalOperation.changed !== true) {
       return { passed: false, reason: `没有证据证明本步骤最终修改了目标文件: ${step.verification.target}`, type: vtype };
@@ -87,7 +87,7 @@ export function verifyStep(step: TaskStep, result?: ExecutionResult): VerifyResu
     const expected = step.verification.expectedContent;
     if (!target) return { passed: false, reason: 'file_content 验证缺少目标路径', type: vtype };
     if (expected === undefined) return { passed: false, reason: 'file_content 验证缺少 expectedContent', type: vtype };
-    const finalOperation = fileOperationsFor(result, target, ['read_file', 'edit_file', 'write_file']).at(-1);
+    const finalOperation = fileOperationsFor(result, target, ['read_file', 'edit_file', 'edit_file_hashline', 'write_file']).at(-1);
     const expectedHash = sha256(expected);
     if (!finalOperation || finalOperation.ok !== true || finalOperation.truncated || finalOperation.contentComplete !== true || finalOperation.contentHash !== expectedHash) {
       return { passed: false, reason: `目标文件完整内容与预期不一致或缺少完整证据: ${step.verification.target}`, type: vtype };

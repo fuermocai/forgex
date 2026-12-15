@@ -52,8 +52,8 @@ export function createEditFileTool(): ToolDefinition<Input> {
         if (occurrences === 0) {
           return toolError(
             'TOOL_FAILED',
-            'oldText 在文件中不存在。请先 read_file 确认原文（注意缩进、换行与空格），再重试。',
-            { details: { path: input.path } },
+            'oldText 在文件中不存在。未写入文件。请按返回的候选行号小范围 read_file，原样复制原文或使用已授权的 edit_file_hashline；不要猜测或重复相同参数。',
+            { details: { path: input.path, candidateLines: findCandidateLines(original, input.oldText) } },
           );
         }
         if (occurrences > 1 && !input.replaceAll) {
@@ -139,4 +139,16 @@ function adaptLineEndings(
     return { oldText: oldCrlf, newText: newText.replace(/\r?\n/g, '\r\n') };
   }
   return { oldText, newText };
+}
+
+/** Suggest bounded line positions only; never fuzzy-write or expose new source text. */
+function findCandidateLines(original: string, oldText: string): number[] {
+  const first = oldText.split(/\r\n|\n|\r/).map(s=>s.trim()).find(Boolean);
+  if (!first) return [];
+  const out: number[] = [];
+  const lines = original.split(/\r\n|\n|\r/);
+  for (let i=0;i<lines.length && out.length<5;i++) {
+    if (lines[i]!.trim()===first || lines[i]!.includes(first)) out.push(i+1);
+  }
+  return out;
 }

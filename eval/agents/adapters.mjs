@@ -140,7 +140,7 @@ export async function createAdapters(options, repo) {
   if(options.agents.includes('forgex')){
     if(!existsSync(CLI_ENTRY))throw Error('ForgeX CLI not built. Run pnpm build first.');
     const help=await runProcess(process.execPath,[CLI_ENTRY,'--help'],{cwd:repo,env,timeoutMs:15000});
-    if(help.code!==0||(!help.stdout.includes('--execution plan|fast')||!help.stdout.includes('--context-profile standard|compact')))throw Error('Built ForgeX CLI does not advertise --execution plan|fast. Run pnpm exec tsc -b tsconfig.build.json --force, then retry. No model requests were made.');
+    if(help.code!==0||(!help.stdout.includes('--execution plan|fast|auto')||!help.stdout.includes('--context-profile standard|compact')))throw Error('Built ForgeX CLI does not advertise --execution plan|fast. Run pnpm exec tsc -b tsconfig.build.json --force, then retry. No model requests were made.');
     const api = options.auth === 'api-key' ? loadApiModel(options) : null;
     const model = api?.model ?? loadForgeModel(options.forgexConfig,options.model);
     if (!api) {
@@ -163,7 +163,7 @@ export async function createAdapters(options, repo) {
         const status=j?.taskStatus??run?.status??'unknown';
         const diagnostics=forgeDiagnostics(database,run,j,api?.key,options.maxTokens??150000);
         const startupDiagnostic=forgeStartupDiagnostic(r,Boolean(run||j?.runId));
-        return {exitCode:r.code,durationMs:r.durationMs,failure:status==='invalid_plan'?'invalid_plan':diagnostics.budgetExceeded?'budget_exceeded':startupDiagnostic&&processFailure(r)==='agent_exit_nonzero'?'cli_startup_failed':processFailure(r),status,...diagnostics,diagnostic:diagnostics.diagnostic??startupDiagnostic,
+        return {selectedExecution:options.execution==='auto'?(j?.plan?.metadata?.execution_path==='fast'?'fast':Array.isArray(j?.plan?.steps)?'plan':null):options.execution??'plan',exitCode:r.code,durationMs:r.durationMs,failure:status==='invalid_plan'?'invalid_plan':diagnostics.budgetExceeded?'budget_exceeded':startupDiagnostic&&processFailure(r)==='agent_exit_nonzero'?'cli_startup_failed':processFailure(r),status,...diagnostics,diagnostic:diagnostics.diagnostic??startupDiagnostic,
           ...forgeUsage(run),
           toolCalls:Number.isFinite(run?.tool_calls)?run.tool_calls:null,toolCallsDefinition:'ForgeX persisted task tool calls'};
       }

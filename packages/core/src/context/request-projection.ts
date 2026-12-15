@@ -25,15 +25,20 @@ export function projectCodingMessages(messages: readonly ChatMessage[], hashline
         delete next.lineHashes;
         changed = true;
       }
+      if (hashlineAvailable && Array.isArray(next.lineHashes) && next.lineHashes.length>0 && next.lineHashes.every((h,i)=>{const row=object(h);return row?.line===Number(data.startLine)+i && typeof row.hash==='string';})) {
+        next.lineHashes=next.lineHashes.map(h=>object(h)!.hash);
+        changed=true;
+      }
       // A real read still executes. Only deduplicate equal, complete range results;
       // no assumptions about filesystem freshness or commands' side effects.
-      if (!hashlineAvailable && payload.truncated !== true && data.truncated !== true &&
+      if (payload.truncated !== true && data.truncated !== true &&
           typeof data.path === 'string' && typeof data.content === 'string' &&
           Number.isInteger(data.startLine) && Number.isInteger(data.endLine) && message.tool_call_id) {
         const key = JSON.stringify([data.path, data.startLine, data.endLine]);
         const previous = reads.get(key);
         if (previous && previous.text === data.content && previous.totalLines === data.totalLines && previous.sizeBytes === data.sizeBytes) {
           delete next.content;
+          if (hashlineAvailable) delete next.lineHashes;
           next.contentReference = {
             toolCallId: previous.callId,
             note: 'This fresh read returned exactly the same text for this range. Refer to the earlier read_file result in this request.',
@@ -47,7 +52,7 @@ export function projectCodingMessages(messages: readonly ChatMessage[], hashline
     }
     // The assistant's edit arguments already contain the old/new text. Retain
     // small diffs and a bounded preview of large ones; full result is untouched.
-    if (message.name === 'edit_file' && payload.truncated !== true && typeof data.diff === 'string' && data.diff.length > 1600) {
+    if ((message.name === 'edit_file' || message.name === 'edit_file_hashline') && payload.truncated !== true && typeof data.diff === 'string' && data.diff.length > 1600) {
       const next = { ...data };
       const chars = Array.from(data.diff);
       if (chars.length <= 1600) return message;
