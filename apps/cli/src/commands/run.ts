@@ -647,6 +647,8 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
     // an admission reservation on the same ledger, not a new token allowance.
     const repairAdmissionReserve=executionPath==='repair' ? Math.min(30000,Math.floor(budgetLedger.remainingTokens()*0.3)) : 0;
     if(repairAdmissionReserve)store.updateRun(runId!,{repair_admission_reserve:repairAdmissionReserve});
+    // Capture the initialized runtime before constructing deferred callbacks.
+    const stepRuntime=runtime;
     const scopedPlan=explicitPlanTest!==undefined&&isScopedCodingPlan(plan,explicitPlanTest);
     if(scopedPlan)store.updateRun(runId!,{scoped_coding_plan:true});
     const executor = new StepExecutor({
@@ -654,7 +656,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
       agent: runtime.agent,
       ...(scopedPlan&&explicitPlanTest?{
         isolateHistory:(p,s)=>isScopedCodingPlan(p,explicitPlanTest)&&s.step_id!==p.steps.at(-1)?.step_id,
-        executeDeterministic:(p,s)=>executeConfiguredTestStep(p,s,explicitPlanTest,{dispatcher:runtime.agent.dispatcher,budgetLedger,sessionId:runtime.agent.sessionId,signal:abort.signal}),
+        executeDeterministic:(p,s)=>executeConfiguredTestStep(p,s,explicitPlanTest,{dispatcher:stepRuntime.agent.dispatcher,budgetLedger,sessionId:stepRuntime.agent.sessionId,signal:abort.signal}),
       }:{}),
       budgetLedger: repairAdmissionReserve ? budgetLedger.reserveAdmissionTokens(repairAdmissionReserve) : budgetLedger,
       contextProfile,
