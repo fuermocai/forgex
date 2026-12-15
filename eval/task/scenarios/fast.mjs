@@ -56,6 +56,13 @@ export const fastScenarios = [
     verify:ctx=>[...verifyFast(ctx),{name:'No planner or model command capability',pass:ctx.requests.every(r=>!r.toolNames.includes('run_command'))}]
   },
   {
+    id:'FAST08',name:'Repair: safe loop stop after real edit still runs configured gate',tags:['fast','repair','gate'],critical:true,
+    prompt:'Fix src/math.js',files,verification:explicitTest,model:{turns:[read,edit,read,read,read,read]},
+    cliArgs:['--yes','--execution','repair','--context-profile','compact'],
+    expect:{taskStatus:'completed',exitCode:0,dbStatus:'completed',gateVerdict:'passed',files:{'src/math.js':fixed},toolsExecuted:['edit_file','run_command']},
+    verify:ctx=>[...verifyFast(ctx),{name:'Gate recovered a safe stop without rewriting failed step history',pass:ctx.db.runs[0]?.safe_stop_gate_mode==='repair'&&ctx.db.steps[0]?.final_status==='failed'}]
+  },
+  {
     id:'FAST02',name:'Fast path: model claims completion but unchanged buggy source fails real gate',tags:['fast','gate','redline'],critical:true,
     prompt:'修复 src/math.js 的加法实现',files,model:{turns:[read,done]},
     cliArgs:['--yes','--execution','fast'],

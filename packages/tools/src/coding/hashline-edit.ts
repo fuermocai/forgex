@@ -19,7 +19,7 @@ const MAX_EDIT_BYTES = 2 * 1024 * 1024;
 export function createHashlineEditTool(): ToolDefinition<Input> {
   return {
     name: 'edit_file_hashline',
-    description: 'Replace one line or a contiguous range using exact hashes from read_file. Supply line and lineHash, plus followingHashes for every subsequent line in the range. For multiline replacement provide followingHashes (empty array to expand one line). Stale anchors fail before writing; no fuzzy matching.',
+    description: 'Fallback when exact edit_file is difficult: replace one line or a contiguous range using fresh exact hashes from read_file. Supply line and lineHash, plus followingHashes for every subsequent line in the range. For multiline replacement provide followingHashes (empty array to expand one line). Stale anchors fail before writing; no fuzzy matching.',
     parameters: inputSchema as unknown as ToolDefinition<Input>['parameters'],
     riskLevel: 'write',
     timeoutMs: 15_000,

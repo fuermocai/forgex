@@ -23,6 +23,7 @@ import type { JsonValue, RunMetrics } from '@forgex/shared';
 import type { PlanManager } from './plan-manager.js';
 import type { TaskBudgetController, CodingVerificationCommand } from '@forgex/shared';
 import { verifyStep } from './task-verifier.js';
+import { safeStopForVerification } from './safe-stop.js';
 import type { ExecutionResult, TaskPlan, TaskStep } from './types.js';
 
 export interface StepExecutorOptions {
@@ -318,6 +319,7 @@ export class StepExecutor {
         ...(modelCallCount !== undefined ? { modelCallCount } : {}),
         ...(tokenUsage !== undefined ? { tokenUsage } : {}),
         verificationPassed: success && hasVerifiedToolEvidence,
+        ...(!success && safeStopForVerification(result) ? { safeStopForVerification:true } : {}),
         summary: result.text,
         ...(success ? {} : { failureReason: hasUnknownOutcome ? '工具副作用结果未知，需核对后再继续' : `AgentLoop 终止原因: ${result.reason}${result.error?.code === 'BUDGET_EXCEEDED' ? ' (BUDGET_EXCEEDED)' : ''}` }),
         retryable:

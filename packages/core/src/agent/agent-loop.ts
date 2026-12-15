@@ -608,6 +608,8 @@ export class AgentLoop {
       totalToolCalls += toolCalls.length;
       for (const record of convergence?.observe(toolCalls,results) ?? []) this.events.emit({type:'convergence',record,ts:Date.now()});
 
+      // Reset stagnation only on novel, tool-confirmed local file evidence.
+      results.forEach((result,index)=>progress.observeFileEvidence(toolCalls[index]!.function.name,result));
       const errorStall = progress.observeResults(results.map((result) => ({
         ok: result.ok,
         summary: result.summary,

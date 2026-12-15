@@ -695,6 +695,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
     let gateResult: QGResult | undefined;
     let initialGateResult: QGResult | undefined;
     let repairAgentReason: string | undefined;
+    let safeStopGateMode: 'diagnostic' | 'repair' | undefined;
     const repairRequested = executionPath === 'repair' || flagBool(args.flags, 'repair');
     const harness = new UnifiedHarness<TaskPlan, Awaited<ReturnType<TaskPlanner['runSingle']>> & { total: number }, QGResult>({
       generatePlan: async () => plan,
@@ -744,14 +745,25 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
         execResult = result;
         return { ...result, total: result.total_steps, durationMs: Date.now() - startedAt };
       },
+      incompleteGateMode: (execution) => {
+        if(specialMode || !configuredTests || execution.cancelled || execution.truncated || budgetLedger.exceededReason || abort.signal.aborted) return undefined;
+        // Only an observed, explicitly bounded local edit stop can reach a new gate.
+        const failures=execution.results.filter(r=>r.final_status==='failed');
+        if(failures.length!==1 || failures[0]?.execution_result?.safeStopForVerification!==true) return undefined;
+        // No earlier step may have invoked commands, remote operations or unknown effects.
+        if(execution.results.some(r=>r.execution_result?.toolResults?.some(t=>!['read_file','list_directory','grep_search','edit_file','edit_file_hashline','write_file','git_status','git_diff'].includes(t.toolName)||t.executionState==='outcome_unknown'||t.executionState==='timed_out'||t.executionState==='cancelled'||t.error?.outcomeUnknown||(!t.ok&&r.final_status==='completed'))))return undefined;
+        safeStopGateMode=executionPath==='repair'&&execution.total_steps===1?'repair':'diagnostic';
+        return safeStopGateMode;
+      },
       runGate: async () => {
         const result = await new ProductionQualityGate(taskRuntime).run(gateOptions);
+        if(safeStopGateMode && result.verdict==='passed' && result.stages.some(s=>s.note===undefined&&(s.truncated||s.executionState!=='completed'))) result.verdict='failed';
         initialGateResult ??= result;
         gateResult = result;
         taskMetrics.toolCalls += result.run_count;
         return result;
       },
-      assessRepair: (result) => assessGateRepair(result, { enabled: repairRequested, aborted: abort.signal.aborted }),
+      assessRepair: (result) => assessGateRepair(result, { enabled: repairRequested && !budgetLedger.exceededReason && (safeStopGateMode!=='repair'||budgetLedger.remainingTokens()>4096), aborted: abort.signal.aborted }),
       repair: async ({ gate: result }) => {
         const assessment = assessGateRepair(result, { enabled: repairRequested, aborted: abort.signal.aborted });
         const startedAt = Date.now();
@@ -791,7 +803,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
     emitText(stderr, json, `\n✅ 执行完成：${execResult.completed}/${execResult.total_steps} 步成功，${execResult.failed} 失败，${execResult.cancelled} 取消（${execDurationMs}ms）\n`);
 
     // 计划未全部完成 → 不跑 QualityGate，直接标 blocked / failed
-    if (execResult.plan_status !== 'completed' || execResult.failed > 0 || execResult.cancelled > 0 || execResult.truncated) {
+    if (!safeStopGateMode && (execResult.plan_status !== 'completed' || execResult.failed > 0 || execResult.cancelled > 0 || execResult.truncated)) {
       const status: TaskRunStatus = execResult.failed > 0 ? 'failed'
         : execResult.cancelled > 0 || execResult.plan_status === 'cancelled' ? 'aborted'
         : 'blocked';
@@ -867,6 +879,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
       ...(harnessResult.repair?.rerunVerdict ? { rerun_verdict: harnessResult.repair.rerunVerdict } : {}),
     };
 
+    if(safeStopGateMode)store.updateRun(runId,{safe_stop_gate_mode:safeStopGateMode});
     store.insertGateResult(runId, 'production', {
       passed: gateResult.verdict === 'passed',
       stages_completed: gateResult.stages.filter((s) => s.note === undefined).map((s) => s.name),
@@ -892,13 +905,14 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
     // ==============================================================
     const finalStatus: TaskRunStatus =
       harnessResult.status === 'blocked' ? 'blocked'
+      : harnessResult.status === 'failed' ? 'failed'
       : gateResult.verdict === 'passed' ? 'completed'
       : gateResult.verdict === 'unverified' ? 'unverified'
       : 'failed';
     const exitCode = finalStatus === 'completed' ? 0 : 1;
     const finalMessage = harnessResult.status === 'blocked' ? harnessResult.reason
       : finalStatus === 'completed'
-      ? repair.attempted ? '任务完成：修复后质量门禁通过' : '任务完成，质量门禁通过'
+      ? safeStopGateMode ? harnessResult.reason : repair.attempted ? '任务完成：修复后质量门禁通过' : '任务完成，质量门禁通过'
       : finalStatus === 'unverified' ? '无可用测试/门禁脚本，结果未验证'
       : repair.attempted ? `质量门禁失败（已尝试一次修复，重跑结果 ${gateResult.verdict}）`
       : '质量门禁失败';

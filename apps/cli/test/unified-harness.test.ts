@@ -106,6 +106,28 @@ describe('UnifiedHarness 正常闭环', () => {
   });
 });
 
+describe('UnifiedHarness 安全停止后验收',()=>{
+  const incomplete=()=>okExecution({failed:1,completed:1,status:'failed'});
+  it('diagnostic gate may pass but never completes unfinished plan or triggers repair',async()=>{
+    const repair=vi.fn(async()=>({ok:true}));
+    const deps=makeDeps({executePlan:async()=>incomplete(),incompleteGateMode:()=> 'diagnostic',repair});
+    const result=await new UnifiedHarness(deps).run({goal:'x',repairEnabled:true});
+    expect(result.status).toBe('failed');
+    expect(result.gate?.verdict).toBe('passed');
+    expect(result.execution?.failed).toBe(1);
+    expect(repair).not.toHaveBeenCalled();
+  });
+  it('explicit repair recovery runs at most one feedback round and one rerun',async()=>{
+    const repair=vi.fn(async()=>({ok:true}));
+    const runGate=vi.fn().mockResolvedValueOnce(gate('failed')).mockResolvedValueOnce(gate('passed'));
+    const deps=makeDeps({executePlan:async()=>incomplete(),incompleteGateMode:()=> 'repair',repair,runGate,assessRepair:()=>({eligible:true,reason:'verified test failure'})});
+    const result=await new UnifiedHarness(deps).run({goal:'x',repairEnabled:true});
+    expect(result.status).toBe('completed');
+    expect(result.execution?.failed).toBe(1);
+    expect(repair).toHaveBeenCalledTimes(1);
+    expect(runGate).toHaveBeenCalledTimes(2);
+  });
+});
 describe('UnifiedHarness 失败与取消', () => {
   it('步骤失败时不跑门禁，返回 failed', async () => {
     const deps = makeDeps({

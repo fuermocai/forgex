@@ -65,7 +65,7 @@ export function createReadFileTool(): ToolDefinition<Input> {
             endLine: result.endLine,
             totalLines: result.totalLines,
             content: result.text,
-            lineHashes: result.text.split(/\r?\n/).map((line, index) => ({
+            lineHashes: result.text.split(/\r?\n/).slice(0,Math.max(0,result.endLine-result.startLine+1)).map((line, index) => ({
               line: result.startLine + index,
               hash: hashLine(line),
             })),

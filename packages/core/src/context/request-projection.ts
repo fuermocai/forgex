@@ -25,20 +25,17 @@ export function projectCodingMessages(messages: readonly ChatMessage[], hashline
         delete next.lineHashes;
         changed = true;
       }
-      if (hashlineAvailable && Array.isArray(next.lineHashes) && next.lineHashes.length>0 && next.lineHashes.every((h,i)=>{const row=object(h);return row?.line===Number(data.startLine)+i && typeof row.hash==='string';})) {
-        next.lineHashes=next.lineHashes.map(h=>object(h)!.hash);
-        changed=true;
-      }
+      // Keep explicit line/hash pairs and fresh source text when anchors can be used.
+      // Do not make the model infer indices or reuse an older anchor reference.
       // A real read still executes. Only deduplicate equal, complete range results;
       // no assumptions about filesystem freshness or commands' side effects.
-      if (payload.truncated !== true && data.truncated !== true &&
+      if (!hashlineAvailable && payload.truncated !== true && data.truncated !== true &&
           typeof data.path === 'string' && typeof data.content === 'string' &&
           Number.isInteger(data.startLine) && Number.isInteger(data.endLine) && message.tool_call_id) {
         const key = JSON.stringify([data.path, data.startLine, data.endLine]);
         const previous = reads.get(key);
         if (previous && previous.text === data.content && previous.totalLines === data.totalLines && previous.sizeBytes === data.sizeBytes) {
           delete next.content;
-          if (hashlineAvailable) delete next.lineHashes;
           next.contentReference = {
             toolCallId: previous.callId,
             note: 'This fresh read returned exactly the same text for this range. Refer to the earlier read_file result in this request.',

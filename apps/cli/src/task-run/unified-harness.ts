@@ -113,6 +113,8 @@ export interface HarnessDeps<TPlan, TExecution extends ExecutionSummary, TGate e
   executePlan(plan: TPlan, ctx: HarnessContext): Promise<TExecution>;
   /** 运行质量门禁 */
   runGate(ctx: HarnessContext): Promise<TGate>;
+  /** Explicit caller evidence only. Diagnostic mode never promotes an incomplete plan. */
+  incompleteGateMode?(execution:TExecution, ctx:HarnessContext): 'diagnostic' | 'repair' | undefined;
   /** 门禁失败是否允许修复；缺省一律不允许（安全默认） */
   assessRepair?(gate: TGate, ctx: HarnessContext): RepairAssessment;
   /** 执行一次修复回合；缺省则跳过修复 */
@@ -249,7 +251,8 @@ export class UnifiedHarness<
         && execution.cancelled === 0
         && execution.truncated !== true
         && (execution.status === undefined || execution.status === 'completed');
-      if (!execDone) {
+      const incompleteMode = !execDone && !snapshot && !ctx.isAborted && execution.cancelled===0 ? this.deps.incompleteGateMode?.(execution,ctx) : undefined;
+      if (!execDone && !incompleteMode) {
         const status: HarnessStatus =
           execution.cancelled > 0 || execution.status === 'cancelled' ? 'aborted'
           : execution.failed > 0 || execution.status === 'failed' ? 'failed'
@@ -266,6 +269,7 @@ export class UnifiedHarness<
       // [4] 质量门禁
       // --------------------------------------------------------------
       phase = 'gate';
+      if(incompleteMode)ctx.emit('warn','安全停止后运行配置验收；原步骤失败记录保持不变');
       if (gate === undefined) {
         ctx.emit('start', '运行质量门禁');
         gate = await this.deps.runGate(ctx);
@@ -276,6 +280,11 @@ export class UnifiedHarness<
       }
       if (ctx.isAborted) return result('aborted', '任务在门禁阶段被取消', { plan, execution, gate });
 
+      if (incompleteMode==='diagnostic') {
+        phase='failed';
+        await save();
+        return result('failed','未完成计划，仅记录安全停止后的门禁结果',{plan,execution,gate});
+      }
       if (snapshot?.phase === 'repair') {
         const reason = '恢复时发现修复阶段中断，需先核对修复副作用再继续';
         ctx.emit('error', reason);
@@ -321,7 +330,7 @@ export class UnifiedHarness<
         : 'failed';
       phase = status;
       const reason = status === 'completed'
-        ? (repair?.attempted ? '任务完成：修复后门禁通过' : '任务完成，质量门禁通过')
+        ? (incompleteMode==='repair' ? '局部修复安全停止后，配置门禁通过（初始步骤失败记录保留）' : repair?.attempted ? '任务完成：修复后门禁通过' : '任务完成，质量门禁通过')
         : status === 'unverified' ? '无可用测试脚本，结果未验证'
         : repair?.attempted ? `门禁失败（已修复一次，重跑结果 ${gate.verdict}）`
         : '质量门禁失败';

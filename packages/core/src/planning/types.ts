@@ -152,6 +152,8 @@ export interface ExecutionResult {
     data?: JsonValue;
     error?: { code: string; message: string; details?: JsonValue; outcomeUnknown?: boolean };
   }>;
+  /** A bounded local coding stop with observed safe edits; not step completion. */
+  safeStopForVerification?: boolean;
   /** 只有明确可重试的瞬时失败才应自动重放整个步骤 */
   retryable?: boolean;
   /** Agent 被用户取消时，步骤应进入 cancelled，而不是 failed */
