@@ -58,7 +58,7 @@ import { createRuntime, type CreateRuntimeOptions, type ForgeRuntime } from '../
 import { createChatGptAccessTokenProvider } from '../runtime/chatgpt-auth.js';
 import { TaskPlanGenerator, TaskPlanGeneratorError } from '../task-run/task-plan-generator.js';
 import { createFastStep, createRepairStep, REPAIR_TOOLS, resolveExecutionRoute } from '../task-run/execution-router.js';
-import { configuredTest, isScopedCodingPlan, isLocalCodingPlan, isLocalSourceStep, canRecoverSourceCheckpoint, buildScopedStepContext, executeConfiguredTestStep } from '../task-run/plan-step-execution.js';
+import { configuredTest, isScopedCodingPlan, isLocalCodingPlan, isLocalSourceStep, buildScopedStepContext, executeConfiguredTestStep } from '../task-run/plan-step-execution.js';
 import { getWorkflow } from '../task-run/workflow-catalog.js';
 import { deriveWorkflowPlan, preflightWorkflow, toRunnerDefinition } from '../task-run/workflow-plan.js';
 import { WorkflowNodeExecutor } from '../task-run/workflow-node-executor.js';
@@ -656,9 +656,11 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
     const executor = new StepExecutor({
       planManager,
       agent: runtime.agent,
-      ...(isolatedCodingPlan?{isolateHistory:(p,s)=>isLocalCodingPlan(p.steps)&&isLocalSourceStep(s)}:{}),
+      ...(isolatedCodingPlan?{
+        isolateHistory:(p,s)=>isLocalCodingPlan(p.steps)&&isLocalSourceStep(s),
+        projectSourceHistory:(p,s)=>isLocalCodingPlan(p.steps)&&isLocalSourceStep(s),
+      }:{}),
       ...(scopedPlan&&explicitPlanTest?{
-        allowEvidenceRecovery:(p,s)=>canRecoverSourceCheckpoint(p,s,explicitPlanTest),
         executeDeterministic:(p,s)=>executeConfiguredTestStep(p,s,explicitPlanTest,{dispatcher:stepRuntime.agent.dispatcher,budgetLedger,sessionId:stepRuntime.agent.sessionId,signal:abort.signal}),
       }:{}),
       budgetLedger: repairAdmissionReserve ? budgetLedger.reserveAdmissionTokens(repairAdmissionReserve) : budgetLedger,
@@ -776,8 +778,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
       },
       runGate: async () => {
         const result = await new ProductionQualityGate(taskRuntime).run(gateOptions);
-        const recoveredCheckpoint=execResult?.results.some(r=>r.execution_result?.evidenceRecovered===true)===true;
-        if((safeStopGateMode||recoveredCheckpoint) && result.verdict==='passed' && (result.stages.some(s=>s.note===undefined&&(s.truncated||s.executionState!=='completed'||s.exit_code!==0))||!result.stages.some(s=>s.name==='tests'&&s.note===undefined&&s.passed))) result.verdict='failed';
+        if(safeStopGateMode && result.verdict==='passed' && (result.stages.some(s=>s.note===undefined&&(s.truncated||s.executionState!=='completed'||s.exit_code!==0))||!result.stages.some(s=>s.name==='tests'&&s.note===undefined&&s.passed))) result.verdict='failed';
         initialGateResult ??= result;
         gateResult = result;
         taskMetrics.toolCalls += result.run_count;
@@ -931,7 +932,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
     const exitCode = finalStatus === 'completed' ? 0 : 1;
     const finalMessage = harnessResult.status === 'blocked' ? harnessResult.reason
       : finalStatus === 'completed'
-      ? safeStopGateMode ? harnessResult.reason : execResult.results.some(r=>r.execution_result?.evidenceRecovered===true) ? '任务完成：请求准入停止后文件证据确认，确定性测试及质量门禁通过' : repair.attempted ? '任务完成：修复后质量门禁通过' : '任务完成，质量门禁通过'
+      ? safeStopGateMode ? harnessResult.reason : repair.attempted ? '任务完成：修复后质量门禁通过' : '任务完成，质量门禁通过'
       : finalStatus === 'unverified' ? '无可用测试/门禁脚本，结果未验证'
       : repair.attempted ? `质量门禁失败（已尝试一次修复，重跑结果 ${gateResult.verdict}）`
       : '质量门禁失败';

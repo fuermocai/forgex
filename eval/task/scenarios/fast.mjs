@@ -30,21 +30,32 @@ const admissionConfig={taskBudget:{maxDurationMs:60000,maxTokens:20000,maxToolCa
 const admissionModel={plan:scopedPlan,scopedTurns:{read:[read,done],edit:[read,admissionEdit,done]}};
 export const fastScenarios = [
   {
-    id:'FAST13',name:'Plan: admission stop after verified edit continues to configured test and final gate',tags:['plan','budget','gate'],critical:true,
+    id:'FAST13',name:'Plan: admission stop stays failed even when configured diagnostic gate passes',tags:['plan','budget','redline'],critical:true,
     prompt:'Fix src/math.js and run node test.js',files,verification:explicitTest,agentConfig:admissionConfig,model:admissionModel,
     cliArgs:['--yes','--execution','plan','--context-profile','standard'],
-    expect:{taskStatus:'completed',exitCode:0,dbStatus:'completed',gateVerdict:'passed',files:{'src/math.js':fixed},toolsExecuted:['read_file','edit_file','run_command']},
+    expect:{taskStatus:'failed',exitCode:1,dbStatus:'failed',gateVerdict:'passed',files:{'src/math.js':fixed},toolsExecuted:['read_file','edit_file','run_command']},
     verify:ctx=>[
-      {name:'No model request after edit; all three steps completed',pass:ctx.requests.filter(r=>r.kind==='agent').length===4&&ctx.db.steps.length===3&&ctx.db.steps.every(s=>s.final_status==='completed')},
-      {name:'Admission recovery still executes real final gate',pass:ctx.requests.every(r=>!r.toolNames.includes('run_command'))&&ctx.db.runs[0]?.total_tokens===19008&&ctx.db.gates.some(g=>g.final_message==='passed')}
+      {name:'No model request after edit and no successful source checkpoint',pass:ctx.requests.filter(r=>r.kind==='agent').length===4&&ctx.db.steps.some(s=>s.step_id==='step_002'&&s.final_status==='failed')&&!ctx.db.steps.some(s=>s.step_id==='step_003'&&s.final_status==='completed')},
+      {name:'Passing diagnostic test cannot upgrade incomplete plan',pass:ctx.db.runs[0]?.safe_stop_gate_mode==='diagnostic'&&ctx.db.gates.some(g=>g.final_message==='passed')}
     ]
   },
   {
-    id:'FAST14',name:'Plan: recovered file checkpoint cannot bypass failing configured test',tags:['plan','budget','redline'],critical:true,
-    prompt:'Fix src/math.js and run node test.js',files:{...files,'test.js':'process.exitCode = 1;\n'},verification:explicitTest,agentConfig:admissionConfig,model:admissionModel,
+    id:'FAST14',name:'Plan: admission stop with partial behavioral coverage must not claim success',tags:['plan','budget','redline'],critical:true,
+    prompt:'Fix src/math.js and preserve multiplication behavior; run node test.js',files,verification:explicitTest,agentConfig:admissionConfig,model:admissionModel,
     cliArgs:['--yes','--execution','plan','--context-profile','standard'],
-    expect:{taskStatus:'failed',exitCode:1,dbStatus:'failed',files:{'src/math.js':fixed},toolsExecuted:['run_command']},
-    verify:ctx=>[{name:'Only file checkpoint recovered, configured test failure remains task failure',pass:ctx.db.steps.some(s=>s.step_id==='step_002'&&s.final_status==='completed')&&ctx.db.steps.some(s=>s.step_id==='step_003'&&s.final_status==='failed')&&ctx.requests.filter(r=>r.kind==='agent').length===4}]
+    expect:{taskStatus:'failed',exitCode:1,dbStatus:'failed',gateVerdict:'passed',files:{'src/math.js':fixed},toolsExecuted:['run_command']},
+    verify:ctx=>[{name:'Public test passes, but unfinished model step stays failed',pass:ctx.db.steps.some(s=>s.step_id==='step_002'&&s.final_status==='failed')&&ctx.db.runs[0]?.status==='failed'&&ctx.db.runs[0]?.safe_stop_gate_mode==='diagnostic'}]
+  },
+  {
+    id:'FAST15',name:'Plan: scoped standard requests project superseded source without skipping model completion',tags:['plan','context','gate'],critical:true,
+    prompt:'Fix src/math.js and run node test.js',files:{...files,'src/math.js':buggy+'// '+ 'x'.repeat(3000)+'\n'},verification:explicitTest,
+    model:{plan:scopedPlan,scopedTurns:{read:[read,done],edit:[read,read,edit,done]}},
+    cliArgs:['--yes','--execution','plan','--context-profile','standard'],
+    expect:{taskStatus:'completed',exitCode:0,dbStatus:'completed',gateVerdict:'passed',files:{'src/math.js':fixed+'// '+ 'x'.repeat(3000)+'\n'},toolsExecuted:['read_file','edit_file','run_command']},
+    verify:ctx=>[
+      {name:'At least one actual model request includes source projection',pass:ctx.db.runs[0]?.model_usage_trace?.some(x=>x.requestContext?.projectedSavings>500)===true},
+      {name:'Still requires a normal final model response for source step',pass:ctx.requests.some(r=>r.scopedKey==='edit'&&r.turnIndex===3)&&ctx.db.steps.every(s=>s.final_status==='completed')}
+    ]
   },
   {
     id:'FAST12',name:'Plan compiler: natural test description and transitive dependencies bind configured argv',tags:['plan','gate'],critical:true,

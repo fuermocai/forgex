@@ -37,7 +37,7 @@ import type { ToolDispatcher } from '../runtime/tool-dispatcher.js';
 import type { TaskBudgetController } from '@forgex/shared';
 import { Advisor, type AdvisorStage, type AdvisorReview } from './advisor.js';
 import { ProgressDetector, extractReadPaths } from './progress-detector.js';
-import { projectCodingMessages, measureRequest, calibratePromptFactor } from '../context/request-projection.js';
+import { projectCodingMessages, projectSourceHistory, measureRequest, calibratePromptFactor } from '../context/request-projection.js';
 import { ConvergenceGuard } from './convergence-guard.js';
 
 export interface AgentLoopOptions {
@@ -102,6 +102,7 @@ export interface LoopRunOptions {
   contextProfile?: 'standard' | 'compact';
   verificationCommands?: readonly CodingVerificationCommand[];
   runtimeOwnsVerification?: boolean;
+  projectSourceHistory?: boolean;
   /**
    * 本轮运行的严格工具白名单（v0.5.0 P3 加固）。
    * ToolDispatcher.execute 收到不在白名单里的工具名会事前拒绝。
@@ -229,7 +230,12 @@ export class AgentLoop {
     const hashlineAvailable = toolSpecs.some(spec => spec.function.name === 'edit_file_hashline');
     let promptFactor = 1.15;
     const convergence = compact ? new ConvergenceGuard(options.verificationCommands,options.runtimeOwnsVerification===true) : undefined;
-    const projectMessages = convergence ? (messages: readonly ChatMessage[]) => convergence.project(projectCodingMessages(messages, hashlineAvailable)) : undefined;
+    // Keep profile and convergence policy independent of scoped history projection.
+    const sourceProjection=options.projectSourceHistory===true && !!allowedTools?.size && [...allowedTools].every(t=>['read_file','list_directory','grep_search','edit_file','edit_file_hashline','write_file','git_status','git_diff'].includes(t));
+    const projectMessages = convergence || sourceProjection ? (messages: readonly ChatMessage[]) => {
+      const projected=sourceProjection?projectSourceHistory(messages,hashlineAvailable):projectCodingMessages(messages,hashlineAvailable);
+      return convergence?convergence.project(projected):projected;
+    } : undefined;
 
     for (let iteration = 1; ; iteration += 1) {
       if (options.budgetLedger && !options.budgetLedger.recordIteration()) {
@@ -401,7 +407,7 @@ export class AgentLoop {
       });
       this.onModelUsage?.(response.usage.totalTokens);
       this.recordModelResponse(response, responseMs, requestContext);
-      if (compact) promptFactor = calibratePromptFactor(promptFactor, requestContext.estimatedInput, response.usage.promptTokens);
+      if (compact || sourceProjection) promptFactor = calibratePromptFactor(promptFactor, requestContext.estimatedInput, response.usage.promptTokens);
       if (options.budgetLedger && !options.budgetLedger.recordTokens(response.usage.totalTokens)) {
         const error = new ForgeError('BUDGET_EXCEEDED', options.budgetLedger.exceededReason ?? '任务 Token 预算耗尽');
         return { text: lastText, reason: 'error', iterations, toolCalls: totalToolCalls, toolResults: allToolResults, error: toToolErrorInfo(error) };

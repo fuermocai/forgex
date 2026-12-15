@@ -384,3 +384,20 @@ describe('StepExecutor P3 — allowedTools 强制约束', () => {
     // 这个拦截逻辑在 ToolDispatcher 的 execute() 函数里独立测试。
   });
 });
+
+describe('incomplete source step redline',()=>{
+  it('does not upgrade a token admission stop into file_changed success even with confirmed edit',async()=>{
+    const mgr=new PlanManager();
+    const step=createStep({task_id:'t',description:'edit a.ts',required_tools:['edit_file'],verification:{type:'file_changed',target:'a.ts'}});
+    const plan=mgr.createPlan({user_request:'Fix a.ts',steps:[step]});
+    const executor=new StepExecutor({planManager:mgr,agent:{run:async()=>({
+      text:'',reason:'error',stopCause:'token_admission',iterations:2,toolCalls:1,
+      error:{code:'BUDGET_EXCEEDED',message:'admission'},
+      toolResults:[{toolName:'edit_file',result:{ok:true,summary:'changed',truncated:false,durationMs:1,bytes:1,auditId:'a',executionState:'completed',data:{path:'a.ts',changed:true,contentHash:'a'.repeat(64)}}}]
+    })}});
+    const result=await executor.executeStep(plan.plan_id,step.step_id);
+    expect(result.final_status).toBe('failed');
+    expect(result.execution_result).toMatchObject({success:false,terminationReason:'token_admission',safeStopForVerification:true});
+    expect(result.execution_result?.evidenceRecovered).not.toBe(true);
+  });
+});

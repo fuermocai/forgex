@@ -73,9 +73,11 @@ API Key 模式默认只运行 ForgeX；不能与 Codex 混跑或回退至订阅�
 
 compact 增加写入前验收预算余量估算（预留约两次当前输入规模的请求 + 1024 Token），预算不足则在执行整批工具前拒绝。配置 verification.commands 中 name=tests 的前台、工作区根目录、完全匹配 program/args、未截断、完成且 exitCode=0 的调用才记录 checkpoint；只记录观测修改序号和文件哈希指纹，并非可还原源码快照。后续写入或非匹配命令使该证据失效。连续两个观察版本通过同一配置验收后，继续无新失败证据的写入被阻止；实际前台非零退出码可重新打开修改机会。模型会收到明确的测试结果提示，仍须满足全部需求；不会自动标记成功、跳过最终 Quality Gate、恢复文件或重跑模型。报告新增 convergenceTrace，以及独立验收 failureKind（固定错误类型，不含原始 stderr 或隐藏断言）。预算估算不是计费硬上限。
 
-## Plan：证据检查点恢复
+## Plan：诊断门禁与源码版本投影
 
-仅在已绑定末尾确定性测试的本地编码计划中，最后一个源码步骤因发送前 token admission 停止，且共享账本健康、没有取消或未知副作用、前序步骤完成、当前成功修改只涉及明确验收目标、原 file_changed 验收通过时，才能恢复该文件检查点，继续原计划测试。实际预算超限、循环终止、缺少修改证据和其他未完成的模型步骤均不恢复。最终 Quality Gate 必须真实通过，测试截断或状态未知仍失败；不将源码修改本身当作语义正确。报告区分 admissionStopped、evidenceRecovered、terminationReason 和最终 failure，成功任务的 recovered 为 true。新增离线正反用例，不修改真实评测任务及隐藏测试。
+撤销 token admission 停止后自动提升 file_changed 步骤为完成的行为：配置测试通过并不能证明所有需求完成。未正常结束的源码步骤仍失败，仅可按既有安全规则运行诊断门禁；报告保留 admissionStopped 和 terminationReason（旧报告的 evidenceRecovered 字段兼容，Plan 不再产生该状态）。已正常完成的源码步骤仍可进入确定性测试和最终 Quality Gate，不改 Repair 模式及真实评测。
+
+对符合本地编码计划契约、已隔离历史的源码步骤，standard 和 compact 都启用 model-only source history projection。保留不同的原始完整基线（去掉其过期锚点）、最新完整读取、没有被覆盖的局部读取；只压缩有后续完整读取或相同完整范围证据的旧快照，保留最新显式 hashline 锚点，不引用同一批并发工具中未证明先后关系的结果，不改工具执行、审计、权限或原始消息。请求准入按投影后估算并校准，报告 projectedSavings 为本地估算而非实际账单差额。只读步骤提示简短总结，不自动跳过模型确认。新增离线 FAST13/14 反例与 FAST15 投影验证。无法保证公开测试覆盖全部用户要求；真实模型降耗和成功率须再次评测。
 
 ## Plan Compiler：计划规范化
 

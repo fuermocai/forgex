@@ -23,18 +23,18 @@ import type { JsonValue, RunMetrics } from '@forgex/shared';
 import type { PlanManager } from './plan-manager.js';
 import type { TaskBudgetController, CodingVerificationCommand } from '@forgex/shared';
 import { verifyStep, isSuccessfulToolEvidence } from './task-verifier.js';
-import { safeStopForVerification, recoverAdmissionStoppedFileStep } from './safe-stop.js';
+import { safeStopForVerification } from './safe-stop.js';
 import type { ExecutionResult, TaskPlan, TaskStep } from './types.js';
 
 export interface StepExecutorOptions {
   planManager: PlanManager;
   /** Agent 实例——用于执行单个步骤（可选，不传时 StepExecutor 只做状态推进测试用） */
-  agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: TaskBudgetController; contextProfile?: 'standard' | 'compact'; verificationCommands?: readonly CodingVerificationCommand[]; runtimeOwnsVerification?: boolean; isolateHistory?: boolean }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
+  agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: TaskBudgetController; contextProfile?: 'standard' | 'compact'; verificationCommands?: readonly CodingVerificationCommand[]; runtimeOwnsVerification?: boolean; isolateHistory?: boolean; projectSourceHistory?: boolean }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
   /** Optional deterministic execution, selected by the caller from trusted configuration. */
   executeDeterministic?: (plan:TaskPlan,step:TaskStep)=>Promise<ExecutionResult|undefined>;
   isolateHistory?: (plan:TaskPlan,step:TaskStep)=>boolean;
-  /** Caller proves the rest of the plan is an approved deterministic test. */
-  allowEvidenceRecovery?: (plan:TaskPlan,step:TaskStep)=>boolean;
+  /** Model-only source history projection for a scoped local coding step. */
+  projectSourceHistory?: (plan:TaskPlan,step:TaskStep)=>boolean;
   budgetLedger?: TaskBudgetController;
   contextProfile?: 'standard' | 'compact';
   verificationCommands?: readonly CodingVerificationCommand[];
@@ -65,10 +65,10 @@ export interface StepExecResult {
 }
 
 export class StepExecutor {
-  private readonly agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: TaskBudgetController; contextProfile?: 'standard' | 'compact'; verificationCommands?: readonly CodingVerificationCommand[]; runtimeOwnsVerification?: boolean; isolateHistory?: boolean }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
+  private readonly agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: TaskBudgetController; contextProfile?: 'standard' | 'compact'; verificationCommands?: readonly CodingVerificationCommand[]; runtimeOwnsVerification?: boolean; isolateHistory?: boolean; projectSourceHistory?: boolean }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
   private readonly executeDeterministic?: StepExecutorOptions['executeDeterministic'];
   private readonly isolateHistory?: StepExecutorOptions['isolateHistory'];
-  private readonly allowEvidenceRecovery?: StepExecutorOptions['allowEvidenceRecovery'];
+  private readonly projectSourceHistory?: StepExecutorOptions['projectSourceHistory'];
   private readonly budgetLedger?: TaskBudgetController;
   private readonly contextProfile?: 'standard' | 'compact';
   private readonly verificationCommands?: readonly CodingVerificationCommand[];
@@ -82,7 +82,7 @@ export class StepExecutor {
     this.agent = options.agent;
     this.executeDeterministic=options.executeDeterministic;
     this.isolateHistory=options.isolateHistory;
-    this.allowEvidenceRecovery=options.allowEvidenceRecovery;
+    this.projectSourceHistory=options.projectSourceHistory;
     this.budgetLedger = options.budgetLedger;
     this.contextProfile = options.contextProfile;
     this.verificationCommands = options.verificationCommands;
@@ -304,7 +304,7 @@ export class StepExecutor {
       // Keep full prompts for operational/noncoding steps. Compact remains scoped to local coding tools.
       const codingTools = new Set(['read_file','list_directory','grep_search','edit_file','edit_file_hashline','write_file','git_status','git_diff','run_command']);
       const profile = this.contextProfile === 'compact' && (!allowedTools.size || [...allowedTools].some(name=>!codingTools.has(name))) ? 'standard' : this.contextProfile;
-      const result = await this.agent.run(prompt, { signal: this.signal, allowedTools, ...(this.isolateHistory?.(plan,step) ? {isolateHistory:true} : {}), ...(profile ? { contextProfile: profile } : {}), ...(plan.metadata?.execution_path === 'repair' ? { runtimeOwnsVerification:true } : {}), ...(this.verificationCommands ? { verificationCommands: this.verificationCommands } : {}), ...(this.budgetLedger ? { budgetLedger: this.budgetLedger } : {}) });
+      const result = await this.agent.run(prompt, { signal: this.signal, allowedTools, ...(this.isolateHistory?.(plan,step) ? {isolateHistory:true} : {}), ...(this.projectSourceHistory?.(plan,step) ? {projectSourceHistory:true} : {}), ...(profile ? { contextProfile: profile } : {}), ...(plan.metadata?.execution_path === 'repair' ? { runtimeOwnsVerification:true } : {}), ...(this.verificationCommands ? { verificationCommands: this.verificationCommands } : {}), ...(this.budgetLedger ? { budgetLedger: this.budgetLedger } : {}) });
       const toolCalls = result.toolCalls;
       const durationMs = result.metrics?.totalMs ?? Date.now() - startedAt;
       const modelCallCount = result.metrics?.modelCalls;
@@ -356,12 +356,6 @@ export class StepExecutor {
           (result.toolResults?.length ?? 0) === 0,
         toolResults: projectedTools,
       };
-      // Only an actual request-admission stop with a healthy shared ledger
-      // may continue from a verified file checkpoint. No model claim is used.
-      if(!success&&this.budgetLedger&&!this.budgetLedger.exceededReason&&!this.signal?.aborted&&this.allowEvidenceRecovery?.(plan,step)){
-        const recovered=recoverAdmissionStoppedFileStep(step,result,attempt);
-        if(recovered)return recovered;
-      }
       return attempt;
     } catch (err) {
       return {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatMessage } from '@forgex/shared';
-import { projectCodingMessages, measureRequest, calibratePromptFactor } from '../src/context/request-projection.js';
+import { projectCodingMessages, projectSourceHistory, measureRequest, calibratePromptFactor } from '../src/context/request-projection.js';
 import { ContextManager } from '../src/context/context-manager.js';
 
 const read = (id: string, content: string, truncated = false): ChatMessage => ({
@@ -53,5 +53,49 @@ describe('model-only context projection',()=>{
     expect(calibratePromptFactor(1.15,100,180)).toBeCloseTo(1.98);
     expect(calibratePromptFactor(1.98,100,80)).toBe(1.98);
     expect(calibratePromptFactor(1.15,0,180)).toBe(1.15);
+  });
+});
+
+describe('scoped source version projection',()=>{
+  const assistant:ChatMessage={role:'assistant',content:''};
+  const full=(id:string,content:string):ChatMessage=>{
+    const m=read(id,content);
+    const p=JSON.parse(m.content!);p.data.contentHash='a'.repeat(64);
+    return {...m,content:JSON.stringify(p)};
+  };
+  it('retains original distinct baseline and latest read with anchors; omits middle versions',()=>{
+    const a=full('a','first\nsecond'),b=full('b','first\nthird'),z=full('z','last\nthird');
+    const input=[assistant,a,assistant,b,assistant,z];
+    const output=projectSourceHistory(input,true);
+    expect(data(output[1]!).content).toBe('first\nsecond');
+    expect(data(output[1]!).historicalBaseline).toBe(true);
+    expect(data(output[1]!).lineHashes).toBeUndefined();
+    expect(data(output[3]!).content).toBeUndefined();
+    expect(data(output[3]!).supersededSource.toolCallId).toBe('z');
+    expect(data(output[5]!).content).toBe('last\nthird');
+    expect(data(output[5]!).lineHashes).toEqual(data(z).lineHashes);
+    expect(data(b).content).toBe('first\nthird');
+  });
+  it('deduplicates identical snapshots toward latest, keeps distinct partial reads and same-batch results',()=>{
+    const a=full('a','first\nsecond'),b=full('b','first\nsecond');
+    const result=projectSourceHistory([assistant,a,assistant,b],true);
+    expect(data(result[1]!).content).toBeUndefined();
+    expect(data(result[3]!).content).toBe('first\nsecond');
+    expect(data(projectSourceHistory([assistant,a,b],true)[1]!).content).toBe('first\nsecond');
+    const partial=read('p','first\nchanged',true);
+    expect(data(projectSourceHistory([assistant,a,assistant,partial],true)[1]!).content).toBe('first\nsecond');
+    expect(data(projectSourceHistory([assistant,a,assistant,partial],true)[3]!).content).toBe('first\nchanged');
+    const single=projectSourceHistory([assistant,b],true);
+    expect(data(single[1]!).content).toBe('first\nsecond');
+  });
+  it('reduces estimated tokens without changing protocol roles or raw history',()=>{
+    const big='x'.repeat(2000)+'\n'+'y'.repeat(2000);
+    const a=full('a',big),b=full('b',big);
+    const input=[assistant,a,assistant,b];
+    const output=projectSourceHistory(input,false);
+    expect(measureRequest(output,[],input).projectedSavings).toBeGreaterThan(0);
+    expect(output.map(m=>m.role)).toEqual(input.map(m=>m.role));
+    expect(output[1]!.tool_call_id).toBe('a');
+    expect(data(a).content).toBe(big);
   });
 });

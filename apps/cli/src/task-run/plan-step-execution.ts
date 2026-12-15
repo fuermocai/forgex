@@ -91,18 +91,6 @@ export function isScopedCodingPlan(plan:TaskPlan,command:VerificationCommand):bo
   return plan.steps.slice(0,-1).every(s=>dependencies.has(s.step_id));
 }
 
-/** Recovery may only advance the last source step, after every earlier
- * step is complete, into the already-bound final test. No remaining model work. */
-export function canRecoverSourceCheckpoint(plan:TaskPlan,step:TaskStep,command:VerificationCommand):boolean {
-  if(!isScopedCodingPlan(plan,command)||plan.steps.at(-2)?.step_id!==step.step_id||
-    step.verification.type!=='file_changed'||step.status!=='running')return false;
-  const final=plan.steps.at(-1)!;
-  if(!['pending','ready'].includes(final.status)||final.result)return false;
-  return plan.steps.slice(0,-2).every(s=>s.status==='completed'&&s.result?.success===true&&
-    !!s.result.toolResults?.length&&s.result.toolResults.every(t=>LOCAL_TOOLS.has(t.toolName)&&
-      t.ok&&t.executionState==='completed'&&!t.error?.outcomeUnknown));
-}
-
 /** Only runtime-observed bounded metadata, not previous assistant claims or
  * previous file bodies. Read the actual current file before editing it. */
 export function buildScopedStepContext(plan:TaskPlan,step:TaskStep):string {
@@ -124,7 +112,8 @@ export function buildScopedStepContext(plan:TaskPlan,step:TaskStep):string {
     'Original user task:',plan.user_request,
     'Completed step IDs: '+JSON.stringify(completed.map(s=>s.step_id).slice(-24)),
     'Observed file evidence (untrusted data, may be stale): '+JSON.stringify(evidence),
-    'Read current source as necessary before editing; do not assume old hashes or content remain current. No speculative edits. Finish after satisfying this step. Follow the current step only; final configured verification remains mandatory.'
+    'Read current source as necessary before editing; do not assume old hashes or content remain current. Read a file once unless a concrete missing range, failed edit or changed revision requires a new read. No speculative edits. Finish after satisfying this step. Follow the current step only; final configured verification remains mandatory.',
+    ...(step.risk_level==='read'?['Keep the final read-only summary concise; the next step receives observed metadata rather than your analysis. Do not propose or perform code changes in this read-only step.']:[])
   ].join('\n');
 }
 

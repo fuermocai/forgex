@@ -62,6 +62,105 @@ export function projectCodingMessages(messages: readonly ChatMessage[], hashline
   });
 }
 
+
+interface ReadSnapshot {
+  index:number;
+  batch:number;
+  path:string;
+  start:number;
+  end:number;
+  full:boolean;
+  text:string;
+  callId:string;
+  data:RecordValue;
+  payload:RecordValue;
+}
+
+/** Source-only projection for an isolated local coding step. It never
+ * caches a filesystem read or edits a persisted message. Keep the first
+ * distinct complete baseline (without stale anchors), the latest full
+ * snapshot, and any later uncovered ranges. Earlier identical snapshots
+ * or intermediate versions covered by a later full read become references.
+ * Results within the same assistant tool batch have no proven read order. */
+export function projectSourceHistory(messages:readonly ChatMessage[],hashlineAvailable:boolean):ChatMessage[] {
+  const snapshots:ReadSnapshot[]=[];
+  let batch=0;
+  for(let index=0;index<messages.length;index++){
+    const message=messages[index]!;
+    if(message.role==='assistant')batch++;
+    if(message.role!=='tool'||message.name!=='read_file'||!message.content||!message.tool_call_id)continue;
+    let payload:RecordValue|undefined;
+    try{payload=object(JSON.parse(message.content));}catch{continue;}
+    const data=object(payload?.data);
+    if(!payload||payload.ok!==true||payload.truncated===true||!data||data.truncated===true||
+      typeof data.path!=='string'||typeof data.content!=='string'||
+      typeof data.startLine!=='number'||!Number.isInteger(data.startLine)||data.startLine<1||
+      typeof data.endLine!=='number'||!Number.isInteger(data.endLine)||data.endLine<data.startLine)continue;
+    // Dispatcher output previews cannot substitute for actual content.
+    const rows=data.content.split(/\r?\n/).length;
+    if(rows!==data.endLine-data.startLine+1)continue;
+    const full=data.startLine===1&&data.totalLines===data.endLine&&
+      typeof data.contentHash==='string'&&/^[a-f0-9]{64}$/i.test(data.contentHash);
+    snapshots.push({index,batch,path:data.path,start:data.startLine,end:data.endLine,full,text:data.content,callId:message.tool_call_id,data,payload});
+  }
+  const byPath=new Map<string,ReadSnapshot[]>();
+  for(const snapshot of snapshots){
+    const list=byPath.get(snapshot.path)??[];
+    list.push(snapshot);byPath.set(snapshot.path,list);
+  }
+  const replacements=new Map<number,RecordValue>();
+  for(const list of byPath.values()){
+    const baseline=list.find(s=>s.full);
+    for(let i=0;i<list.length;i++){
+      const old=list[i]!;
+      const later=list.slice(i+1).filter(s=>s.batch>old.batch);
+      // Only refer to a later visible full snapshot, or identical exact
+      // ranges. Keep differing partial reads, and never infer unread lines.
+      const successor=later.filter(s=>s.full||
+        (s.start===old.start&&s.end===old.end&&s.text===old.text&&s.data.totalLines===old.data.totalLines&&s.data.sizeBytes===old.data.sizeBytes)).at(-1);
+      if(!successor)continue;
+      // Ensure the reference points to an actual retained source body,
+      // not to another projected reference.
+      const next={...old.data};
+      const keepBaseline=old===baseline&&old.text!==successor.text;
+      if(keepBaseline){
+        delete next.lineHashes;
+        next.historicalBaseline=true;
+        next.sourceHistoryNote='Original observed baseline for preserving behavior, NOT current source or valid edit anchors. Use later read results for edits.';
+      }else{
+        delete next.content;delete next.lineHashes;
+        next.supersededSource={toolCallId:successor.callId,note:'Historical read body omitted; a later observed source snapshot is present in this request. Use the latest applicable read, not this old snapshot, for edits.'};
+      }
+      replacements.set(old.index,{...old.payload,data:next});
+    }
+  }
+  // References are only hints; if the selected later read was itself
+  // projected, retain the older body instead of emitting a dangling chain.
+  const snapshotById=new Map(snapshots.map(s=>[s.callId,s]));
+  for(const [index,payload] of replacements){
+    const data=object(payload.data);
+    const ref=object(data?.supersededSource);
+    const target=typeof ref?.toolCallId==='string'?snapshotById.get(ref.toolCallId):undefined;
+    if(target&&replacements.has(target.index))replacements.delete(index);
+  }
+  const projected=messages.map((m,i)=>replacements.has(i)?{...m,content:JSON.stringify(replacements.get(i))}:m);
+  // Do not use older-reference deduplication here; latest read bodies and
+  // explicit anchors must stay visible. Apply only existing diff projection
+  // and remove irrelevant hashes when hashline is unavailable.
+  return projected.map(message=>{
+    if(message.name==='read_file'){
+      if(hashlineAvailable||!message.content)return message;
+      let payload:RecordValue|undefined;
+      try{payload=object(JSON.parse(message.content));}catch{return message;}
+      const data=object(payload?.data);
+      if(!payload||payload.ok!==true||!data||!Array.isArray(data.lineHashes))return message;
+      const next={...data};delete next.lineHashes;
+      return {...message,content:JSON.stringify({...payload,data:next})};
+    }
+    return projectCodingMessages([message],hashlineAvailable)[0]!;
+  });
+}
+
 /** Additive local estimates, not provider-reported component token counts. */
 export function measureRequest(messages: readonly ChatMessage[], tools: readonly unknown[], originalMessages: readonly ChatMessage[] = messages): RequestTokenBreakdown {
   const parts = { system: 0, user: 0, assistant: 0, toolResults: 0, other: 0, toolSchemas: estimateTokens(JSON.stringify(tools)) };
