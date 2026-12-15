@@ -1,0 +1,96 @@
+import { createHash } from 'node:crypto';
+import type { ChatMessage, CodingVerificationCommand, ConvergenceRecord, ToolCall, ToolResult } from '@forgex/shared';
+
+const WRITE_TOOLS = new Set(['edit_file','write_file','edit_file_hashline','apply_workspace_edit','delete_file','move_file']);
+function object(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
+function completed(result: ToolResult | undefined): result is ToolResult {
+  return Boolean(result?.ok && !result.truncated && result.executionState === 'completed' && !result.backgroundTaskId);
+}
+function testMatches(data: Record<string, unknown>, commands: readonly CodingVerificationCommand[]): boolean {
+  return data.cwd === '.' && commands.some(command => data.program === command.program &&
+    Array.isArray(data.args) && JSON.stringify(data.args) === JSON.stringify(command.args));
+}
+
+/**
+ * Compact coding path only. Tracks observed edit evidence, not a filesystem snapshot.
+ * Never declares completion, reuses gate results, runs extra commands, or rolls back.
+ */
+export class ConvergenceGuard {
+  private revision = 0;
+  private lastPassedRevision: number | undefined;
+  private passingRevisions = 0;
+  private observedHashes = new Map<string,string>();
+  private hints = new Map<string,string>();
+
+  constructor(private readonly tests: readonly CodingVerificationCommand[] = []) {}
+
+  checkWrites(calls: readonly ToolCall[], remaining: number | undefined, nextInput: number): ConvergenceRecord | undefined {
+    if (!calls.some(call => WRITE_TOOLS.has(call.function.name))) return undefined;
+    const reserve = Math.ceil(Math.max(0, nextInput) * 2 + 1024);
+    if (remaining !== undefined && remaining < reserve) {
+      return {kind:'write_blocked',revision:this.revision,passingRevisions:this.passingRevisions,reason:'verification_budget',remainingTokens:remaining,reservedTokens:reserve};
+    }
+    if (this.passingRevisions >= 2 && this.lastPassedRevision === this.revision) {
+      return {kind:'write_blocked',revision:this.revision,passingRevisions:this.passingRevisions,reason:'repeated_passing_revision'};
+    }
+    return undefined;
+  }
+
+  observe(calls: readonly ToolCall[], results: readonly ToolResult[]): ConvergenceRecord[] {
+    const events: ConvergenceRecord[] = [];
+    // Never infer ordering in a parallel tool batch. An attempted write may have
+    // modified disk even if the result was truncated or its outcome is unknown.
+    const writeAttempt = calls.some(call => WRITE_TOOLS.has(call.function.name));
+    const commandAttempt = calls.some(call => call.function.name === 'run_command');
+    const singleCommand = calls.length === 1 && commandAttempt;
+    const first = results[0];
+    const commandData = object(first?.data);
+    const isTest = singleCommand && completed(first) && commandData !== undefined && testMatches(commandData,this.tests);
+    if (writeAttempt || (commandAttempt && !isTest)) {
+      this.revision += 1;
+      if (this.lastPassedRevision !== undefined) {
+        this.lastPassedRevision = undefined;
+        events.push({kind:'invalidated',revision:this.revision,passingRevisions:this.passingRevisions});
+      }
+      if (commandAttempt) this.observedHashes.clear();
+      for (let i=0;i<calls.length;i++) {
+        if (!WRITE_TOOLS.has(calls[i]!.function.name)) continue;
+        const result=results[i];
+        const data=object(result?.data);
+        if (completed(result) && data && typeof data.path==='string' && typeof data.contentHash==='string' && /^[0-9a-f]{64}$/i.test(data.contentHash)) {
+          this.observedHashes.set(data.path,data.contentHash);
+        } else this.observedHashes.clear();
+      }
+    }
+    if (singleCommand && completed(first) && commandData && typeof commandData.exitCode==='number' && commandData.exitCode!==0) {
+      this.passingRevisions=0;
+      this.lastPassedRevision=undefined;
+      events.push({kind:'test_failed',revision:this.revision,passingRevisions:0});
+      return events;
+    }
+    if (isTest && commandData?.exitCode===0) {
+      if (this.lastPassedRevision!==this.revision) this.passingRevisions+=1;
+      this.lastPassedRevision=this.revision;
+      const fingerprint = this.observedHashes.size ? createHash('sha256').update(JSON.stringify([...this.observedHashes.entries()].sort(([a],[b])=>a.localeCompare(b)))).digest('hex') : undefined;
+      events.push({kind:'checkpoint',revision:this.revision,passingRevisions:this.passingRevisions,observedFileCount:this.observedHashes.size,...(fingerprint?{fingerprint}:{})});
+      const id=calls[0]!.id;
+      this.hints.set(id,this.passingRevisions>=2
+        ? 'Configured test passed again on a later observed revision. Review all requested requirements; do not make further speculative edits. A new failing foreground check is needed before another edit. The final quality gate will still run; report remaining uncertainty.'
+        : 'Configured test passed at this point. Review ALL requested requirements, including untested edge cases. Finish if satisfied; only edit again for a concrete remaining defect, then rerun tests. This is not full acceptance.');
+    }
+    return events;
+  }
+
+  project(messages: readonly ChatMessage[]): ChatMessage[] {
+    return messages.map(message=>{
+      const hint=message.role==='tool'&&message.tool_call_id?this.hints.get(message.tool_call_id):undefined;
+      if (!hint||!message.content) return message;
+      try {
+        const value=object(JSON.parse(message.content));
+        return value?{...message,content:JSON.stringify({...value,verificationHint:hint})}:message;
+      }catch{return message;}
+    });
+  }
+}

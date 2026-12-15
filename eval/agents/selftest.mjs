@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseCodex, loadApiModel, apiChildEnv, forgeDiagnostics, forgeUsage, forgeStartupDiagnostic } from './adapters.mjs';
 import { localEnv, runProcess, processFailure } from './process.mjs';
-import { runCase } from './runner.mjs';
+import { runCase, verificationFailure } from './runner.mjs';
 import { summarize, writeReport } from './report.mjs';
 
 test('Codex JSONL parser counts unique tool-like items and usage without transcript',()=>{
@@ -88,6 +88,13 @@ const task={id:'TEST01',name:'Synthetic acceptance test',target:'src.mjs',prompt
 const files={'src.mjs':'export const add=(a,b)=>a-b;\n','package.json':'{"type":"module"}\n','public-test.mjs':'// public test placeholder\n'};
 const signal=new AbortController().signal;
 function adapter(action,status='completed'){return {async run(t,ws){action(ws);return {exitCode:0,durationMs:1,status,usage:null,toolCalls:0,failure:null};}}}
+test('verifier reports only fixed runtime error classes',()=>{
+  const r={code:1,stdout:'',stderr:'\nSyntaxError: private source'};
+  assert.equal(verificationFailure(r),'SyntaxError');
+  assert.equal(verificationFailure({...r,stderr:'BENCH_RUNTIME_TypeError'}),'TypeError');
+  assert.equal(verificationFailure({...r,stderr:'ERR_MODULE_NOT_FOUND private path'}),'module_load');
+  assert.equal(verificationFailure({...r,stderr:'private output'}),'runtime_error');
+});
 test('grader verifies a real source edit with separate acceptance program',async()=>{
   const row=await runCase(task,files,adapter(ws=>writeFileSync(join(ws,'src.mjs'),'export const add=(a,b)=>a+b;\n')),'forgex',1,signal);
   assert.equal(row.solved,true);assert.equal(row.integrity,true);assert.equal(row.falseCompleted,false);

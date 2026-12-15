@@ -69,6 +69,10 @@ API Key 模式默认只运行 ForgeX；不能与 Codex 混跑或回退至订阅�
 
 --execution fast --context-profile compact 显式开启模型请求层优化：去掉不可用 Hashline 工具的行哈希；相同路径、范围、内容和文件尺寸的完整重复读取只引用仍在本次请求中的前文；大 edit_file diff 使用带标记的预览。每次读取仍真实执行，原始结果、审计、验收证据不变。请求前估算按本轮供应商真实输入用量高水位校准；不保证账单硬上限。ContextManager 先按投影后的请求估算窗口用量，避免未精简的历史导致不必要的截断；实际输入用量的校准系数也参与窗口判断。每次模型响应记录 requestContext 分项本地估算（system/user/assistant/toolResults/toolSchemas 等），不是供应商精确分项。standard 默认不变。数据集和测试完全相同。
 
+## Compact 执行收敛控制
+
+compact 增加写入前验收预算余量估算（预留约两次当前输入规模的请求 + 1024 Token），预算不足则在执行整批工具前拒绝。配置 verification.commands 中 name=tests 的前台、工作区根目录、完全匹配 program/args、未截断、完成且 exitCode=0 的调用才记录 checkpoint；只记录观测修改序号和文件哈希指纹，并非可还原源码快照。后续写入或非匹配命令使该证据失效。连续两个观察版本通过同一配置验收后，继续无新失败证据的写入被阻止；实际前台非零退出码可重新打开修改机会。模型会收到明确的测试结果提示，仍须满足全部需求；不会自动标记成功、跳过最终 Quality Gate、恢复文件或重跑模型。报告新增 convergenceTrace，以及独立验收 failureKind（固定错误类型，不含原始 stderr 或隐藏断言）。预算估算不是计费硬上限。
+
 ## 数据集与判分
 
 forgex-source-v2 保留原始固定源码及独立验收条件，给两种 Agent 同样的显式目标文件路径和公开测试命令，不提供修复答案。与 v1 成绩区分。新增 stepTrace（每步工具白名单、验证类型、最近工具的成功/截断/错误码/有限错误说明），不保存原始工具输出。

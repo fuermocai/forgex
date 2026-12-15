@@ -384,6 +384,7 @@ function writeConfig(art, baseUrl, scenario, liveModel) {
     },
     session: { dbPath: join(art, 'events.jsonl') },
     agent: { maxIterations: 8, ...(liveModel ? { maxIterations: 16 } : {}), ...(scenario.agentConfig ?? {}) },
+    ...(scenario.verification ? { verification: scenario.verification } : {}),
     ...(scenario.worktree
       ? { worktree: { root: scenario.worktreeRoot ?? join(art, 'worktrees') } }
       : {}),

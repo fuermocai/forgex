@@ -182,6 +182,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
   let taskMetrics = { toolCalls: 0, modelCalls: 0, totalTokens: 0 };
   // Numeric response telemetry only; not a transcript. Bounded and scoped to this invocation.
   const modelUsageTrace: Array<{ phase: string; promptTokens: number; completionTokens: number; totalTokens: number; cachedPromptTokens?: number; cacheCreationPromptTokens?: number; durationMs: number; requestContext?: import('@forgex/shared').RequestTokenBreakdown }> = [];
+  const convergenceTrace: import('@forgex/shared').ConvergenceRecord[] = [];
   let stopModelUsage: (() => void) | undefined;
   const recordUsage = (phase: string, usage: Omit<(typeof modelUsageTrace)[number], 'phase'>): void => {
     if (modelUsageTrace.length < 1000) modelUsageTrace.push({ phase, ...usage });
@@ -564,6 +565,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
     }
     stopFileChanges = watchTaskFileChanges(runtime.agent.events, json, options.onFileChanges);
     stopModelUsage = runtime.agent.events.on(event => {
+      if (event.type === 'convergence' && convergenceTrace.length < 100) convergenceTrace.push(event.record);
       if (event.type === 'model:response' && event.usage && event.durationMs !== undefined) recordUsage('agent', { ...event.usage, durationMs: event.durationMs, ...(event.requestContext ? { requestContext: event.requestContext } : {}) });
     });
     store.updateRun(runId, { session_id: runtime.agent.sessionId });
@@ -638,10 +640,11 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
       agent: runtime.agent,
       budgetLedger,
       contextProfile,
+      ...(contextProfile === 'compact' ? { verificationCommands: loaded.config.verification.commands.filter(c=>c.name==='tests').map(c=>({program:c.program,args:c.args})) } : {}),
       signal: abort.signal,
       // 每步 Agent.run() 前注入计划上下文
       contextBuilder: (p, step) => {
-        if (contextProfile === 'compact') return 'Use the exact target path and relevant line ranges. Avoid rereading unchanged text unless needed. Review edit evidence and run the specified test; if it passes and the requested behavior is satisfied, finish without redundant status/diff calls.';
+        if (contextProfile === 'compact') return 'Read the exact target and relevant ranges. Before editing, check all requested behavior and edge cases. Keep edits minimal. After a passing test, only edit for a concrete unmet requirement; retest after every subsequent edit. Finish if satisfied, avoiding redundant status/diff calls. Budget is reserved for verification; report uncertainty instead of speculative edits.';
         const completedSteps = p.steps.filter((s) => s.status === 'completed').map((s) => `  ✓ ${s.description}`).join('\n');
         const failedSteps = p.steps.filter((s) => s.status === 'failed').map((s) => `  ✗ ${s.description}`).join('\n');
         return `\n\n当前计划进度：\n${completedSteps || '  (无)'}\n${failedSteps || ''}\n请只执行步骤「${step.description}」，完成后自然结束回合即可。`;
@@ -955,8 +958,8 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
   } finally {
     stopFileChanges?.();
     stopModelUsage?.();
-    if (runId && modelUsageTrace.length > 0) {
-      try { store.updateRun(runId, { model_usage_trace: modelUsageTrace }); } catch { /* telemetry must not affect task state */ }
+    if (runId && (modelUsageTrace.length > 0 || convergenceTrace.length > 0)) {
+      try { store.updateRun(runId, { model_usage_trace: modelUsageTrace, convergence_trace: convergenceTrace }); } catch { /* telemetry must not affect task state */ }
     }
     // [P4] 如果 aborted 但 finally 还没走到 updateRun（比如计划生成前就 SIGINT），
     //      或者执行中途 SIGINT 但 StepExecutor 还没来得及写入 aborted 状态

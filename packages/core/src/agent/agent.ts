@@ -44,7 +44,7 @@ import type { BackgroundTaskManager } from '../runtime/background/background-tas
 import type { SessionStore } from '../session/session-store.js';
 import type { MemoryManager } from '../memory/memory-manager.js';
 import type { EvidenceStore } from '../context/evidence-store.js';
-import type { TaskBudgetController, TaskBudgetLimits } from '@forgex/shared';
+import type { TaskBudgetController, TaskBudgetLimits, CodingVerificationCommand } from '@forgex/shared';
 
 const MEMORY_CONTEXT_RULE = [
   '## 项目记忆边界',
@@ -110,6 +110,7 @@ export interface AgentOptions {
 
 export interface AgentRunOptions {
   contextProfile?: 'standard' | 'compact';
+  verificationCommands?: readonly CodingVerificationCommand[];
   signal?: AbortSignal;
   budgetLedger?: TaskBudgetController;
   /**
@@ -380,6 +381,7 @@ export class Agent {
             metrics,
             budgetLedger,
             ...(options.contextProfile ? { contextProfile: options.contextProfile } : {}),
+            ...(options.verificationCommands ? { verificationCommands: options.verificationCommands } : {}),
             allowedTools: options.allowedTools ?? this.defaultAllowedTools,
           });
         } finally {

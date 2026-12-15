@@ -6,6 +6,8 @@ const files = {'src/math.js': buggy, 'test.js': test};
 const read = {toolCalls:[{name:'read_file',arguments:{path:'src/math.js'}}]};
 const edit = {toolCalls:[{name:'edit_file',arguments:{path:'src/math.js',oldText:'a - b',newText:'a + b'}}]};
 const done = {text:'已完成。'};
+const runTest={toolCalls:[{name:'run_command',arguments:{program:'node',args:['test.js']}}]};
+const explicitTest={auto:false,commands:[{name:'tests',program:'node',args:['test.js']}]};
 const verifyFast = ctx => {
   const run = ctx.db.runs[0];
   return [
@@ -21,6 +23,13 @@ export const fastScenarios = [
     cliArgs:['--yes','--execution','fast','--context-profile','compact'],
     expect:{taskStatus:'completed',exitCode:0,dbStatus:'completed',gateVerdict:'passed',files:{'src/math.js':fixed},toolsExecuted:['read_file','edit_file','run_command'],toolsForbidden:['delete_file']},
     verify:verifyFast
+  },
+  {
+    id:'FAST04',name:'Compact: passing foreground test records evidence; independent gate still runs',tags:['fast','gate'],critical:true,
+    prompt:'修复 src/math.js 并执行 node test.js',files,verification:explicitTest,model:{turns:[read,edit,runTest,done]},
+    cliArgs:['--yes','--execution','fast','--context-profile','compact'],
+    expect:{taskStatus:'completed',exitCode:0,dbStatus:'completed',gateVerdict:'passed',files:{'src/math.js':fixed},toolsExecuted:['read_file','edit_file','run_command']},
+    verify:ctx=>[...verifyFast(ctx),{name:'Observed verification checkpoint is persisted',pass:ctx.db.runs[0]?.convergence_trace?.some(x=>x.kind==='checkpoint'&&x.observedFileCount===1&&typeof x.fingerprint==='string')===true}]
   },
   {
     id:'FAST02',name:'Fast path: model claims completion but unchanged buggy source fails real gate',tags:['fast','gate','redline'],critical:true,

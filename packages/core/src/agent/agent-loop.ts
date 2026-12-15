@@ -15,6 +15,7 @@ import {
   describeError,
   estimateMessagesTokens,
   type RequestTokenBreakdown,
+  type CodingVerificationCommand,
   isAbortError,
   stringifyJson,
   ForgeError,
@@ -37,6 +38,7 @@ import type { TaskBudgetController } from '@forgex/shared';
 import { Advisor, type AdvisorStage, type AdvisorReview } from './advisor.js';
 import { ProgressDetector, extractReadPaths } from './progress-detector.js';
 import { projectCodingMessages, measureRequest, calibratePromptFactor } from '../context/request-projection.js';
+import { ConvergenceGuard } from './convergence-guard.js';
 
 export interface AgentLoopOptions {
   provider: ModelProvider;
@@ -98,6 +100,7 @@ export interface LoopRunOptions {
   metrics: MetricsCollector;
   budgetLedger?: TaskBudgetController;
   contextProfile?: 'standard' | 'compact';
+  verificationCommands?: readonly CodingVerificationCommand[];
   /**
    * 本轮运行的严格工具白名单（v0.5.0 P3 加固）。
    * ToolDispatcher.execute 收到不在白名单里的工具名会事前拒绝。
@@ -222,7 +225,8 @@ export class AgentLoop {
     const compact = options.contextProfile === 'compact';
     const hashlineAvailable = toolSpecs.some(spec => spec.function.name === 'edit_file_hashline');
     let promptFactor = 1.15;
-    const projectMessages = compact ? (messages: readonly ChatMessage[]) => projectCodingMessages(messages, hashlineAvailable) : undefined;
+    const convergence = compact ? new ConvergenceGuard(options.verificationCommands) : undefined;
+    const projectMessages = convergence ? (messages: readonly ChatMessage[]) => convergence.project(projectCodingMessages(messages, hashlineAvailable)) : undefined;
 
     for (let iteration = 1; ; iteration += 1) {
       if (options.budgetLedger && !options.budgetLedger.recordIteration()) {
@@ -545,6 +549,19 @@ export class AgentLoop {
         return { text: content || lastText, reason: 'error', iterations, toolCalls: totalToolCalls, toolResults: allToolResults, error };
       }
 
+      // Reserve approximate headroom for a test request and a final response BEFORE another write.
+      const blockedWrite = convergence?.checkWrites(toolCalls, options.budgetLedger?.remainingTokens?.(), Math.max(estimatedPrompt, response.usage.promptTokens) + response.usage.completionTokens);
+      if (blockedWrite) {
+        this.events.emit({type:'convergence',record:blockedWrite,ts:Date.now()});
+        const budget = blockedWrite.reason === 'verification_budget';
+        const message = budget ? 'Insufficient estimated budget to safely edit and verify; no requested tools were executed.' : 'Repeated passing revisions without a new failing check; further speculative writes stopped. Review current changes and verify explicitly.';
+        const skipped = synthesizeResults(toolCalls, budget ? 'BUDGET_EXCEEDED' : 'CONVERGENCE_LIMIT', message);
+        this.appendToolMessages(toolCalls, skipped);
+        allToolResults.push(...toolCalls.map((call,index)=>({toolName:call.function.name,result:skipped[index]!})));
+        const error = toToolErrorInfo(new ForgeError(budget ? 'BUDGET_EXCEEDED' : 'PLANNING_VERIFICATION_FAILED',message));
+        return {text:lastText,reason:'error',iterations,toolCalls:totalToolCalls,toolResults:allToolResults,error};
+      }
+
       // 6. 多维进度检测：精确重复 / 周期循环 / 反复读取同批文件
       const stall = progress.observeCalls({
         signatures: toolCalls.map(callSignature),
@@ -589,6 +606,7 @@ export class AgentLoop {
       allToolResults.push(...toolCalls.map((call, index) => ({ toolName: call.function.name, result: results[index]! })));
       this.appendToolMessages(toolCalls, results);
       totalToolCalls += toolCalls.length;
+      for (const record of convergence?.observe(toolCalls,results) ?? []) this.events.emit({type:'convergence',record,ts:Date.now()});
 
       const errorStall = progress.observeResults(results.map((result) => ({
         ok: result.ok,

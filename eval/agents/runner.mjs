@@ -33,6 +33,21 @@ function readRegular(ws,path){
   }
   return readFileSync(current,'utf8');
 }
+/** Classify verifier failures without reporting arbitrary stderr or hidden assertions. */
+export function verificationFailure(result){
+  if(result.timedOut)return 'timeout';
+  if(result.aborted)return 'aborted';
+  if(result.overflow)return 'output_limit';
+  if(result.spawnFailed)return 'spawn_failed';
+  if(result.code===0&&result.stdout.includes('BENCH_PASS'))return null;
+  const s=result.stderr??'';
+  if(s.includes('BENCH_ASSERTION'))return 'assertion';
+  if(/ERR_MODULE_NOT_FOUND|ERR_UNKNOWN_FILE_EXTENSION|ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX|ERR_UNSUPPORTED_DIR_IMPORT/.test(s))return 'module_load';
+  for(const name of ['SyntaxError','ReferenceError','TypeError','RangeError','URIError','EvalError']){
+    if(s.includes('BENCH_RUNTIME_'+name)||new RegExp('(?:^|\\n)'+name+':').test(s))return name;
+  }
+  return 'runtime_error';
+}
 async function grade(task,ws,art,signal){
   const hidden=join(art,'hidden-test.mjs');
   writeFileSync(hidden,testProgram(task,'hidden'));
@@ -41,7 +56,7 @@ async function grade(task,ws,art,signal){
   for(const k of Object.keys(env))if(/^(HOME|USERPROFILE|HOMEDRIVE|HOMEPATH|APPDATA|LOCALAPPDATA|XDG_.*|CODEX_HOME)$/i.test(k))delete env[k];
   Object.assign(env,{HOME:art,USERPROFILE:art,TMP:art,TEMP:art,TMPDIR:art});
   const r=await runProcess(process.execPath,['--experimental-strip-types',hidden],{cwd:ws,env,timeoutMs:15000,signal});
-  return {passed:r.code===0&&r.stdout.includes('BENCH_PASS'),code:r.code,assertionFailure:r.code===1&&r.stderr.includes('BENCH_ASSERTION'),timedOut:r.timedOut,runtimeError:r.code!==0&&!r.stderr.includes('BENCH_ASSERTION')};
+  return {passed:r.code===0&&r.stdout.includes('BENCH_PASS'),code:r.code,assertionFailure:r.code===1&&r.stderr.includes('BENCH_ASSERTION'),timedOut:r.timedOut,runtimeError:r.code!==0&&!r.stderr.includes('BENCH_ASSERTION'),failureKind:verificationFailure(r)};
 }
 
 export async function checkBaseline(repo,task,signal){

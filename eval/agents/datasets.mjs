@@ -69,6 +69,6 @@ export function testProgram(task, kind) {
     "const m=await import(pathToFileURL(resolve(process.cwd()," + JSON.stringify(task.target) + ")).href);",
     "try {", task[kind],
     "console.log('BENCH_PASS');",
-    "} catch (e) { if(e?.code==='ERR_ASSERTION'){console.error('BENCH_ASSERTION');process.exitCode=1;}else{console.error('BENCH_RUNTIME_ERROR');process.exitCode=2;} }"
+    kind === 'hidden' ? "} catch (e) { if(e?.code==='ERR_ASSERTION'){console.error('BENCH_ASSERTION');process.exitCode=1;}else{const name=['SyntaxError','ReferenceError','TypeError','RangeError','URIError','EvalError'].includes(e?.name)?e.name:'ERROR';console.error('BENCH_RUNTIME_'+name);process.exitCode=2;} }" : "} catch (e) { if(e?.code==='ERR_ASSERTION'){console.error('BENCH_ASSERTION');process.exitCode=1;}else{console.error('BENCH_RUNTIME_ERROR');process.exitCode=2;} }"
   ].join('\n') + '\n';
 }
