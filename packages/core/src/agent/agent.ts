@@ -109,6 +109,7 @@ export interface AgentOptions {
 }
 
 export interface AgentRunOptions {
+  contextProfile?: 'standard' | 'compact';
   signal?: AbortSignal;
   budgetLedger?: TaskBudgetController;
   /**
@@ -378,6 +379,7 @@ export class Agent {
             signal,
             metrics,
             budgetLedger,
+            ...(options.contextProfile ? { contextProfile: options.contextProfile } : {}),
             allowedTools: options.allowedTools ?? this.defaultAllowedTools,
           });
         } finally {

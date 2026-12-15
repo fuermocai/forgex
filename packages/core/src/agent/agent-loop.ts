@@ -14,7 +14,7 @@
 import {
   describeError,
   estimateMessagesTokens,
-  estimateTokens,
+  type RequestTokenBreakdown,
   isAbortError,
   stringifyJson,
   ForgeError,
@@ -36,6 +36,7 @@ import type { ToolDispatcher } from '../runtime/tool-dispatcher.js';
 import type { TaskBudgetController } from '@forgex/shared';
 import { Advisor, type AdvisorStage, type AdvisorReview } from './advisor.js';
 import { ProgressDetector, extractReadPaths } from './progress-detector.js';
+import { projectCodingMessages, measureRequest, calibratePromptFactor } from '../context/request-projection.js';
 
 export interface AgentLoopOptions {
   provider: ModelProvider;
@@ -96,6 +97,7 @@ export interface LoopRunOptions {
   signal: AbortSignal;
   metrics: MetricsCollector;
   budgetLedger?: TaskBudgetController;
+  contextProfile?: 'standard' | 'compact';
   /**
    * 本轮运行的严格工具白名单（v0.5.0 P3 加固）。
    * ToolDispatcher.execute 收到不在白名单里的工具名会事前拒绝。
@@ -217,6 +219,9 @@ export class AgentLoop {
     let advisorFeedbackCount = 0;
     let reReviewPlan = false;
     const contextMessages = this.getContextMessages?.(userText) ?? [];
+    const compact = options.contextProfile === 'compact';
+    const hashlineAvailable = toolSpecs.some(spec => spec.function.name === 'edit_file_hashline');
+    let promptFactor = 1.15;
 
     for (let iteration = 1; ; iteration += 1) {
       if (options.budgetLedger && !options.budgetLedger.recordIteration()) {
@@ -305,7 +310,9 @@ export class AgentLoop {
         });
         this.context.replace(repaired.messages.filter((message) => message.role !== 'system'));
       }
-      const requestMessages = insertContextMessages(repaired.messages, contextMessages);
+      const originalMessages = insertContextMessages(repaired.messages, contextMessages);
+      const requestMessages = compact ? projectCodingMessages(originalMessages, hashlineAvailable) : originalMessages;
+      const requestContext = measureRequest(requestMessages, toolSpecs, originalMessages);
 
       if (!built.withinBudget) {
         const error = new ForgeError('CONTEXT_OVERFLOW', `请求仍超出模型上下文预算（约 ${built.estimatedTokens} tokens）`);
@@ -313,7 +320,8 @@ export class AgentLoop {
       }
 
       // Approximate admission check including tool schemas and a safety margin. Provider accounting remains authoritative.
-      const estimatedPrompt = Math.ceil((estimateMessagesTokens(requestMessages) + estimateTokens(JSON.stringify(toolSpecs))) * 1.15);
+      const estimatedPrompt = Math.ceil(requestContext.estimatedInput * promptFactor);
+      requestContext.admissionEstimate = estimatedPrompt;
       const remaining = options.budgetLedger?.remainingTokens?.();
       const allowedOutput = remaining === undefined ? undefined : Math.min(this.provider.config.maxOutputTokens, Math.floor(remaining - estimatedPrompt));
       if (allowedOutput !== undefined && allowedOutput < 256) {
@@ -383,7 +391,8 @@ export class AgentLoop {
         cacheCreationPromptTokens: response.usage.cacheCreationPromptTokens,
       });
       this.onModelUsage?.(response.usage.totalTokens);
-      this.recordModelResponse(response, responseMs);
+      this.recordModelResponse(response, responseMs, requestContext);
+      if (compact) promptFactor = calibratePromptFactor(promptFactor, requestContext.estimatedInput, response.usage.promptTokens);
       if (options.budgetLedger && !options.budgetLedger.recordTokens(response.usage.totalTokens)) {
         const error = new ForgeError('BUDGET_EXCEEDED', options.budgetLedger.exceededReason ?? '任务 Token 预算耗尽');
         return { text: lastText, reason: 'error', iterations, toolCalls: totalToolCalls, toolResults: allToolResults, error: toToolErrorInfo(error) };
@@ -696,7 +705,7 @@ export class AgentLoop {
     }
   }
 
-  private recordModelResponse(response: ChatResponse, durationMs: number): void {
+  private recordModelResponse(response: ChatResponse, durationMs: number, requestContext: RequestTokenBreakdown): void {
     this.onModelResponse?.(response);
     const event = {
       type: 'model:response' as const,
@@ -704,6 +713,7 @@ export class AgentLoop {
       modelName: response.modelName ?? this.provider.config.model,
       usage: response.usage,
       durationMs,
+      requestContext,
       ...(this.provider.currentModelRole ? { role: this.provider.currentModelRole } : {}),
       ...(response.fallbackReason ? { fallbackReason: response.fallbackReason } : {}),
       ts: Date.now(),

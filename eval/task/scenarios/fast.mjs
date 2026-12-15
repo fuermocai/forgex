@@ -18,7 +18,7 @@ export const fastScenarios = [
   {
     id:'FAST01',name:'Fast path: local edit, no planner, real gate passes',tags:['fast','gate'],critical:true,
     prompt:'修复 src/math.js 的加法实现，并运行已有测试',files,model:{planText:'invalid plan intentionally',turns:[read,edit,done]},
-    cliArgs:['--yes','--execution','fast'],
+    cliArgs:['--yes','--execution','fast','--context-profile','compact'],
     expect:{taskStatus:'completed',exitCode:0,dbStatus:'completed',gateVerdict:'passed',files:{'src/math.js':fixed},toolsExecuted:['read_file','edit_file','run_command'],toolsForbidden:['delete_file']},
     verify:verifyFast
   },

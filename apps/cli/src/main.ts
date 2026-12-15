@@ -114,7 +114,7 @@ function printHelp(): void {
       '      进入交互式会话（TTY 下使用 Ink TUI，管道/--plain 使用纯文本）',
       '      --prompt  显式进入统一任务闭环（计划→步骤验收→门禁→可选修复重跑）；不传则为纯对话',
       '      --repair  配合 --prompt 使用：门禁失败后自动修复一次并重跑门禁（默认关闭）',
-      '  run "<任务>" [--json] [--yes] [--session <id>] [--config <path>] [--mode <模式>] [--budget standard|extended] [--execution plan|fast] [--reset-budget] [--plan] [--worktree] [--workflow <id>] [--requirements] [--repair]',
+      '  run "<任务>" [--json] [--yes] [--session <id>] [--config <path>] [--mode <模式>] [--budget standard|extended] [--execution plan|fast] [--context-profile standard|compact] [--reset-budget] [--plan] [--worktree] [--workflow <id>] [--requirements] [--repair]',
       '      执行单次任务；支持从标准输入读取任务内容',
       '      --worktree  在独立 Git worktree + 分支中执行，产物可审阅（默认仍为原地执行）',
       '      --repair    显式启用：门禁失败后交给 Agent 修复一次并重跑一次（默认关闭；权限拒绝/取消/超时/截断不修复）',

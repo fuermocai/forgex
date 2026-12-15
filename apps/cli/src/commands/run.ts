@@ -126,6 +126,9 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
   const workflowId = flagString(args.flags, 'workflow');
   const useRequirements = flagBool(args.flags, 'requirements');
   const executionPath = resolveExecutionPath(flagString(args.flags, 'execution'), Boolean(resumeRunId || planOnly || workflowId || useRequirements));
+  const contextProfile = flagString(args.flags, 'context-profile') ?? 'standard';
+  if (contextProfile !== 'standard' && contextProfile !== 'compact') throw new ForgeError('CONFIG_INVALID', '--context-profile must be standard or compact');
+  if (contextProfile === 'compact' && executionPath !== 'fast') throw new ForgeError('CONFIG_INVALID', 'compact context currently requires --execution fast');
   const workflow = workflowId ? getWorkflow(workflowId) : undefined;
   if (workflowId && !workflow) {
     throw new ForgeError('CONFIG_INVALID', `没有找到工作流 ${workflowId}；运行 forgex workflows 查看可用项`);
@@ -178,7 +181,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
   let priorDurationMs = 0;
   let taskMetrics = { toolCalls: 0, modelCalls: 0, totalTokens: 0 };
   // Numeric response telemetry only; not a transcript. Bounded and scoped to this invocation.
-  const modelUsageTrace: Array<{ phase: string; promptTokens: number; completionTokens: number; totalTokens: number; cachedPromptTokens?: number; cacheCreationPromptTokens?: number; durationMs: number }> = [];
+  const modelUsageTrace: Array<{ phase: string; promptTokens: number; completionTokens: number; totalTokens: number; cachedPromptTokens?: number; cacheCreationPromptTokens?: number; durationMs: number; requestContext?: import('@forgex/shared').RequestTokenBreakdown }> = [];
   let stopModelUsage: (() => void) | undefined;
   const recordUsage = (phase: string, usage: Omit<(typeof modelUsageTrace)[number], 'phase'>): void => {
     if (modelUsageTrace.length < 1000) modelUsageTrace.push({ phase, ...usage });
@@ -355,7 +358,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
       });
       emitText(stderr, json, `\n🧭 工作流 ${workflow.id}：${plan.steps.length} 个节点将按依赖顺序执行\n`);
     } else if (executionPath === 'fast') {
-      plan = planManager.createPlan({ user_request: prompt, steps: [createFastStep(prompt)], metadata: { execution_path: 'fast', generated_at: new Date().toISOString() } });
+      plan = planManager.createPlan({ user_request: prompt, steps: [createFastStep(prompt)], metadata: { execution_path: 'fast', context_profile: contextProfile, generated_at: new Date().toISOString() } });
       emitText(stderr, json, '⚡ Fast Path：单步执行，保留工具策略和质量门禁\n');
     } else {
       emitText(stderr, json, '🔎 正在让模型拆解任务...\n');
@@ -561,7 +564,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
     }
     stopFileChanges = watchTaskFileChanges(runtime.agent.events, json, options.onFileChanges);
     stopModelUsage = runtime.agent.events.on(event => {
-      if (event.type === 'model:response' && event.usage && event.durationMs !== undefined) recordUsage('agent', { ...event.usage, durationMs: event.durationMs });
+      if (event.type === 'model:response' && event.usage && event.durationMs !== undefined) recordUsage('agent', { ...event.usage, durationMs: event.durationMs, ...(event.requestContext ? { requestContext: event.requestContext } : {}) });
     });
     store.updateRun(runId, { session_id: runtime.agent.sessionId });
 
@@ -634,9 +637,11 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
       planManager,
       agent: runtime.agent,
       budgetLedger,
+      contextProfile,
       signal: abort.signal,
       // 每步 Agent.run() 前注入计划上下文
       contextBuilder: (p, step) => {
+        if (contextProfile === 'compact') return 'Use the exact target path and relevant line ranges. Avoid rereading unchanged text unless needed. Review edit evidence and run the specified test; if it passes and the requested behavior is satisfied, finish without redundant status/diff calls.';
         const completedSteps = p.steps.filter((s) => s.status === 'completed').map((s) => `  ✓ ${s.description}`).join('\n');
         const failedSteps = p.steps.filter((s) => s.status === 'failed').map((s) => `  ✗ ${s.description}`).join('\n');
         return `\n\n当前计划进度：\n${completedSteps || '  (无)'}\n${failedSteps || ''}\n请只执行步骤「${step.description}」，完成后自然结束回合即可。`;

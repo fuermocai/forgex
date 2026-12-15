@@ -65,6 +65,10 @@ API Key 模式默认只运行 ForgeX；不能与 Codex 混跑或回退至订阅�
 
 使用相同模型、预算、数据集分别运行 --execution plan 和 --execution fast，结果报告带执行模式。新增离线 FAST01–FAST03 场景覆盖正常交付、假成功被质量门禁拦截以及请求前预算不足（无需真实 API Key）。新增逐次模型响应数值统计 modelUsageTrace；只有可与任务总量及调用次数对账时才汇总输入/输出/缓存 Token，无法对账记 null。预算检查在主 Agent 请求前估算输入（含工具 schema）并按剩余空间限制输出；不是并发预留或供应商账单硬限制。
 
+## Context profile A/B
+
+--execution fast --context-profile compact 显式开启模型请求层优化：去掉不可用 Hashline 工具的行哈希；相同路径、范围、内容和文件尺寸的完整重复读取只引用仍在本次请求中的前文；大 edit_file diff 使用带标记的预览。每次读取仍真实执行，原始结果、审计、验收证据不变。请求前估算按本轮供应商真实输入用量高水位校准；不保证账单硬上限。每次模型响应记录 requestContext 分项本地估算（system/user/assistant/toolResults/toolSchemas 等），不是供应商精确分项。standard 默认不变。数据集和测试完全相同。
+
 ## 数据集与判分
 
 forgex-source-v2 保留原始固定源码及独立验收条件，给两种 Agent 同样的显式目标文件路径和公开测试命令，不提供修复答案。与 v1 成绩区分。新增 stepTrace（每步工具白名单、验证类型、最近工具的成功/截断/错误码/有限错误说明），不保存原始工具输出。

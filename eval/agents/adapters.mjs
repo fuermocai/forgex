@@ -113,7 +113,8 @@ export function forgeUsage(run) {
     phase:x.phase==='planner'?'planner':'agent',inputTokens:x.promptTokens,outputTokens:x.completionTokens,totalTokens:x.totalTokens,
     cachedInputTokens:Number.isFinite(x.cachedPromptTokens)?x.cachedPromptTokens:null,
     cacheCreationInputTokens:Number.isFinite(x.cacheCreationPromptTokens)?x.cacheCreationPromptTokens:null,
-    durationMs:Number.isFinite(x.durationMs)?x.durationMs:null
+    durationMs:Number.isFinite(x.durationMs)?x.durationMs:null,
+    requestContext:x.requestContext&&typeof x.requestContext==='object'?Object.fromEntries(['system','user','assistant','toolResults','other','toolSchemas','estimatedInput','projectedSavings','admissionEstimate'].filter(k=>Number.isFinite(x.requestContext[k])).map(k=>[k,x.requestContext[k]])):null
   }));
   const sum=key=>calls.reduce((acc,x)=>acc+x[key],0);
   const complete=calls.length>0&&calls.length===run?.model_calls&&sum('totalTokens')===total;
@@ -138,7 +139,7 @@ export async function createAdapters(options, repo) {
   if(options.agents.includes('forgex')){
     if(!existsSync(CLI_ENTRY))throw Error('ForgeX CLI not built. Run pnpm build first.');
     const help=await runProcess(process.execPath,[CLI_ENTRY,'--help'],{cwd:repo,env,timeoutMs:15000});
-    if(help.code!==0||!help.stdout.includes('--execution plan|fast'))throw Error('Built ForgeX CLI does not advertise --execution plan|fast. Run pnpm exec tsc -b tsconfig.build.json --force, then retry. No model requests were made.');
+    if(help.code!==0||(!help.stdout.includes('--execution plan|fast')||!help.stdout.includes('--context-profile standard|compact')))throw Error('Built ForgeX CLI does not advertise --execution plan|fast. Run pnpm exec tsc -b tsconfig.build.json --force, then retry. No model requests were made.');
     const api = options.auth === 'api-key' ? loadApiModel(options) : null;
     const model = api?.model ?? loadForgeModel(options.forgexConfig,options.model);
     if (!api) {
@@ -146,7 +147,7 @@ export async function createAdapters(options, repo) {
       if(status.code!==0||!status.stdout.includes('ChatGPT 计划用量：已连接'))throw Error('ForgeX ChatGPT plan is not authorized. Run node apps/cli/dist/main.js auth login.');
     }
     adapters.forgex={
-      model:model.model, execution:options.execution??'plan', auth:api?'API key':'ChatGPT plan', thinking:model.deepseekThinking??'provider_default', sandbox:'trusted; no OS command sandbox guarantee', version:'source build',
+      model:model.model, execution:options.execution??'plan', contextProfile:options.contextProfile??'standard', auth:api?'API key':'ChatGPT plan', thinking:model.deepseekThinking??'provider_default', sandbox:'trusted; no OS command sandbox guarantee', version:'source build',
       async run(task,ws,art,signal){
         const db=join(art,'events.jsonl'), cfg=join(art,'config.json');
         writeFileSync(cfg,JSON.stringify({
@@ -155,7 +156,7 @@ export async function createAdapters(options, repo) {
           agent:{maxIterations:24,maxConcurrency:2,subagentMaxConcurrency:1,taskBudget:{maxDurationMs:options.timeoutMs,maxTokens:options.maxTokens??150000,maxToolCalls:100,maxIterations:48,maxConcurrentWorkers:1,maxTotalWorkers:2}},
           verification:{auto:false,commands:[{name:'tests',program:'node',args:['--experimental-strip-types','public-test.mjs']}]}
         }),{mode:0o600});
-        const r=await runProcess(process.execPath,[CLI_ENTRY,'run',task.prompt,'--json','--yes','--config',cfg,'--execution',options.execution??'plan'],{cwd:ws,env:api?apiChildEnv(art,api.key):env,timeoutMs:options.timeoutMs,signal});
+        const r=await runProcess(process.execPath,[CLI_ENTRY,'run',task.prompt,'--json','--yes','--config',cfg,'--execution',options.execution??'plan','--context-profile',options.contextProfile??'standard'],{cwd:ws,env:api?apiChildEnv(art,api.key):env,timeoutMs:options.timeoutMs,signal});
         const j=parseJsonOutput(r.stdout);let run,database;
         try{database=readDatabase(db);run=database.runs.find(x=>x.run_id===j?.runId)??database.runs[0]}catch{}
         const status=j?.taskStatus??run?.status??'unknown';

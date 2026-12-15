@@ -402,6 +402,19 @@ export interface WorkerUsage {
   durationMs: number;
 }
 
+/** Local estimated request composition; actual provider totals remain separate. */
+export interface RequestTokenBreakdown {
+  system: number;
+  user: number;
+  assistant: number;
+  toolResults: number;
+  other: number;
+  toolSchemas: number;
+  estimatedInput: number;
+  projectedSavings: number;
+  admissionEstimate?: number;
+}
+
 export type AgentEvent =
   | { type: 'session:start'; sessionId: string; ts: number }
   /** 上下文使用达到阈值后，轮次结束时自动切换会话（旧会话与消息保持不变） */
@@ -413,7 +426,7 @@ export type AgentEvent =
   | { type: 'input:queue'; items: Array<{ id: string; mode: 'steer' | 'followup'; text: string }>; ts: number }
   | { type: 'context:compacted'; summary: string; sourceMessages: number; ts: number }
   | { type: 'model:request'; attempt: number; messageCount: number; estimatedTokens: number; ts: number }
-  | { type: 'model:response'; modelId: string; modelName: string; role?: string; fallbackReason?: string; usage?: { promptTokens: number; completionTokens: number; totalTokens: number; cachedPromptTokens?: number; cacheCreationPromptTokens?: number }; durationMs?: number; ts: number }
+  | { type: 'model:response'; modelId: string; modelName: string; role?: string; fallbackReason?: string; usage?: { promptTokens: number; completionTokens: number; totalTokens: number; cachedPromptTokens?: number; cacheCreationPromptTokens?: number }; durationMs?: number; requestContext?: RequestTokenBreakdown; ts: number }
   | { type: 'worker:state'; parentSessionId: string; workerId: string; name: string; status: 'queued' | 'starting' | 'running' | 'cancelling' | 'completed' | 'failed' | 'cancelled'; attempt: number; progress: string; ts: number }
   | { type: 'worker:progress'; parentSessionId: string; workerId: string; progress: string; usage?: WorkerUsage; ts: number }
   | { type: 'advisor:review'; stage: 'plan' | 'tools' | 'results' | 'final'; verdict: 'allow' | 'warn' | 'block'; reason: string; ts: number }
