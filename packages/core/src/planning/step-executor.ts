@@ -398,6 +398,7 @@ function projectVerificationData(toolName: string, raw: JsonValue): JsonValue {
         ? {
             path: data.path,
             changed: data.changed === true,
+            ...(toolName==='edit_file'&&data.batch===true&&typeof data.editCount==='number'&&Number.isInteger(data.editCount)&&data.editCount>=1&&data.editCount<=32?{batch:true,editCount:data.editCount}:{}),
             ...(typeof data.contentHash === 'string' ? { contentHash: data.contentHash } : {}),
             contentComplete: true,
           }

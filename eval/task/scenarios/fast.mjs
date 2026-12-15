@@ -46,7 +46,8 @@ export const fastScenarios = [
     expect:{taskStatus:'completed',exitCode:0,dbStatus:'completed',gateVerdict:'passed',files:{'src/math.js':fixed+multiply},toolsExecuted:['read_file','edit_file','run_command']},
     verify:ctx=>[
       {name:'Both fixes in one edit turn and normal completion',pass:ctx.requests.filter(r=>r.kind==='agent'&&r.scopedKey==='edit').length===3&&ctx.db.steps.length===3&&ctx.db.steps.every(s=>s.final_status==='completed')},
-      {name:'Final test remains deterministic',pass:ctx.requests.every(r=>!r.toolNames.includes('run_command'))}
+      {name:'Final test remains deterministic',pass:ctx.requests.every(r=>!r.toolNames.includes('run_command'))},
+      {name:'Batch item count retained in step evidence',pass:ctx.db.steps.some(s=>s.step_id==='step_002'&&s.execution_result?.toolResults?.some(t=>t.toolName==='edit_file'&&t.ok&&t.data?.batch===true&&t.data.editCount===2))}
     ]
   },
 

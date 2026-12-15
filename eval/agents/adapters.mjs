@@ -84,7 +84,8 @@ export function forgeDiagnostics(database, run, json, key, limit) {
     const projectTool=t=>({
       name:clean(t.toolName),ok:t.ok===true,truncated:t.truncated===true,
       executionState:clean(t.executionState),errorCode:clean(t.error?.code),errorMessage:clean(t.error?.message),
-      exitCode:Number.isInteger(t.data?.exitCode??t.data?.code)?(t.data.exitCode??t.data.code):null
+      exitCode:Number.isInteger(t.data?.exitCode??t.data?.code)?(t.data.exitCode??t.data.code):null,
+      batchEditCount:t.toolName==='edit_file'&&t.ok===true&&t.data?.batch===true&&Number.isInteger(t.data.editCount)&&t.data.editCount>=1&&t.data.editCount<=32?t.data.editCount:null
     });
     return {
       stepId:clean(step.step_id),status:clean(step.final_status),executionMode:['agent','deterministic'].includes(step.execution_result?.executionMode)?step.execution_result.executionMode:null,isolatedHistory:step.execution_result?.isolatedHistory===true,

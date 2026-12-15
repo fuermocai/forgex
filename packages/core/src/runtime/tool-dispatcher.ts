@@ -769,7 +769,7 @@ function buildPreview(tool: RegisteredTool, input: JsonValue, parsedInput: unkno
   }
   if (toolName === 'edit_file' || toolName === 'read_file') {
     const path = typeof record.path === 'string' ? record.path : '(unknown)';
-    return sanitizeApprovalPreview(toolName === 'edit_file' ? `将修改文件: ${path}` : `将读取文件: ${path}`);
+    return sanitizeApprovalPreview(toolName === 'edit_file' ? `将修改文件: ${path}${Array.isArray(record.edits)?`（批量精确编辑 ${record.edits.length} 项）`:''}` : `将读取文件: ${path}`);
   }
   if (typeof record.path === 'string') return sanitizeApprovalPreview(`目标: ${record.path}`);
   return '';
