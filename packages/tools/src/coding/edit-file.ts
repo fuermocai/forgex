@@ -66,7 +66,7 @@ export function createEditFileTool(): ToolDefinition<Input> {
 
         const updated = input.replaceAll
           ? original.split(adapted.oldText).join(adapted.newText)
-          : original.replace(adapted.oldText, adapted.newText);
+          : original.replace(adapted.oldText, () => adapted.newText);
 
         if (updated === original) {
           const persisted = await readWholeText(absPath, MAX_EDIT_BYTES);

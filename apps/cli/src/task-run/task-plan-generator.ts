@@ -45,7 +45,7 @@ const PLAN_PROMPT = `你是任务拆解器。根据下方用户请求，输出�
 - file_changed / file_exists / file_content 必须提供 target（工作区相对路径）；不要省略 target。
 - 执行命令验证用 command_exit_zero，required_tools 包含 run_command。`;
 
-import { configuredTestDescription, CONFIGURED_TEST_TARGET } from './plan-step-execution.js';
+import { configuredTestDescription, CONFIGURED_TEST_TARGET, compileCodingPlan } from './plan-step-execution.js';
 import type { VerificationCommand } from '../config/verification.js';
 
 const ALLOWED_RISK: ReadonlySet<string> = new Set(['read', 'modify', 'run', 'deploy', 'critical']);
@@ -241,11 +241,12 @@ export class TaskPlanGenerator {
       throw new TaskPlanGeneratorError('PLANNING_VALIDATION_FAILED', '计划存在循环依赖');
     }
 
-    // [6] 喂给 PlanManager —— 它会做 DAG + 状态机兜底
+    // Normalize before persistence and approval; PlanManager checks DAG again.
+    const compilation=compileCodingPlan(steps,options.configuredTest,userPrompt);
     const plan = this.planManager.createPlan({
       user_request: userPrompt,
       steps,
-      metadata: { generated_at: new Date().toISOString() },
+      metadata: { generated_at: new Date().toISOString(), plan_compilation:compilation },
     });
 
     return {

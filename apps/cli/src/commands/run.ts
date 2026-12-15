@@ -58,7 +58,7 @@ import { createRuntime, type CreateRuntimeOptions, type ForgeRuntime } from '../
 import { createChatGptAccessTokenProvider } from '../runtime/chatgpt-auth.js';
 import { TaskPlanGenerator, TaskPlanGeneratorError } from '../task-run/task-plan-generator.js';
 import { createFastStep, createRepairStep, REPAIR_TOOLS, resolveExecutionRoute } from '../task-run/execution-router.js';
-import { configuredTest, isScopedCodingPlan, buildScopedStepContext, executeConfiguredTestStep } from '../task-run/plan-step-execution.js';
+import { configuredTest, isScopedCodingPlan, isLocalCodingPlan, isLocalSourceStep, buildScopedStepContext, executeConfiguredTestStep } from '../task-run/plan-step-execution.js';
 import { getWorkflow } from '../task-run/workflow-catalog.js';
 import { deriveWorkflowPlan, preflightWorkflow, toRunnerDefinition } from '../task-run/workflow-plan.js';
 import { WorkflowNodeExecutor } from '../task-run/workflow-node-executor.js';
@@ -650,12 +650,14 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
     // Capture the initialized runtime before constructing deferred callbacks.
     const stepRuntime=runtime;
     const scopedPlan=explicitPlanTest!==undefined&&isScopedCodingPlan(plan,explicitPlanTest);
-    if(scopedPlan)store.updateRun(runId!,{scoped_coding_plan:true});
+    const isolatedCodingPlan=explicitPlanTest!==undefined&&isLocalCodingPlan(plan.steps);
+    if(isolatedCodingPlan)store.updateRun(runId!,{scoped_coding_plan:true});
+    if(executionPath==='plan'&&!specialMode)store.updateRun(runId!,{plan_compilation:plan.metadata.plan_compilation??null});
     const executor = new StepExecutor({
       planManager,
       agent: runtime.agent,
+      ...(isolatedCodingPlan?{isolateHistory:(p,s)=>isLocalCodingPlan(p.steps)&&isLocalSourceStep(s)}:{}),
       ...(scopedPlan&&explicitPlanTest?{
-        isolateHistory:(p,s)=>isScopedCodingPlan(p,explicitPlanTest)&&s.step_id!==p.steps.at(-1)?.step_id,
         executeDeterministic:(p,s)=>executeConfiguredTestStep(p,s,explicitPlanTest,{dispatcher:stepRuntime.agent.dispatcher,budgetLedger,sessionId:stepRuntime.agent.sessionId,signal:abort.signal}),
       }:{}),
       budgetLedger: repairAdmissionReserve ? budgetLedger.reserveAdmissionTokens(repairAdmissionReserve) : budgetLedger,
@@ -664,7 +666,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
       signal: abort.signal,
       // 每步 Agent.run() 前注入计划上下文
       contextBuilder: (p, step) => {
-        if(scopedPlan&&explicitPlanTest&&isScopedCodingPlan(p,explicitPlanTest))return buildScopedStepContext(p,step);
+        if(isolatedCodingPlan&&isLocalCodingPlan(p.steps)&&isLocalSourceStep(step))return buildScopedStepContext(p,step);
         if (executionPath === 'repair') return 'Only edit the source. The runtime owns tests and may feed one failed gate back. Do not invoke tests or alter their configuration. Keep changes minimal and report uncertainty.';
         if (executionPath === 'fast' && contextProfile === 'compact') return 'Read the exact target and relevant ranges. Before editing, check all requested behavior and edge cases. Keep edits minimal. After a passing test, only edit for a concrete unmet requirement; retest after every subsequent edit. Finish if satisfied, avoiding redundant status/diff calls. Budget is reserved for verification; report uncertainty instead of speculative edits.';
         const completedSteps = p.steps.filter((s) => s.status === 'completed').map((s) => `  ✓ ${s.description}`).join('\n');

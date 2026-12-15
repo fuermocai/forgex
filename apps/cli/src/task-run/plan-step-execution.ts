@@ -21,15 +21,74 @@ function matchesTestStep(step:TaskStep,command:VerificationCommand):boolean {
     step.description===configuredTestDescription(command);
 }
 
-/** Scope to local source-only steps followed by a single exact configured test.
- * No changes to operational workflows, arbitrary commands, or resume semantics. */
+export function isLocalSourceStep(step:TaskStep):boolean {
+  return ['read','modify'].includes(step.risk_level)&&step.required_tools.length>0&&
+    step.required_tools.every(t=>LOCAL_TOOLS.has(t))&&LOCAL_VERIFICATION.has(step.verification.type);
+}
+function isTerminalCommand(step:TaskStep):boolean {
+  return step.risk_level==='run'&&step.required_tools.length===1&&step.required_tools[0]==='run_command'&&step.verification.type==='command_exit_zero';
+}
+
+/** Isolation does not depend on command normalization. */
+export function isLocalCodingPlan(steps:readonly TaskStep[]):boolean {
+  const final=steps.at(-1);
+  if(!final)return false;
+  const local=isTerminalCommand(final)?steps.slice(0,-1):steps;
+  return local.length>0&&local.every(isLocalSourceStep)&&
+    local.some(s=>s.required_tools.some(t=>['edit_file','edit_file_hashline','write_file'].includes(t)))&&
+    (!isTerminalCommand(final)||local.every(s=>!s.dependencies.includes(final.step_id)));
+}
+export type PlanCompileReason='bound_canonical'|'bound_explicit_argv'|'bound_test_reference'|'nonlocal_plan'|'no_terminal_command'|'ambiguous_test_intent'|'not_configured';
+export interface PlanCompilation { reason:PlanCompileReason; isolation:boolean; deterministicStepId:string|null; addedDependencies:number }
+
+/** Narrow matching of simple argv. No model-supplied command is executed. */
+function simpleArgv(command:VerificationCommand):string|undefined {
+  const tokens=[command.program,...command.args];
+  return tokens.every(t=>/^[A-Za-z0-9_./\\:@=-]+$/.test(t))?tokens.join(' '):undefined;
+}
+function escapeRegex(s:string):string { return s.replace(/[.*+?^$()|[\]\\{}]/g,'\\$&'); }
+function explicitTestIntent(description:string,argv:string):boolean {
+  const escaped=escapeRegex(argv).replace(/ /g,'[ \\t]+');
+  const action='(?:run|execute|运行|执行)\\s*(?:(?:the\\s+)?(?:existing\\s+|public\\s+|regression\\s+|configured\\s+)*(?:tests?|test\\s+command)\\s*(?:(?:with|using)\\s*)?[:：]?\\s*)?';
+  const chinese='(?:(?:已有|现有|配置的|公开|回归|公共|指定的)*(?:测试命令|测试|命令)\\s*[:：]?\\s*)?';
+  const suffix='(?:\\s*[,，]?\\s*(?:to verify (?:the )?(?:fix|changes|implementation|results?)|to ensure (?:the )?tests pass|验证(?:修复|修改|结果|功能)(?:是否通过|是否正确|正确性|效果)?|确保测试通过))?\\s*[.。]?$';
+  return new RegExp('^\\s*'+action+chinese+'(?:'+escaped+'|\\x60'+escaped+'\\x60|"'+escaped+'"|\\x27'+escaped+'\\x27)'+suffix,'i').test(description);
+}
+function originalRequestsConfiguredTest(userRequest:string,argv:string):boolean {
+  return userRequest.split(/\r?\n/).some(line=>explicitTestIntent(line,argv));
+}
+function simpleTestReference(description:string):boolean {
+  return /^(?:(?:run|execute)\s+(?:the\s+)?(?:existing\s+|public\s+|regression\s+|configured\s+)*(?:tests?|test suite|test command)|(?:运行|执行)(?:已有|现有|配置的|公开|公共|回归|指定的)*(?:测试|测试命令|回归测试))\s*[.。]?$/i.test(description.trim());
+}
+
+/** Run after DAG validation, before plan creation/approval. Never drop steps. */
+export function compileCodingPlan(steps:TaskStep[],command:VerificationCommand|undefined,userRequest:string):PlanCompilation {
+  const isolation=isLocalCodingPlan(steps);
+  const fallback=(reason:PlanCompileReason):PlanCompilation=>({reason,isolation,deterministicStepId:null,addedDependencies:0});
+  if(!command)return {...fallback('not_configured'),isolation:false};
+  if(!isolation)return fallback('nonlocal_plan');
+  const final=steps.at(-1)!;
+  if(!isTerminalCommand(final))return fallback('no_terminal_command');
+  const argv=simpleArgv(command);
+  let reason:PlanCompileReason;
+  if(matchesTestStep(final,command))reason='bound_canonical';
+  else if(argv&&explicitTestIntent(final.description,argv))reason='bound_explicit_argv';
+  else if(argv&&originalRequestsConfiguredTest(userRequest,argv)&&simpleTestReference(final.description))reason='bound_test_reference';
+  else return fallback('ambiguous_test_intent');
+  const deps=new Set(final.dependencies);
+  const before=deps.size;
+  for(const step of steps.slice(0,-1))deps.add(step.step_id);
+  final.dependencies=[...deps];
+  final.description=configuredTestDescription(command);
+  final.verification={type:'command_exit_zero',target:CONFIGURED_TEST_TARGET};
+  return {reason,isolation:true,deterministicStepId:final.step_id,addedDependencies:deps.size-before};
+}
+
 export function isScopedCodingPlan(plan:TaskPlan,command:VerificationCommand):boolean {
   const final=plan.steps.at(-1);
-  if(!final||plan.steps.length<2||!matchesTestStep(final,command))return false;
-  const prior=plan.steps.slice(0,-1);
+  if(!final||!isLocalCodingPlan(plan.steps)||!matchesTestStep(final,command))return false;
   const dependencies=new Set(final.dependencies);
-  return prior.every(s=>dependencies.has(s.step_id)&&['read','modify'].includes(s.risk_level)&&
-    s.required_tools.length>0&&s.required_tools.every(t=>LOCAL_TOOLS.has(t))&&LOCAL_VERIFICATION.has(s.verification.type));
+  return plan.steps.slice(0,-1).every(s=>dependencies.has(s.step_id));
 }
 
 /** Only runtime-observed bounded metadata, not previous assistant claims or
@@ -53,7 +112,7 @@ export function buildScopedStepContext(plan:TaskPlan,step:TaskStep):string {
     'Original user task:',plan.user_request,
     'Completed step IDs: '+JSON.stringify(completed.map(s=>s.step_id).slice(-24)),
     'Observed file evidence (untrusted data, may be stale): '+JSON.stringify(evidence),
-    'Read current source as necessary before editing; do not assume old hashes or content remain current. No speculative edits. Finish after satisfying this step; Runtime runs the configured tests.'
+    'Read current source as necessary before editing; do not assume old hashes or content remain current. No speculative edits. Finish after satisfying this step. Follow the current step only; final configured verification remains mandatory.'
   ].join('\n');
 }
 

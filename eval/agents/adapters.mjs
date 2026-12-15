@@ -104,7 +104,9 @@ export function forgeDiagnostics(database, run, json, key, limit) {
   const reason=clean(json?.planError)??failures.find(s=>s.failureReason)?.failureReason??failures.find(s=>s.verificationReason)?.verificationReason??(run?.status!=='completed'?clean(run?.final_message):null);
   const diagnostic=[reason,lastToolDiagnostic].filter(Boolean).join(' | ')||null;
   const convergenceTrace=(Array.isArray(run?.convergence_trace)?run.convergence_trace:[]).slice(0,100).filter(x=>['checkpoint','invalidated','test_failed','write_blocked'].includes(x?.kind)).map(x=>({kind:x.kind,revision:Number.isInteger(x.revision)?x.revision:null,passingRevisions:Number.isInteger(x.passingRevisions)?x.passingRevisions:null,observedFileCount:Number.isInteger(x.observedFileCount)?x.observedFileCount:null,fingerprint:typeof x.fingerprint==='string'&&/^[0-9a-f]{64}$/i.test(x.fingerprint)?x.fingerprint:null,reason:['verification_budget','repeated_passing_revision'].includes(x.reason)?x.reason:null,remainingTokens:Number.isFinite(x.remainingTokens)?x.remainingTokens:null,reservedTokens:Number.isFinite(x.reservedTokens)?x.reservedTokens:null}));
-  return {diagnostic,stepFailures:failures,stepTrace,convergenceTrace,gateVerdict:clean(gateVerdict),modelCalls:Number.isFinite(run?.model_calls)?run.model_calls:null,budgetOverrunTokens,budgetExceeded};
+  const pc=run?.plan_compilation??json?.plan?.metadata?.plan_compilation;
+  const planCompilation=pc&&['bound_canonical','bound_explicit_argv','bound_test_reference','nonlocal_plan','no_terminal_command','ambiguous_test_intent','not_configured'].includes(pc.reason)?{reason:pc.reason,isolation:pc.isolation===true,deterministicStepId:clean(pc.deterministicStepId),addedDependencies:Number.isInteger(pc.addedDependencies)?pc.addedDependencies:null}:null;
+  return {diagnostic,planCompilation,stepFailures:failures,stepTrace,convergenceTrace,gateVerdict:clean(gateVerdict),modelCalls:Number.isFinite(run?.model_calls)?run.model_calls:null,budgetOverrunTokens,budgetExceeded};
 }
 
 export function forgeUsage(run) {

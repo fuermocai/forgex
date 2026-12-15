@@ -229,6 +229,16 @@ describe('edit_file_hashline', () => {
 });
 
 describe('edit_file', () => {
+  it('writes literal dollar replacement sequences without interpreting them', async()=>{
+    const {readFile}=await import('node:fs/promises');
+    const original='const x = "old";\n';
+    const replacement='const x = "$& $$ $1 $\x60 $\x27";';
+    for(const replaceAll of [false,true]){
+      await writeFile(join(root,'src','literal.ts'),original,'utf8');
+      expectOk(await createEditFileTool().execute({path:'src/literal.ts',oldText:'const x = "old";',newText:replacement,replaceAll},makeCtx()));
+      expect(await readFile(join(root,'src','literal.ts'),'utf8')).toBe(replacement+'\n');
+    }
+  });
   it('执行替换并返回 unified diff', async () => {
     const outcome = expectOk(
       await createEditFileTool().execute(

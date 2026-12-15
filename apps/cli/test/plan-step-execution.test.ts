@@ -1,7 +1,7 @@
 import { describe,it,expect,vi } from 'vitest';
 import { createStep,PlanManager,BudgetLedger } from '@forgex/core';
 import type { ToolResult } from '@forgex/shared';
-import { configuredTest,configuredTestDescription,isScopedCodingPlan,executeConfiguredTestStep,buildScopedStepContext } from '../src/task-run/plan-step-execution.js';
+import { configuredTest,configuredTestDescription,isScopedCodingPlan,isLocalCodingPlan,compileCodingPlan,executeConfiguredTestStep,buildScopedStepContext } from '../src/task-run/plan-step-execution.js';
 const command={name:'tests',program:'node',args:['test.js']};
 const limits={maxDurationMs:60000,maxTokens:10,maxToolCalls:2,maxIterations:10,maxConcurrentWorkers:1,maxTotalWorkers:1};
 function fixture(){
@@ -38,6 +38,38 @@ describe('configured plan test',()=>{
       execute.mockResolvedValueOnce(result);
       expect((await executeConfiguredTestStep(plan,step,command,options))?.success).toBe(false);
     }
+  });
+  it.each(['Run node test.js','Execute the existing regression test with: \x60node test.js\x60','运行 node test.js，验证修复是否通过。'])('normalizes a natural exact test description: %s',description=>{
+    const {plan,step}=fixture();
+    step.description=description;
+    step.verification={type:'command_exit_zero'};
+    step.dependencies=[];
+    const result=compileCodingPlan(plan.steps,command,'Fix a.ts');
+    expect(result.reason).toBe('bound_explicit_argv');
+    expect(result.addedDependencies).toBe(1);
+    expect(isScopedCodingPlan(plan,command)).toBe(true);
+  });
+  it('binds a generic test reference only with explicit user test intent',()=>{
+    const {plan,step}=fixture();
+    step.description='Run existing regression tests';
+    step.verification={type:'command_exit_zero'};
+    expect(compileCodingPlan(plan.steps,command,'Fix a.ts').reason).toBe('ambiguous_test_intent');
+    expect(compileCodingPlan(plan.steps,command,'Fix a.ts\nRun the existing test with: node test.js').reason).toBe('bound_test_reference');
+  });
+  it.each(['Run node other.js','Run node test.js && node deploy.js','Run node test.js and inspect logs','Do not run node test.js','Run node test.js --watch'])('preserves unmatched command but isolates source steps: %s',description=>{
+    const {plan,step}=fixture();
+    step.description=description;
+    step.verification={type:'command_exit_zero'};
+    expect(compileCodingPlan(plan.steps,command,'Run node test.js')).toMatchObject({reason:'ambiguous_test_intent',isolation:true,deterministicStepId:null});
+    expect(isLocalCodingPlan(plan.steps)).toBe(true);
+    expect(step.description).toBe(description);
+    expect(isScopedCodingPlan(plan,command)).toBe(false);
+  });
+  it('does not scope operational plans or drop steps',()=>{
+    const {plan}=fixture();
+    plan.steps[0]!.required_tools.push('run_command');
+    expect(compileCodingPlan(plan.steps,command,'Run node test.js')).toMatchObject({reason:'nonlocal_plan',isolation:false});
+    expect(plan.steps).toHaveLength(2);
   });
   it('handoff contains original goal and bounded observed file evidence, not raw content',()=>{
     const {plan,step}=fixture();

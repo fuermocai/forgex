@@ -23,7 +23,19 @@ const scopedPlan={steps:[
   {step_id:'step_002',description:'Fix addition in src/math.js',dependencies:['step_001'],required_tools:['read_file','edit_file'],risk_level:'modify',verification:{type:'file_changed',target:'src/math.js'}},
   {step_id:'step_003',description:'Run configured tests: '+JSON.stringify({program:'node',args:['test.js']}),dependencies:['step_001','step_002'],required_tools:['run_command'],risk_level:'run',verification:{type:'command_exit_zero',target:'configured:tests'}}
 ]};
+const naturalPlan={steps:scopedPlan.steps.map((s,i)=>i===2?{...s,description:'Run the existing regression test with: node test.js',dependencies:['step_002'],verification:{type:'command_exit_zero'}}:s)};
 export const fastScenarios = [
+  {
+    id:'FAST12',name:'Plan compiler: natural test description and transitive dependencies bind configured argv',tags:['plan','gate'],critical:true,
+    prompt:'Fix src/math.js and run node test.js',files,verification:explicitTest,
+    model:{plan:naturalPlan,scopedTurns:{read:[read,done],edit:[read,edit,done]}},
+    cliArgs:['--yes','--execution','plan','--context-profile','standard'],
+    expect:{taskStatus:'completed',exitCode:0,dbStatus:'completed',gateVerdict:'passed',files:{'src/math.js':fixed},toolsExecuted:['read_file','edit_file','run_command']},
+    verify:ctx=>[
+      {name:'Compiler bound exact configured argv despite natural description',pass:ctx.db.runs[0]?.plan_compilation?.reason==='bound_explicit_argv'&&ctx.db.runs[0]?.plan_compilation?.addedDependencies===1},
+      {name:'Source steps isolated, no LLM test round',pass:['read','edit'].every(k=>ctx.requests.some(r=>r.scopedKey===k&&r.turnIndex===0&&!r.messageRoles.includes('assistant')&&!r.messageRoles.includes('tool')))&&ctx.requests.every(r=>!r.toolNames.includes('run_command'))}
+    ]
+  },
   {
     id:'FAST10',name:'Plan: isolated source steps and deterministic configured test',tags:['plan','gate'],critical:true,
     prompt:'Fix src/math.js and run node test.js',files,verification:explicitTest,
