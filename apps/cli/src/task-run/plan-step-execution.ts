@@ -93,6 +93,36 @@ export function isScopedCodingPlan(plan:TaskPlan,command:VerificationCommand):bo
   return plan.steps.slice(0,-1).every(s=>dependencies.has(s.step_id));
 }
 
+/** Soft reserve for subsequent unfinished local model steps; unused headroom
+ * is available when those steps start. Never changes the shared hard limit. */
+export function scopedAdmissionReserve(plan:TaskPlan,step:TaskStep,remaining:number):number {
+  const later=plan.steps.filter(s=>s.step_id!==step.step_id&&['pending','ready'].includes(s.status)&&isLocalSourceStep(s));
+  if(!later.length||!Number.isFinite(remaining)||remaining<=0)return 0;
+  const demand=later.reduce((n,s)=>n+(s.risk_level==='modify'?12000:4000),0);
+  return Math.max(0,Math.min(demand,Math.floor(remaining*0.45)));
+}
+
+/** Reuse only direct, complete read evidence for the exact edit target.
+ * The runtime must reread and compare hashes before sending content. */
+export function scopedInitialSource(plan:TaskPlan,step:TaskStep):{path:string;expectedHash:string}|undefined{
+  if(step.risk_level!=='modify'||step.verification.type!=='file_changed'||!step.verification.target||!step.required_tools.includes('read_file')||!step.required_tools.includes('edit_file'))return undefined;
+  const path=step.verification.target;
+  const prior=plan.steps.filter(s=>s.status==='completed'&&s.step_id!==step.step_id);
+  const observations=prior.flatMap(s=>s.result?.toolResults??[]).filter(t=>t.data&&typeof t.data==='object'&&!Array.isArray(t.data)&&t.data.path===path);
+  const latest=observations.at(-1);
+  const d=latest?.data;
+  if(!latest||latest.toolName!=='read_file'||!latest.ok||latest.truncated||latest.executionState!=='completed'||latest.error||!d||typeof d!=='object'||Array.isArray(d)||d.contentComplete!==true||typeof d.contentHash!=='string'||! /^[a-f0-9]{64}$/i.test(d.contentHash))return undefined;
+  return {path,expectedHash:d.contentHash};
+}
+
+/** The runtime may run an advisory test only after all other source steps
+ * normally finished; it is not a new model command permission. */
+export function canCheckpointSource(plan:TaskPlan,step:TaskStep,command:VerificationCommand):boolean{
+  return isScopedCodingPlan(plan,command)&&plan.steps.at(-2)?.step_id===step.step_id&&step.risk_level==='modify'&&step.verification.type==='file_changed'&&
+    step.required_tools.every(t=>['read_file','edit_file','edit_file_hashline'].includes(t))&&step.required_tools.includes('edit_file')&&
+    plan.steps.slice(0,-2).every(s=>s.status==='completed'&&s.result?.success===true&&s.result.toolResults?.every(t=>t.ok&&t.executionState==='completed'&&!t.error?.outcomeUnknown));
+}
+
 /** Only runtime-observed bounded metadata, not previous assistant claims or
  * previous file bodies. Read the actual current file before editing it. */
 export function buildScopedStepContext(plan:TaskPlan,step:TaskStep):string {

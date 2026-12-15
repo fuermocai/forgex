@@ -130,6 +130,9 @@ export interface ExecutionResult {
   /** The step execution mechanism, not a claim of successful verification. */
   executionMode?: 'agent' | 'deterministic';
   isolatedHistory?: boolean;
+  stepAdmissionReserve?:number;
+  initialSourceRequested?:boolean;
+  runtimeCheckpointEnabled?:boolean;
   /** Preserve the loop termination separately from the step's verified outcome. */
   terminationReason?: 'token_admission';
   evidenceRecovered?: boolean;

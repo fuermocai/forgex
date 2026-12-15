@@ -48,6 +48,20 @@ describe('compact convergence guard',()=>{
     g.observe([test],[testResult(1)]);
     expect(g.checkWrites([edit],100000,1000)).toBeUndefined();
   });
+  it('runtime checkpoint is advisory, preserves failed evidence and never blocks merely because two revisions passed',()=>{
+    const g=new ConvergenceGuard(commands,false,true);
+    g.observe([edit],[write('a')]);
+    expect(g.observeRuntimeTest('edit',testResult(1))?.kind).toBe('test_failed');
+    const msg:ChatMessage={role:'tool',name:'edit_file',tool_call_id:'edit',content:'{"ok":true}'};
+    expect(g.project([msg])[0]!.content).toContain('exited 1');
+    expect(g.observeRuntimeTest('edit',testResult())?.kind).toBe('checkpoint');
+    g.observe([edit],[write('b')]);
+    expect(g.observeRuntimeTest('edit',testResult())?.passingRevisions).toBe(2);
+    expect(g.checkWrites([edit],100000,1000)).toBeUndefined();
+    expect(g.observeRuntimeTest('edit',{...testResult(),truncated:true})).toBeUndefined();
+    expect(g.observeRuntimeTest('edit',{...testResult(),executionState:'outcome_unknown'})).toBeUndefined();
+    expect(msg.content).toBe('{"ok":true}');
+  });
   it('never treats parallel or background commands as verification',()=>{
     const g=new ConvergenceGuard(commands);
     expect(g.observe([edit,test],[write('a'),testResult()]).some(x=>x.kind==='checkpoint')).toBe(false);

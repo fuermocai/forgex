@@ -29,13 +29,16 @@ import type { ExecutionResult, TaskPlan, TaskStep } from './types.js';
 export interface StepExecutorOptions {
   planManager: PlanManager;
   /** Agent 实例——用于执行单个步骤（可选，不传时 StepExecutor 只做状态推进测试用） */
-  agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: TaskBudgetController; contextProfile?: 'standard' | 'compact'; verificationCommands?: readonly CodingVerificationCommand[]; runtimeOwnsVerification?: boolean; isolateHistory?: boolean; projectSourceHistory?: boolean }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
+  agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: TaskBudgetController; contextProfile?: 'standard' | 'compact'; verificationCommands?: readonly CodingVerificationCommand[]; runtimeOwnsVerification?: boolean; isolateHistory?: boolean; projectSourceHistory?: boolean; initialSource?:{path:string;expectedHash:string}; runtimeCheckpoint?:CodingVerificationCommand }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
   /** Optional deterministic execution, selected by the caller from trusted configuration. */
   executeDeterministic?: (plan:TaskPlan,step:TaskStep)=>Promise<ExecutionResult|undefined>;
   isolateHistory?: (plan:TaskPlan,step:TaskStep)=>boolean;
   /** Model-only source history projection for a scoped local coding step. */
   projectSourceHistory?: (plan:TaskPlan,step:TaskStep)=>boolean;
   budgetLedger?: TaskBudgetController;
+  stepAdmission?: (plan:TaskPlan,step:TaskStep)=>{ledger:TaskBudgetController;reserve:number}|undefined;
+  initialSource?: (plan:TaskPlan,step:TaskStep)=>{path:string;expectedHash:string}|undefined;
+  runtimeCheckpoint?: (plan:TaskPlan,step:TaskStep)=>CodingVerificationCommand|undefined;
   contextProfile?: 'standard' | 'compact';
   verificationCommands?: readonly CodingVerificationCommand[];
   /** 最大重试次数上限（默认 2，每个 step 的 max_attempts 覆盖） */
@@ -65,11 +68,14 @@ export interface StepExecResult {
 }
 
 export class StepExecutor {
-  private readonly agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: TaskBudgetController; contextProfile?: 'standard' | 'compact'; verificationCommands?: readonly CodingVerificationCommand[]; runtimeOwnsVerification?: boolean; isolateHistory?: boolean; projectSourceHistory?: boolean }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
+  private readonly agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: TaskBudgetController; contextProfile?: 'standard' | 'compact'; verificationCommands?: readonly CodingVerificationCommand[]; runtimeOwnsVerification?: boolean; isolateHistory?: boolean; projectSourceHistory?: boolean; initialSource?:{path:string;expectedHash:string}; runtimeCheckpoint?:CodingVerificationCommand }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
   private readonly executeDeterministic?: StepExecutorOptions['executeDeterministic'];
   private readonly isolateHistory?: StepExecutorOptions['isolateHistory'];
   private readonly projectSourceHistory?: StepExecutorOptions['projectSourceHistory'];
   private readonly budgetLedger?: TaskBudgetController;
+  private readonly stepAdmission?:StepExecutorOptions['stepAdmission'];
+  private readonly initialSource?:StepExecutorOptions['initialSource'];
+  private readonly runtimeCheckpoint?:StepExecutorOptions['runtimeCheckpoint'];
   private readonly contextProfile?: 'standard' | 'compact';
   private readonly verificationCommands?: readonly CodingVerificationCommand[];
   private readonly planManager: PlanManager;
@@ -84,6 +90,9 @@ export class StepExecutor {
     this.isolateHistory=options.isolateHistory;
     this.projectSourceHistory=options.projectSourceHistory;
     this.budgetLedger = options.budgetLedger;
+    this.stepAdmission=options.stepAdmission;
+    this.initialSource=options.initialSource;
+    this.runtimeCheckpoint=options.runtimeCheckpoint;
     this.contextProfile = options.contextProfile;
     this.verificationCommands = options.verificationCommands;
     this.planManager = options.planManager;
@@ -304,7 +313,11 @@ export class StepExecutor {
       // Keep full prompts for operational/noncoding steps. Compact remains scoped to local coding tools.
       const codingTools = new Set(['read_file','list_directory','grep_search','edit_file','edit_file_hashline','write_file','git_status','git_diff','run_command']);
       const profile = this.contextProfile === 'compact' && (!allowedTools.size || [...allowedTools].some(name=>!codingTools.has(name))) ? 'standard' : this.contextProfile;
-      const result = await this.agent.run(prompt, { signal: this.signal, allowedTools, ...(this.isolateHistory?.(plan,step) ? {isolateHistory:true} : {}), ...(this.projectSourceHistory?.(plan,step) ? {projectSourceHistory:true} : {}), ...(profile ? { contextProfile: profile } : {}), ...(plan.metadata?.execution_path === 'repair' ? { runtimeOwnsVerification:true } : {}), ...(this.verificationCommands ? { verificationCommands: this.verificationCommands } : {}), ...(this.budgetLedger ? { budgetLedger: this.budgetLedger } : {}) });
+      const admission=this.stepAdmission?.(plan,step);
+      const stepBudget=admission?.ledger??this.budgetLedger;
+      const initialSource=this.initialSource?.(plan,step);
+      const runtimeCheckpoint=this.runtimeCheckpoint?.(plan,step);
+      const result = await this.agent.run(prompt, { signal: this.signal, allowedTools, ...(initialSource?{initialSource}:{}), ...(runtimeCheckpoint?{runtimeCheckpoint}:{}), ...(this.isolateHistory?.(plan,step) ? {isolateHistory:true} : {}), ...(this.projectSourceHistory?.(plan,step) ? {projectSourceHistory:true} : {}), ...(profile ? { contextProfile: profile } : {}), ...(plan.metadata?.execution_path === 'repair' ? { runtimeOwnsVerification:true } : {}), ...(this.verificationCommands ? { verificationCommands: this.verificationCommands } : {}), ...(stepBudget ? { budgetLedger: stepBudget } : {}) });
       const toolCalls = result.toolCalls;
       const durationMs = result.metrics?.totalMs ?? Date.now() - startedAt;
       const modelCallCount = result.metrics?.modelCalls;
@@ -340,6 +353,9 @@ export class StepExecutor {
       const attempt:ExecutionResult = {
         success,
         executionMode:'agent',
+        ...(admission?{stepAdmissionReserve:admission.reserve}:{}),
+        ...(initialSource?{initialSourceRequested:true}:{}),
+        ...(runtimeCheckpoint?{runtimeCheckpointEnabled:true}:{}),
         ...(result.stopCause==='token_admission'?{terminationReason:'token_admission'}:{}),
         ...(this.isolateHistory?.(plan,step) ? {isolatedHistory:true} : {}),
         toolCallCount: toolCalls,

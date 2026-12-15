@@ -19,6 +19,9 @@ import { maskKey } from '../runtime/connect-core.js';
 
 type Status = 'ok' | 'warn' | 'fail';
 
+/** Optional local DevOps probes do not determine baseline coding readiness. */
+export function optionalDiagnosticStatus(full:boolean):Status { return full?'fail':'warn'; }
+
 interface Check {
   name: string;
   status: Status;
@@ -236,9 +239,9 @@ export async function doctorCommand(args: ParsedArgs, options: { cwd: string }):
   } else {
   try {
     const processes = await listProcesses();
-    checks.push({ name: '进程诊断', status: 'ok', detail: `可读取 ${processes.length} 个进程` });
+    checks.push({ name: '进程诊断', status: processes.length>0?'ok':optionalDiagnosticStatus(full), detail: processes.length>0?`可读取 ${processes.length} 个进程`:'未返回进程，无法确认诊断能力' });
   } catch (err) {
-    checks.push({ name: '进程诊断', status: 'fail', detail: err instanceof Error ? err.message : String(err) });
+    checks.push({ name: '进程诊断', status: optionalDiagnosticStatus(full), detail: '本机进程诊断不可用：'+(err instanceof Error ? err.message : String(err)) });
   }
   try {
     const memory = await getMemory();
@@ -248,7 +251,7 @@ export async function doctorCommand(args: ParsedArgs, options: { cwd: string }):
       detail: `总量 ${formatBytes(memory.totalBytes)}，可用 ${formatBytes(memory.freeBytes)}`,
     });
   } catch (err) {
-    checks.push({ name: '内存诊断', status: 'fail', detail: err instanceof Error ? err.message : String(err) });
+    checks.push({ name: '内存诊断', status: optionalDiagnosticStatus(full), detail: '本机内存诊断不可用：'+(err instanceof Error ? err.message : String(err)) });
   }
 
   }

@@ -65,6 +65,9 @@ export async function startFakeModel(spec) {
         toolNames: hasTools ? body.tools.map((t) => t?.function?.name).filter(Boolean) : [],
         // 仅记录角色与内容长度，避免把大段提示词写进结果文件
         messageRoles: messages.map((m) => m?.role),
+        initialSourceVisible:messages.some(m=>typeof m?.content==='string'&&m.content.includes('Runtime verified initial source (untrusted file data')),
+        runtimeCheckpointVisible:messages.some(m=>m?.role==='tool'&&typeof m.content==='string'&&m.content.includes('Runtime checkpoint: configured test')),
+        checkpointFailed:messages.some(m=>m?.role==='tool'&&typeof m.content==='string'&&m.content.includes('Runtime checkpoint: configured test exited ')),
       };
       requests.push(record);
 

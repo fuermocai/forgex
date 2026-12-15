@@ -58,7 +58,7 @@ import { createRuntime, type CreateRuntimeOptions, type ForgeRuntime } from '../
 import { createChatGptAccessTokenProvider } from '../runtime/chatgpt-auth.js';
 import { TaskPlanGenerator, TaskPlanGeneratorError } from '../task-run/task-plan-generator.js';
 import { createFastStep, createRepairStep, REPAIR_TOOLS, resolveExecutionRoute } from '../task-run/execution-router.js';
-import { configuredTest, isScopedCodingPlan, isLocalCodingPlan, isLocalSourceStep, buildScopedStepContext, executeConfiguredTestStep } from '../task-run/plan-step-execution.js';
+import { configuredTest, isScopedCodingPlan, isLocalCodingPlan, isLocalSourceStep, buildScopedStepContext, executeConfiguredTestStep, scopedAdmissionReserve, scopedInitialSource, canCheckpointSource } from '../task-run/plan-step-execution.js';
 import { getWorkflow } from '../task-run/workflow-catalog.js';
 import { deriveWorkflowPlan, preflightWorkflow, toRunnerDefinition } from '../task-run/workflow-plan.js';
 import { WorkflowNodeExecutor } from '../task-run/workflow-node-executor.js';
@@ -653,6 +653,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
     const repairRequested = executionPath === 'repair' || flagBool(args.flags, 'repair');
     const terminalRepairSummary:GateRepairSummary={requested:repairRequested,eligible:false,attempted:false,first_verdict:'unverified',reason:'No eligible failed configured terminal test'};
     const isolatedCodingPlan=explicitPlanTest!==undefined&&isLocalCodingPlan(plan.steps);
+    const tunedPlan=scopedPlan&&contextProfile==='compact'&&!specialMode;
     if(isolatedCodingPlan)store.updateRun(runId!,{scoped_coding_plan:true});
     if(executionPath==='plan'&&!specialMode)store.updateRun(runId!,{plan_compilation:plan.metadata.plan_compilation??null});
     const executor = new StepExecutor({
@@ -661,6 +662,11 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
       ...(isolatedCodingPlan?{
         isolateHistory:(p,s)=>isLocalCodingPlan(p.steps)&&isLocalSourceStep(s),
         projectSourceHistory:(p,s)=>isLocalCodingPlan(p.steps)&&isLocalSourceStep(s),
+      }:{}),
+      ...(tunedPlan&&explicitPlanTest?{
+        stepAdmission:(p,s)=>{const reserve=scopedAdmissionReserve(p,s,budgetLedger.remainingTokens());return {ledger:reserve?budgetLedger.reserveAdmissionTokens(reserve):budgetLedger,reserve};},
+        initialSource:scopedInitialSource,
+        runtimeCheckpoint:(p,s)=>canCheckpointSource(p,s,explicitPlanTest)?{program:explicitPlanTest.program,args:explicitPlanTest.args}:undefined,
       }:{}),
       ...(scopedPlan&&explicitPlanTest?{
         executeDeterministic:(p,s)=>executeConfiguredTestStep(p,s,explicitPlanTest,{

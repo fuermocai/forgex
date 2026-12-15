@@ -37,6 +37,26 @@ const repairEdit={toolCalls:[{name:'edit_file',arguments:{path:'src/math.js',old
 const repairPlanModel={plan:scopedPlan,scopedTurns:{read:[read,done],edit:[read,wrongEdit,done]},repairTurns:[read,repairEdit,done]};
 export const fastScenarios = [
   {
+    id:'FAST19',name:'Compact Plan: fresh source handoff, runtime failure feedback and normal completion',tags:['plan','context','gate'],critical:true,
+    prompt:'Fix src/math.js and run node test.js',files,verification:explicitTest,
+    model:{plan:scopedPlan,scopedTurns:{read:[read,done],edit:[wrongEdit,repairEdit,done]}},
+    cliArgs:['--yes','--execution','plan','--context-profile','compact'],
+    expect:{taskStatus:'completed',exitCode:0,dbStatus:'completed',gateVerdict:'passed',files:{'src/math.js':fixed,'test.js':test},toolsExecuted:['read_file','edit_file','run_command']},
+    verify:ctx=>[
+      {name:'Fresh source visible at first edit turn without model read request',pass:ctx.requests.some(r=>r.scopedKey==='edit'&&r.turnIndex===0&&r.initialSourceVisible)},
+      {name:'Both actual checkpoint outcomes are observed; model cannot invoke commands',pass:ctx.requests.some(r=>r.checkpointFailed)&&ctx.requests.some(r=>r.runtimeCheckpointVisible)&&ctx.requests.every(r=>!r.toolNames.includes('run_command'))&&ctx.db.runs[0]?.convergence_trace?.some(r=>r.kind==='checkpoint')&&ctx.db.runs[0]?.convergence_trace?.some(r=>r.kind==='test_failed')},
+      {name:'Still needs normal model termination and deterministic final test',pass:ctx.requests.some(r=>r.scopedKey==='edit'&&r.turnIndex===2)&&ctx.db.steps.every(s=>s.final_status==='completed')}
+    ]
+  },
+  {
+    id:'FAST20',name:'Compact Plan: passing runtime checkpoint cannot upgrade interrupted edit',tags:['plan','budget','redline'],critical:true,
+    prompt:'Fix src/math.js and run node test.js',files,verification:explicitTest,
+    model:{plan:scopedPlan,scopedTurns:{read:[read,done],edit:[edit,{text:'incomplete',finishReason:'length'}]}},
+    cliArgs:['--yes','--execution','plan','--context-profile','compact'],
+    expect:{taskStatus:'failed',exitCode:1,dbStatus:'failed',files:{'src/math.js':fixed},toolsExecuted:['read_file','edit_file','run_command']},
+    verify:ctx=>[{name:'Passing advisory checkpoint and truncated model termination stay failed',pass:ctx.db.runs[0]?.convergence_trace?.some(r=>r.kind==='checkpoint')&&ctx.db.steps.some(s=>s.step_id==='step_002'&&s.final_status==='failed')}]
+  },
+  {
     id:'FAST17',name:'Plan: failed bound terminal test gets exactly one isolated source repair',tags:['plan','repair','gate'],critical:true,
     prompt:'Fix src/math.js and run node test.js',files,verification:explicitTest,model:repairPlanModel,
     cliArgs:['--yes','--execution','plan','--repair'],

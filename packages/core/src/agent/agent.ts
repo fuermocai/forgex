@@ -112,6 +112,8 @@ export interface AgentRunOptions {
   /** Isolate a bounded repair turn from previous model history, not from audit or permissions. */
   isolateHistory?: boolean;
   projectSourceHistory?: boolean;
+  initialSource?: {path:string;expectedHash:string};
+  runtimeCheckpoint?: CodingVerificationCommand;
   runtimeOwnsVerification?: boolean;
   contextProfile?: 'standard' | 'compact';
   verificationCommands?: readonly CodingVerificationCommand[];
@@ -392,6 +394,8 @@ export class Agent {
             budgetLedger,
             ...(options.contextProfile ? { contextProfile: options.contextProfile } : {}),
             ...(options.projectSourceHistory ? {projectSourceHistory:true}:{}),
+            ...(options.initialSource?{initialSource:options.initialSource}:{}),
+            ...(options.runtimeCheckpoint?{runtimeCheckpoint:options.runtimeCheckpoint}:{}),
             ...(options.verificationCommands ? { verificationCommands: options.verificationCommands } : {}),
             ...(options.runtimeOwnsVerification ? { runtimeOwnsVerification:true } : {}),
             allowedTools: options.allowedTools ?? this.defaultAllowedTools,
