@@ -34,6 +34,23 @@ const incompleteBehaviorEdit={toolCalls:[{name:'edit_file',arguments:{path:'src/
 const incompleteBehaviorModel={...admissionModel,scopedTurns:{read:[read,done],edit:[read,incompleteBehaviorEdit,done]}};
 export const fastScenarios = [
   {
+    id:'FAST16',name:'Plan: single edit_file batch handles two independent fixes with one model edit turn',tags:['plan','coding','gate'],critical:true,
+    prompt:'Fix addition and multiplication in src/math.js and run node test.js',
+    files:{'src/math.js':buggy+wrongMultiply,'test.js':test+"assert.equal(require('./src/math.js').multiply(2, 3), 6);\n"},
+    verification:explicitTest,
+    model:{plan:scopedPlan,scopedTurns:{read:[read,done],edit:[read,{toolCalls:[{name:'edit_file',arguments:{path:'src/math.js',edits:[
+      {oldText:'a - b',newText:'a + b'},
+      {oldText:'module.exports.multiply = (a, b) => a + b;',newText:'module.exports.multiply = (a, b) => a * b;'},
+    ]}}]},done]}},
+    cliArgs:['--yes','--execution','plan','--context-profile','standard'],
+    expect:{taskStatus:'completed',exitCode:0,dbStatus:'completed',gateVerdict:'passed',files:{'src/math.js':fixed+multiply},toolsExecuted:['read_file','edit_file','run_command']},
+    verify:ctx=>[
+      {name:'Both fixes in one edit turn and normal completion',pass:ctx.requests.filter(r=>r.kind==='agent'&&r.scopedKey==='edit').length===3&&ctx.db.steps.length===3&&ctx.db.steps.every(s=>s.final_status==='completed')},
+      {name:'Final test remains deterministic',pass:ctx.requests.every(r=>!r.toolNames.includes('run_command'))}
+    ]
+  },
+
+  {
     id:'FAST13',name:'Plan: admission stop stays failed even when configured diagnostic gate passes',tags:['plan','budget','redline'],critical:true,
     prompt:'Fix src/math.js and run node test.js',files,verification:explicitTest,agentConfig:admissionConfig,model:admissionModel,
     cliArgs:['--yes','--execution','plan','--context-profile','standard'],

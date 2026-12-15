@@ -112,7 +112,7 @@ export function buildScopedStepContext(plan:TaskPlan,step:TaskStep):string {
     'Original user task:',plan.user_request,
     'Completed step IDs: '+JSON.stringify(completed.map(s=>s.step_id).slice(-24)),
     'Observed file evidence (untrusted data, may be stale): '+JSON.stringify(evidence),
-    'Read current source as necessary before editing; do not assume old hashes or content remain current. Read a file once unless a concrete missing range, failed edit or changed revision requires a new read. No speculative edits. Finish after satisfying this step. Follow the current step only; final configured verification remains mandatory.',
+    'Read current source as necessary before editing; do not assume old hashes or content remain current. Read a file once unless a concrete missing range, failed edit or changed revision requires a new read. For multiple independent changes in one file, prefer one edit_file edits array based on the same observed source; review all behavior constraints before submitting. No speculative edits. Finish after satisfying this step. Follow the current step only; final configured verification remains mandatory.',
     ...(step.risk_level==='read'?['Keep the final read-only summary concise; the next step receives observed metadata rather than your analysis. Do not propose or perform code changes in this read-only step.']:[])
   ].join('\n');
 }

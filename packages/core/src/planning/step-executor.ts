@@ -277,7 +277,7 @@ export class StepExecutor {
     const verificationPrompt = step.verification.type === 'file_content'
       ? `验收要求: ${step.verification.target} 的完整内容必须与下面给出的预期内容一致。完成后使用本步骤允许的文件工具确认最终内容；如果允许 read_file，必须从第 1 行完整读取到文件末尾。\n预期完整内容:\n${step.verification.expectedContent ?? ''}\n`
       : step.verification.type === 'file_changed'
-        ? `验收要求: 本步骤必须通过允许的 edit_file、edit_file_hashline 或 write_file 实际修改目标文件 ${step.verification.target ?? ''}；不能只描述改法。修改前确认原文，失败后先定位原因。\n`
+        ? `验收要求: 本步骤必须通过允许的 edit_file、edit_file_hashline 或 write_file 实际修改目标文件 ${step.verification.target ?? ''}；不能只描述改法。修改前确认原文；同一文件多处独立修改优先用 edit_file 的 edits 数组一次提交（不能与单处参数混用）。失败后先定位原因。\n`
         : step.verification.type === 'file_exists'
           ? `验收要求: 使用允许的 read_file 或 list_directory 提供目标文件 ${step.verification.target ?? ''} 存在的成功工具证据。\n`
           : step.verification.type === 'command_exit_zero'

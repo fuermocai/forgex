@@ -229,6 +229,58 @@ describe('edit_file_hashline', () => {
 });
 
 describe('edit_file', () => {
+  it('batch edits unique non-overlapping ranges from one snapshot and returns one diff',async()=>{
+    const {readFile}=await import('node:fs/promises');
+    const path='src/batch.ts',original='const x = 1;\r\nconst y = 2;\r\n';
+    await writeFile(join(root,path),original,'utf8');
+    const result=expectOk(await createEditFileTool().execute({path,edits:[
+      {oldText:'const y = 2;',newText:'const y = "$&";'},
+      {oldText:'const x = 1;',newText:'const x = 3;\nconst z = 4;'},
+    ]},makeCtx()));
+    expect(result.data).toMatchObject({changed:true,batch:true,editCount:2,replacements:2});
+    expect(result.fileChanges).toHaveLength(1);
+    expect(await readFile(join(root,path),'utf8')).toBe('const x = 3;\r\nconst z = 4;\r\nconst y = "$&";\r\n');
+  });
+  it('rejects missing, ambiguous, overlapping and sequential-only matches without writing any change',async()=>{
+    const {readFile}=await import('node:fs/promises');
+    const path='src/batch.ts',original='aaa\nhello world\nlast\n';
+    await writeFile(join(root,path),original,'utf8');
+    const valid={oldText:'last',newText:'done'};
+    for(const edits of [
+      [valid,{oldText:'missing',newText:'x'}],
+      [valid,{oldText:'aa',newText:'x'}],
+      [{oldText:'hello world',newText:'x'},{oldText:'world',newText:'y'}],
+      [valid,{oldText:'done',newText:'again'}],
+      [valid,valid],
+    ]){
+      expect((await createEditFileTool().execute({path,edits},makeCtx())).ok).toBe(false);
+      expect(await readFile(join(root,path),'utf8')).toBe(original);
+    }
+  });
+  it('validates batch schema and rejects mixed modes, oversized lists and empty edits',async()=>{
+    const registry=new ToolRegistry();registry.registerAll(createBuiltinTools());
+    const tool=registry.require('edit_file');
+    const edits=[{oldText:'answer = 42',newText:'answer = 43'}];
+    expect(registry.parseInput(tool,{path:'src/a.ts',edits}).ok).toBe(true);
+    for(const raw of [
+      {path:'src/a.ts',edits,oldText:'x',newText:'y'},
+      {path:'src/a.ts',edits,replaceAll:false},
+      {path:'src/a.ts',edits:[]},
+      {path:'src/a.ts',edits:Array.from({length:33},()=>edits[0])},
+      {path:'src/a.ts',oldText:'x'},
+    ])expect(registry.parseInput(tool,raw).ok).toBe(false);
+    const spec=registry.specs().find(s=>s.function.name==='edit_file');
+    expect(spec?.function.parameters).toMatchObject({type:'object',required:['path'],properties:{edits:{type:'array'}}});
+  });
+  it('keeps no-op batch unchanged and respects protected paths and cancellation',async()=>{
+    const {readFile}=await import('node:fs/promises');
+    const path='src/a.ts',original=await readFile(join(root,path),'utf8');
+    expect(expectOk(await createEditFileTool().execute({path,edits:[{oldText:'answer = 42',newText:'answer = 42'}]},makeCtx())).data).toMatchObject({changed:false,replacements:0});
+    const cancel=new AbortController();cancel.abort();
+    expect((await createEditFileTool().execute({path,edits:[{oldText:'answer = 42',newText:'answer = 43'}]},{...makeCtx(),signal:cancel.signal})).ok).toBe(false);
+    expect((await createEditFileTool().execute({path:'.git/config',edits:[{oldText:'a',newText:'b'}]},makeCtx())).ok).toBe(false);
+    expect(await readFile(join(root,path),'utf8')).toBe(original);
+  });
   it('writes literal dollar replacement sequences without interpreting them', async()=>{
     const {readFile}=await import('node:fs/promises');
     const original='const x = "old";\n';

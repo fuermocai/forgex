@@ -73,6 +73,10 @@ API Key 模式默认只运行 ForgeX；不能与 Codex 混跑或回退至订阅�
 
 compact 增加写入前验收预算余量估算（预留约两次当前输入规模的请求 + 1024 Token），预算不足则在执行整批工具前拒绝。配置 verification.commands 中 name=tests 的前台、工作区根目录、完全匹配 program/args、未截断、完成且 exitCode=0 的调用才记录 checkpoint；只记录观测修改序号和文件哈希指纹，并非可还原源码快照。后续写入或非匹配命令使该证据失效。连续两个观察版本通过同一配置验收后，继续无新失败证据的写入被阻止；实际前台非零退出码可重新打开修改机会。模型会收到明确的测试结果提示，仍须满足全部需求；不会自动标记成功、跳过最终 Quality Gate、恢复文件或重跑模型。报告新增 convergenceTrace，以及独立验收 failureKind（固定错误类型，不含原始 stderr 或隐藏断言）。预算估算不是计费硬上限。
 
+## 单文件批量精确编辑
+
+保留既有 edit_file 名称与 oldText/newText/replaceAll 参数，新增互斥的 edits:[{oldText,newText},...] 批量模式。一次最多 32 项、512 KiB 编辑文本，同一文件 2 MiB 上限。所有 oldText 均对同一原始快照唯一匹配（含重叠出现检查），编辑区间不能重叠、不能依赖前一项写入；全部验证后统一生成 diff 并原子写入，失败前不写入任何项。保留原有路径校验、工具权限、审批、审计和验收；写入前重新读取检测外部变更，不能保证跨进程 CAS。写入后无法确认内容时报告未知副作用，不自动重试。原有单处调用兼容，不扩展工具白名单。Plan、Fast、Repair 只要原先授权 edit_file 即可使用批量能力。FAST16 验证两处修改一次调用、仍需正常模型结束和真实测试通过；真实模型是否主动使用批量模式及降耗效果尚未验证。
+
 ## Plan：诊断门禁与源码版本投影
 
 撤销 token admission 停止后自动提升 file_changed 步骤为完成的行为：配置测试通过并不能证明所有需求完成。未正常结束的源码步骤仍失败，仅可按既有安全规则运行诊断门禁；报告保留 admissionStopped 和 terminationReason（旧报告的 evidenceRecovered 字段兼容，Plan 不再产生该状态）。已正常完成的源码步骤仍可进入确定性测试和最终 Quality Gate，不改 Repair 模式及真实评测。
