@@ -499,16 +499,18 @@ describe('循环与取消', () => {
     const result = await fixture.agent.run('反复读取文件');
 
     expect(result.reason).toBe('loop_detected');
-    expect(fake.requests).toHaveLength(3);
-    // 前两次真实执行，第三次被判定循环后合成失败结果
-    expect(result.toolCalls).toBe(3);
+    // The first novel observed read resets stagnation once. Three subsequent
+    // identical call signatures then trip the unchanged repeat threshold.
+    expect(fake.requests).toHaveLength(4);
+    expect(result.toolCalls).toBe(4);
     assertProtocolComplete(result, fixture);
 
     const messages = store.getMessages(result.sessionId);
     const assistantCalls = messages.filter((m) => m.role === 'assistant' && m.tool_calls);
     const toolResults = messages.filter((m) => m.role === 'tool');
     expect(toolResults).toHaveLength(assistantCalls.length);
-    expect(toolResults[2]!.content).toContain('LOOP_DETECTED');
+    expect(toolResults.slice(0,3).every(m=>JSON.parse(m.content!).ok===true)).toBe(true);
+    expect(toolResults[3]!.content).toContain('LOOP_DETECTED');
   });
 
   it('取消请求后返回 aborted，会话数据仍保持协议完整', async () => {

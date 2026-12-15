@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -93,6 +93,12 @@ function waitFor(predicate: () => boolean, timeoutMs = 8000): Promise<void> {
 
 beforeEach(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), 'forgex-worker-manager-')));
+  // Tests use isolated Git configuration, not host LFS or global filters.
+  // Production worktree filter checks remain intact.
+  const emptyConfig=join(root,'.forgex-test-gitconfig');
+  await writeFile(emptyConfig,'','utf8');
+  vi.stubEnv('GIT_CONFIG_GLOBAL',emptyConfig);
+  vi.stubEnv('GIT_CONFIG_NOSYSTEM','1');
   await mkdir(join(root, '.forgex'), { recursive: true });
   await writeFile(join(root, 'tracked.txt'), 'baseline\n', 'utf8');
   git(['init', '--quiet']);
@@ -113,10 +119,12 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  await manager?.close();
-  await fake?.close();
-  store?.close();
-  await rm(root, { recursive: true, force: true });
+  try {
+    await manager?.close();
+    await fake?.close();
+    store?.close();
+    await rm(root, { recursive: true, force: true });
+  } finally { vi.unstubAllEnvs(); }
 });
 
 describe('SubagentManager worker lifecycle', () => {
