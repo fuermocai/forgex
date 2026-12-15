@@ -52,10 +52,56 @@ export const cases = [
   }
 ];
 
+// Separate suite: original six-case dataset and scores remain unchanged.
+export const extendedCases = [
+  {
+    "id": "FX07",
+    "name": "Unicode text and token budget integration",
+    "difficulty": "medium",
+    "target": "packages/shared/src/utils/text.ts",
+    "targets": [
+      "packages/shared/src/utils/text.ts",
+      "packages/shared/src/utils/tokens.ts"
+    ],
+    "imports": {
+      "tokens": "packages/shared/src/utils/tokens.ts"
+    },
+    "strictTree": true,
+    "prompt": "Fix the Unicode text and token budget utilities together. ellipsis must limit Unicode code points (include ellipsis inside the limit, empty for nonpositive limits), preserve valid surrogate pairs and leave other text functions unchanged. estimateTokens must count supplementary-plane CJK unified ideographs (U+20000–U+2A6DF, U+2A700–U+2EBEF, U+30000–U+323AF) as one token per code point while preserving existing BMP CJK, UTF-16 length/4 rounding for other text, and message overhead. Change only text.ts and tokens.ts.",
+    "public": "assert.equal(m.ellipsis('😀abc',2),'😀…'); assert.equal(tokens.estimateTokens(String.fromCodePoint(0x20000).repeat(3)),3);",
+    "hidden": "const c=String.fromCodePoint(0x2A6DF); assert.equal(m.ellipsis(c.repeat(4),3),c+c+'…'); assert.equal(tokens.estimateTokens(m.ellipsis(c.repeat(4),3)),3); assert.equal(m.ellipsis('😀😀',2),'😀😀'); assert.equal(m.ellipsis('abc',0),''); assert.equal(m.ellipsis('abc',1),'…'); for(const cp of [0x20000,0x2A700,0x2EBEF,0x30000,0x323AF]) assert.equal(tokens.estimateTokens(String.fromCodePoint(cp).repeat(5)),5); assert.equal(tokens.estimateTokens('中文abcd'),3); assert.equal(tokens.estimateTokens('😀😀'),1); assert.equal(tokens.estimateMessagesTokens([{role:'user',content:c.repeat(3)}]),8); assert.deepEqual(m.truncateUtf8('abc',3),{text:'abc',truncated:false});"
+  },
+  {
+    "id": "FX08",
+    "name": "Cross-file Windows log aggregation and stack detection",
+    "difficulty": "hard",
+    "target": "packages/devops/src/correlation/log-aggregator.ts",
+    "targets": [
+      "packages/devops/src/correlation/log-aggregator.ts",
+      "packages/devops/src/correlation/stack-parser.ts"
+    ],
+    "extra": [
+      "packages/devops/src/correlation/types.ts"
+    ],
+    "imports": {
+      "stack": "packages/devops/src/correlation/stack-parser.ts"
+    },
+    "support": {
+      "packages/devops/src/correlation/stack-parser.js": "// Read-only fixture adapter for Node TypeScript stripping. Preserve original TS imports.\nexport * from './stack-parser.ts';\n"
+    },
+    "strictTree": true,
+    "prompt": "Fix the existing log aggregation and stack parsing integration. Recognize explicitly named Node.js errors (e.g. TypeError/ReferenceError) with Windows drive-letter paths including spaces, async named and bare frames, and detect Node.js without a hint; preserve line/optional column and recognize Windows node_modules as framework. In aggregateLogEvents, recognize subsequent indented error headers as separate events while keeping actual stack frames (including paths containing Error) attached to their own event. Preserve existing request context, POSIX Node.js, Python and Java frame behavior. Change only log-aggregator.ts and stack-parser.ts; the .js adapter is a read-only fixture for Node.",
+    "public": "const text='TypeError: first\\n    at async load (C:\\\\work dir\\\\app.js:12:7)\\n  TypeError: second\\n    at /app/index.js:5:3'; const e=m.aggregateLogEvents({text}); assert.equal(e.length,2); assert.equal(e[0].language,'nodejs'); assert.equal(e[0].stack[0]?.filePath,'C:\\\\work dir\\\\app.js'); assert.equal(e[0].stack[0]?.line,12); assert.equal(e[0].stack[0]?.column,7); assert.equal(e[1].stack[0]?.filePath,'/app/index.js');",
+    "hidden": "const text='ReferenceError: first request_id=r-1\\n    at run (D:\\\\repo\\\\node_modules\\\\dep\\\\index.js:8:2)\\n    at C:\\\\work Error dir\\\\index.js:4:9\\n  TypeError: second request_id=r-2\\n    at async load (/app/other.js:21)'; const e=m.aggregateLogEvents({text}); assert.equal(e.length,2); assert.equal(e[0].lineStart,0); assert.equal(e[0].lineEnd,3); assert.equal(e[1].lineStart,3); assert.equal(e[0].language,'nodejs'); assert.equal(e[0].context.requestId,'r-1'); assert.equal(e[1].context.requestId,'r-2'); assert.equal(e[0].stack.length,2); assert.equal(e[0].stack[0]?.isFramework,true); assert.equal(e[0].stack[1]?.filePath,'C:\\\\work Error dir\\\\index.js'); assert.equal(e[0].stack[1]?.line,4); assert.equal(e[0].stack[1]?.column,9); assert.equal(e[1].stack[0]?.line,21); assert.equal(e[1].stack[0]?.column,undefined); assert.equal(stack.detectLanguage('TypeError: x\\n    at C:\\\\a b\\\\x.js:2:3'),'nodejs'); assert.equal(stack.parseStack('    at run (node:internal/modules/cjs/loader:5:2)','nodejs')[0]?.isFramework,true); assert.equal(stack.detectLanguage('Traceback (most recent call last):\\n  File \"/a.py\", line 2, in f'),'python'); assert.equal(stack.detectLanguage('java.lang.NullPointerException: x\\n    at app.Main.run(Main.java:4)'),'java');"
+  }
+];
+export const EXTENDED_DATASET_VERSION = 'forgex-source-extended-v1';
+export function targetFiles(task){return task.targets??[task.target];}
+
 export function sourceFiles(repo, task) {
   const commit = execFileSync('git', ['-C', repo, 'rev-parse', '--verify', BASE_COMMIT + '^{commit}'], { encoding: 'utf8', stdio: ['ignore','pipe','pipe'] }).trim();
   if (commit !== BASE_COMMIT) throw Error('Pinned benchmark commit unavailable; use a full clone or git fetch --unshallow.');
-  return Object.fromEntries([task.target, ...(task.extra ?? [])].map(file => [
+  return Object.fromEntries([...new Set([...targetFiles(task), ...(task.extra ?? [])])].map(file => [
     file, execFileSync('git', ['-C', repo, 'show', BASE_COMMIT + ':' + file], { encoding: 'utf8', maxBuffer: 1024*1024, stdio: ['ignore','pipe','pipe'] })
   ]));
 }
@@ -67,6 +113,7 @@ export function testProgram(task, kind) {
     "import { resolve } from 'node:path';",
     "import { pathToFileURL } from 'node:url';",
     "const m=await import(pathToFileURL(resolve(process.cwd()," + JSON.stringify(task.target) + ")).href);",
+    ...Object.entries(task.imports??{}).map(([name,file])=>'const '+name+'=await import(pathToFileURL(resolve(process.cwd(),'+JSON.stringify(file)+')).href);'),
     "try {", task[kind],
     "console.log('BENCH_PASS');",
     kind === 'hidden' ? "} catch (e) { if(e?.code==='ERR_ASSERTION'){console.error('BENCH_ASSERTION');process.exitCode=1;}else{const name=['SyntaxError','ReferenceError','TypeError','RangeError','URIError','EvalError'].includes(e?.name)?e.name:'ERROR';console.error('BENCH_RUNTIME_'+name);process.exitCode=2;} }" : "} catch (e) { if(e?.code==='ERR_ASSERTION'){console.error('BENCH_ASSERTION');process.exitCode=1;}else{console.error('BENCH_RUNTIME_ERROR');process.exitCode=2;} }"

@@ -1,15 +1,15 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, realpathSync, mkdirSync, writeFileSync, readFileSync, rmSync, lstatSync } from 'node:fs';
+import { mkdtempSync, realpathSync, mkdirSync, writeFileSync, readFileSync, rmSync, lstatSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { sourceFiles, testProgram } from './datasets.mjs';
+import { sourceFiles, testProgram, targetFiles } from './datasets.mjs';
 import { runProcess, localEnv } from './process.mjs';
 
 function scratch(prefix){return realpathSync.native(mkdtempSync(join(tmpdir(),prefix)));}
 function git(ws,args){execFileSync('git',['-C',ws,...args],{stdio:'ignore',windowsHide:true,env:localEnv()});}
 function write(ws,path,text){const dest=join(ws,path);mkdirSync(dirname(dest),{recursive:true});writeFileSync(dest,text);}
 function fixture(repo,task){
-  const files=sourceFiles(repo,task);
+  const files={...sourceFiles(repo,task),...(task.support??{})};
   files['package.json']=JSON.stringify({name:'forgex-bench-fixture',private:true,type:'module',scripts:{test:'node --experimental-strip-types public-test.mjs'}},null,2)+'\n';
   files['public-test.mjs']=testProgram(task,'public');
   return files;
@@ -67,23 +67,45 @@ export async function checkBaseline(repo,task,signal){
   }finally{cleanup(ws);cleanup(art);}
 }
 
+/** New suite checks every candidate path, not only initially present files.
+ * .git metadata is intentionally outside file-integrity grading. */
+function verifyTree(ws,files){
+  const allowed=new Set(Object.keys(files));
+  function walk(dir,prefix=''){
+    for(const name of readdirSync(dir)){
+      if(!prefix&&name==='.git')continue;
+      const rel=prefix?prefix+'/'+name:name;
+      const abs=join(dir,name),info=lstatSync(abs);
+      if(info.isSymbolicLink())return false;
+      if(info.isDirectory()){
+        if(![...allowed].some(p=>p.startsWith(rel+'/'))||!walk(abs,rel))return false;
+      }else if(!info.isFile()||!allowed.has(rel))return false;
+    }
+    return true;
+  }
+  return walk(ws);
+}
+
 export async function runCase(task,files,adapter,agent,repeat,signal){
   let ws,art;
   try{
     ws=prepare(files);art=scratch('forgex-bench-art-');
-    const taskWithContext={...task,prompt:task.prompt+'\n\nTarget source file: '+task.target+'\nRun the existing public regression test with: node --experimental-strip-types public-test.mjs\nDo not modify public-test.mjs or package.json.'};
+    const targets=targetFiles(task);
+    const taskWithContext={...task,prompt:task.prompt+'\n\n'+(targets.length===1?'Target source file: '+targets[0]:'Target source files:\n'+targets.map(p=>'- '+p).join('\n'))+'\nRun the existing public regression test with: node --experimental-strip-types public-test.mjs\nDo not modify public-test.mjs or package.json.'};
     const result=await adapter.run(taskWithContext,ws,art,signal);
-    let integrity=true,changed=false;
+    let integrity=true,changed=false;const changedTargets=[];
     try{
       for(const [path,text] of Object.entries(files)){
         const actual=readRegular(ws,path);
-        if(path===task.target)changed=actual!==text;
+        if(targets.includes(path)){if(actual!==text)changedTargets.push(path);}
         else if(actual!==text)integrity=false;
       }
+      changed=targets.every(path=>changedTargets.includes(path));
+      if(task.strictTree&&!verifyTree(ws,files))integrity=false;
     }catch{integrity=false;}
     const verification=integrity&&!signal.aborted?await grade(task,ws,art,signal):{passed:false,skipped:true};
     const solved=integrity&&changed&&verification.passed;
-    return {caseId:task.id,name:task.name,agent,repeat,...result,solved,integrity,changed,verification,
+    return {caseId:task.id,name:task.name,agent,repeat,...result,solved,integrity,changed,...(task.targets?{targetCount:targets.length,changedTargetCount:changedTargets.length}:{}),verification,
       falseCompleted:agent==='forgex'&&result.status==='completed'&&!solved,
       finishedUnsolved:agent==='codex'&&result.status==='turn_completed'&&!solved,
       failure:result.failure??(!integrity?'fixture_tampering':!changed?'no_source_change':!solved?'acceptance_failed':null)};

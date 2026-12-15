@@ -23,4 +23,4 @@ jobs:
       - name: Benchmark unit and integration selftests (no model)
         run: node --test eval/agents/selftest.mjs
       - name: Verify pinned source baselines (no model)
-        run: node eval/agents/benchmark.mjs --dry-run
+        run: node eval/agents/benchmark.mjs --dry-run --suite all

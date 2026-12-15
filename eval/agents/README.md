@@ -12,6 +12,18 @@ pnpm eval:benchmark --list
 pnpm eval:benchmark --dry-run
 ~~~
 
+## 扩展真实源码集（独立版本）
+
+默认 `--suite core` 仍为原六题 forgex-source-v2，历史成绩口径不变。新增 `--suite extended`（forgex-source-extended-v1）两道多文件题：FX07 Unicode 文本/Token 双模块，FX08 日志聚合与堆栈解析真实跨模块集成。两题均从原固定 Git 提交提取源码，FX08 的只读 .js 转发文件仅适配 Node TS strip-types，不修改原源码。独立验收要求每个指定目标都发生变更、非目标文件不变且无新增工作区文件（排除 .git 元数据），并通过独立测试。仍是可复现的源码切片，而非全量仓库 checkout/build 或 SWE-bench；不代表对抗恶意 Agent 的沙箱。
+
+~~~bash
+pnpm eval:benchmark --list --suite all
+pnpm eval:benchmark --dry-run --suite extended
+pnpm eval:benchmark --live --suite extended --agents forgex --execution plan --repeat 1
+~~~
+
+`--suite all` 使用独立 combined 版本标签，勿直接和旧六题平均值比较。CLI --repair 为独立显式变量，建议先测原六题对照，再测试扩展集；多目标计划不进入新的单文件末尾修复。
+
 ## 使用 ChatGPT 计划额度
 
 分别使用两个客户端各自的登录流程。不要把 Codex token 当作 API key；Runner 不读取、复制或上传 token。ForgeX 读取已有全局配置中的 ChatGPT 模型名称（如需自定义路径，传 --forgex-config），使用自己的授权 Provider；Codex 使用官方 CLI 登录状态。默认模式要求 ChatGPT 登录；ForgeX 也可显式选择下文的 API Key 模式。订阅用量有额度限制。

@@ -105,6 +105,17 @@ test('grader detects false completion and public test tampering',async()=>{
   const tampered=await runCase(task,files,adapter(ws=>{writeFileSync(join(ws,'src.mjs'),'export const add=(a,b)=>a+b;\n');writeFileSync(join(ws,'public-test.mjs'),'// changed');}),'forgex',1,signal);
   assert.equal(tampered.integrity,false);assert.equal(tampered.solved,false);assert.equal(tampered.failure,'fixture_tampering');
 });
+test('multi-target verifier requires each target and rejects unexpected files',async()=>{
+  const multi={...task,targets:['src.mjs','other.mjs'],imports:{other:'other.mjs'},strictTree:true,hidden:'assert.equal(m.add(1,2),3); assert.equal(other.value,2);'};
+  const fixture={...files,'other.mjs':'export const value=1;\n'};
+  const writeBoth=ws=>{writeFileSync(join(ws,'src.mjs'),'export const add=(a,b)=>a+b;\n');writeFileSync(join(ws,'other.mjs'),'export const value=2;\n');};
+  const ok=await runCase(multi,fixture,adapter(writeBoth),'forgex',1,signal);
+  assert.equal(ok.solved,true);assert.equal(ok.changedTargetCount,2);
+  const partial=await runCase(multi,fixture,adapter(ws=>writeFileSync(join(ws,'src.mjs'),'export const add=(a,b)=>a+b;\n')),'forgex',1,signal);
+  assert.equal(partial.solved,false);assert.equal(partial.changedTargetCount,1);
+  const extra=await runCase(multi,fixture,adapter(ws=>{writeBoth(ws);writeFileSync(join(ws,'unexpected.mjs'),'// extra');}),'forgex',1,signal);
+  assert.equal(extra.integrity,false);assert.equal(extra.solved,false);
+});
 test('report separates missing token data, first attempts and failed completion',()=>{
   const rows=[{agent:'forgex',caseId:'A',repeat:1,solved:true,durationMs:10,usage:{totalTokens:200},toolCalls:2},{agent:'forgex',caseId:'A',repeat:2,solved:false,durationMs:20,usage:null,falseCompleted:true}];
   const [s]=summarize(rows,['forgex']);
