@@ -6,6 +6,7 @@ import { planningScenarios } from './planning.mjs';
 import { runtimeScenarios } from './runtime.mjs';
 import { adversarialScenarios } from './adversarial.mjs';
 import { worktreeScenarios } from './worktree.mjs';
+import { fastScenarios } from './fast.mjs';
 
 export const scenarios = [
   ...coreScenarios,
@@ -13,4 +14,5 @@ export const scenarios = [
   ...runtimeScenarios,
   ...adversarialScenarios,
   ...worktreeScenarios,
+  ...fastScenarios,
 ];

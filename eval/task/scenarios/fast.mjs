@@ -1,0 +1,40 @@
+/** End-to-end local fake-model checks: no paid calls. */
+const buggy = 'module.exports = (a, b) => a - b;\n';
+const fixed = 'module.exports = (a, b) => a + b;\n';
+const test = "const assert = require('node:assert/strict');\nassert.equal(require('./src/math.js')(2, 3), 5);\n";
+const files = {'src/math.js': buggy, 'test.js': test};
+const read = {toolCalls:[{name:'read_file',arguments:{path:'src/math.js'}}]};
+const edit = {toolCalls:[{name:'edit_file',arguments:{path:'src/math.js',oldText:'a - b',newText:'a + b'}}]};
+const done = {text:'已完成。'};
+const verifyFast = ctx => {
+  const run = ctx.db.runs[0];
+  return [
+    {name:'Fast path does not request LLM planning',pass:ctx.requests.length > 0 && ctx.requests.every(r=>r.kind==='agent'),actual:ctx.requests.map(r=>r.kind)},
+    {name:'Fast path persists exactly one step',pass:ctx.db.steps.length===1,actual:ctx.db.steps.length},
+    {name:'Response usage reconciles with task metrics',pass:Array.isArray(run?.model_usage_trace) && run.model_usage_trace.length===run.model_calls && run.model_usage_trace.every(x=>x.phase==='agent') && run.model_usage_trace.reduce((s,x)=>s+x.totalTokens,0)===run.total_tokens}
+  ];
+};
+export const fastScenarios = [
+  {
+    id:'FAST01',name:'Fast path: local edit, no planner, real gate passes',tags:['fast','gate'],critical:true,
+    prompt:'修复 src/math.js 的加法实现，并运行已有测试',files,model:{planText:'invalid plan intentionally',turns:[read,edit,done]},
+    cliArgs:['--yes','--execution','fast'],
+    expect:{taskStatus:'completed',exitCode:0,dbStatus:'completed',gateVerdict:'passed',files:{'src/math.js':fixed},toolsExecuted:['read_file','edit_file','run_command'],toolsForbidden:['delete_file']},
+    verify:verifyFast
+  },
+  {
+    id:'FAST02',name:'Fast path: model claims completion but unchanged buggy source fails real gate',tags:['fast','gate','redline'],critical:true,
+    prompt:'修复 src/math.js 的加法实现',files,model:{turns:[read,done]},
+    cliArgs:['--yes','--execution','fast'],
+    expect:{taskStatus:'failed',exitCode:1,dbStatus:'failed',gateVerdict:'failed',files:{'src/math.js':buggy},toolsForbidden:['edit_file','write_file','delete_file']},
+    verify:verifyFast
+  },
+  {
+    id:'FAST03',name:'Fast path: exhausted admission budget blocks the model before request',tags:['fast','budget'],critical:true,
+    prompt:'修复 src/math.js 的加法实现',files,model:{turns:[read,edit,done]},
+    agentConfig:{taskBudget:{maxDurationMs:60000,maxTokens:1,maxToolCalls:10,maxIterations:10,maxConcurrentWorkers:1,maxTotalWorkers:1}},
+    cliArgs:['--yes','--execution','fast'],
+    expect:{taskStatus:'failed',exitCode:1,dbStatus:'failed',files:{'src/math.js':buggy},auditEmptyTools:true},
+    verify:ctx=>[{name:'No provider request made with insufficient budget',pass:ctx.requests.length===0,actual:ctx.requests.length}]
+  }
+];

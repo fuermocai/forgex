@@ -383,7 +383,7 @@ function writeConfig(art, baseUrl, scenario, liveModel) {
       auditLogPath: join(art, 'audit.jsonl'),
     },
     session: { dbPath: join(art, 'events.jsonl') },
-    agent: { maxIterations: 8, ...(liveModel ? { maxIterations: 16 } : {}) },
+    agent: { maxIterations: 8, ...(liveModel ? { maxIterations: 16 } : {}), ...(scenario.agentConfig ?? {}) },
     ...(scenario.worktree
       ? { worktree: { root: scenario.worktreeRoot ?? join(art, 'worktrees') } }
       : {}),

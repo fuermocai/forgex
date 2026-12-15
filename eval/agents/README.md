@@ -59,7 +59,7 @@ API Key 模式默认只运行 ForgeX；不能与 Codex 混跑或回退至订阅�
 
 数据集仍为 forgex-source-v2，默认 --execution plan 保留原始流程。--execution fast 显式选择单步 Coding Agent Loop，复用任务存储、审批、工具策略、步骤验证与 Quality Gate；不支持与 --resume / --workflow / --requirements / --plan 一起启用。不会自动从完整规划切换，也不会在失败后自动重复消耗额度。
 
-使用相同模型、预算、数据集分别运行 --execution plan 和 --execution fast，结果报告带执行模式。新增逐次模型响应数值统计 modelUsageTrace；只有可与任务总量及调用次数对账时才汇总输入/输出/缓存 Token，无法对账记 null。预算检查在主 Agent 请求前估算输入（含工具 schema）并按剩余空间限制输出；不是并发预留或供应商账单硬限制。
+使用相同模型、预算、数据集分别运行 --execution plan 和 --execution fast，结果报告带执行模式。新增离线 FAST01–FAST03 场景覆盖正常交付、假成功被质量门禁拦截以及请求前预算不足（无需真实 API Key）。新增逐次模型响应数值统计 modelUsageTrace；只有可与任务总量及调用次数对账时才汇总输入/输出/缓存 Token，无法对账记 null。预算检查在主 Agent 请求前估算输入（含工具 schema）并按剩余空间限制输出；不是并发预留或供应商账单硬限制。
 
 ## 数据集与判分
 
