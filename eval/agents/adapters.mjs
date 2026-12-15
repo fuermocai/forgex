@@ -89,7 +89,7 @@ export function forgeDiagnostics(database, run, json, key, limit) {
     });
     return {
       stepId:clean(step.step_id),status:clean(step.final_status),executionMode:['agent','deterministic'].includes(step.execution_result?.executionMode)?step.execution_result.executionMode:null,isolatedHistory:step.execution_result?.isolatedHistory===true,
-      stepAdmissionReserve:Number.isFinite(step.execution_result?.stepAdmissionReserve)?step.execution_result.stepAdmissionReserve:null,initialSourceRequested:step.execution_result?.initialSourceRequested===true,runtimeCheckpointEnabled:step.execution_result?.runtimeCheckpointEnabled===true,
+      stepAdmissionReserve:Number.isFinite(step.execution_result?.stepAdmissionReserve)?step.execution_result.stepAdmissionReserve:null,initialSourceRequested:step.execution_result?.initialSourceRequested===true,initialSourceUsed:step.execution_result?.initialSourceUsed===true,runtimeCheckpointEnabled:step.execution_result?.runtimeCheckpointEnabled===true,
       terminationReason:step.execution_result?.terminationReason==='token_admission'?'token_admission':null,evidenceRecovered:step.execution_result?.evidenceRecovered===true,
       verificationType:clean(planStep?.verification?.type??step.verification_result?.type),
       requiredTools:Array.isArray(planStep?.required_tools)?planStep.required_tools.slice(0,20).map(clean):[],

@@ -100,9 +100,9 @@ compact 增加写入前验收预算余量估算（预留约两次当前输入规
 
 保留 standard 基线；仅显式 compact 且编译成已配置末尾测试的本地计划启用。每步基于尚未完成的本地模型步骤预留 soft admission headroom（后续 modify 12k、read 4k，总计不超过当时剩余预算的 45%），实际请求始终计入共享账本，未使用额度可在后续步骤使用；估算不是硬分账，也不能保证前一步失败后仍能继续。末尾测试仍是确定性步骤。
 
-源码修改前若存在已完成前序步骤的完整目标文件读取和哈希，Runtime 经原 Dispatcher 再读取、比较哈希，只有完整且不超过 12 KiB 的相同快照才直接作为初始证据交给模型；不是文件缓存或跳过权限检查。后续写入后此证据仅是历史基线，不复用过期 hashline。报告记录 initialSourceRequested（请求预读，不代表一定命中）和 stepAdmissionReserve。
+源码修改前若存在已完成前序步骤的完整目标文件读取和哈希，Runtime 经原 Dispatcher 再读取、比较哈希，只有完整且不超过 12 KiB 的相同快照才直接作为初始证据交给模型；不是文件缓存或跳过权限检查。后续写入后此证据仅是历史基线，不复用过期 hashline。报告记录 initialSourceRequested、initialSourceUsed（实际命中）和 stepAdmissionReserve。
 
-最后一个源码修改步骤在所有前序步骤正常完成后，对单次确认成功的 edit_file / edit_file_hashline 新修订，最多自动运行两次配置测试，沿用 Dispatcher/审批/审计/预算，不给模型 run_command 权限。真实失败/通过结果作为工具响应的 model-only 提示；通过仍需模型正常结束并经过原末尾测试和最终 Quality Gate。不因测试通过强制结束或限制合法后续修改，未知执行结果不继续。仅用于可重复运行的显式配置测试，额外测试会增加执行时间。报告 convergenceTrace 保留检查点。新增 FAST19/20；此模式实际降耗待评测。
+最后一个源码修改步骤在所有前序步骤正常完成后，对明确源码验收目标且所有已观察写操作均匹配对应目标的单次确认成功 edit_file / edit_file_hashline 新修订，最多自动运行两次配置测试，沿用 Dispatcher/审批/审计/预算，不给模型 run_command 权限。真实失败/通过结果作为工具响应的 model-only 提示；通过仍需模型正常结束并经过原末尾测试和最终 Quality Gate。不因测试通过强制结束或限制合法后续修改，未知执行结果不继续。仅用于可重复运行的显式配置测试，额外测试会增加执行时间。报告 convergenceTrace 保留检查点。新增 FAST19/20；此模式实际降耗待评测。
 
 ## Plan 末尾测试单次修复（显式 opt-in）
 

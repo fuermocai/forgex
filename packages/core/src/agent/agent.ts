@@ -113,7 +113,7 @@ export interface AgentRunOptions {
   isolateHistory?: boolean;
   projectSourceHistory?: boolean;
   initialSource?: {path:string;expectedHash:string};
-  runtimeCheckpoint?: CodingVerificationCommand;
+  runtimeCheckpoint?: CodingVerificationCommand & {target:string};
   runtimeOwnsVerification?: boolean;
   contextProfile?: 'standard' | 'compact';
   verificationCommands?: readonly CodingVerificationCommand[];

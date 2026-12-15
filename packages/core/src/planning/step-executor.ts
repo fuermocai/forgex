@@ -29,7 +29,7 @@ import type { ExecutionResult, TaskPlan, TaskStep } from './types.js';
 export interface StepExecutorOptions {
   planManager: PlanManager;
   /** Agent 实例——用于执行单个步骤（可选，不传时 StepExecutor 只做状态推进测试用） */
-  agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: TaskBudgetController; contextProfile?: 'standard' | 'compact'; verificationCommands?: readonly CodingVerificationCommand[]; runtimeOwnsVerification?: boolean; isolateHistory?: boolean; projectSourceHistory?: boolean; initialSource?:{path:string;expectedHash:string}; runtimeCheckpoint?:CodingVerificationCommand }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
+  agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: TaskBudgetController; contextProfile?: 'standard' | 'compact'; verificationCommands?: readonly CodingVerificationCommand[]; runtimeOwnsVerification?: boolean; isolateHistory?: boolean; projectSourceHistory?: boolean; initialSource?:{path:string;expectedHash:string}; runtimeCheckpoint?:CodingVerificationCommand & {target:string} }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
   /** Optional deterministic execution, selected by the caller from trusted configuration. */
   executeDeterministic?: (plan:TaskPlan,step:TaskStep)=>Promise<ExecutionResult|undefined>;
   isolateHistory?: (plan:TaskPlan,step:TaskStep)=>boolean;
@@ -38,7 +38,7 @@ export interface StepExecutorOptions {
   budgetLedger?: TaskBudgetController;
   stepAdmission?: (plan:TaskPlan,step:TaskStep)=>{ledger:TaskBudgetController;reserve:number}|undefined;
   initialSource?: (plan:TaskPlan,step:TaskStep)=>{path:string;expectedHash:string}|undefined;
-  runtimeCheckpoint?: (plan:TaskPlan,step:TaskStep)=>CodingVerificationCommand|undefined;
+  runtimeCheckpoint?: (plan:TaskPlan,step:TaskStep)=>(CodingVerificationCommand & {target:string})|undefined;
   contextProfile?: 'standard' | 'compact';
   verificationCommands?: readonly CodingVerificationCommand[];
   /** 最大重试次数上限（默认 2，每个 step 的 max_attempts 覆盖） */
@@ -68,7 +68,7 @@ export interface StepExecResult {
 }
 
 export class StepExecutor {
-  private readonly agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: TaskBudgetController; contextProfile?: 'standard' | 'compact'; verificationCommands?: readonly CodingVerificationCommand[]; runtimeOwnsVerification?: boolean; isolateHistory?: boolean; projectSourceHistory?: boolean; initialSource?:{path:string;expectedHash:string}; runtimeCheckpoint?:CodingVerificationCommand }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
+  private readonly agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: TaskBudgetController; contextProfile?: 'standard' | 'compact'; verificationCommands?: readonly CodingVerificationCommand[]; runtimeOwnsVerification?: boolean; isolateHistory?: boolean; projectSourceHistory?: boolean; initialSource?:{path:string;expectedHash:string}; runtimeCheckpoint?:CodingVerificationCommand & {target:string} }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
   private readonly executeDeterministic?: StepExecutorOptions['executeDeterministic'];
   private readonly isolateHistory?: StepExecutorOptions['isolateHistory'];
   private readonly projectSourceHistory?: StepExecutorOptions['projectSourceHistory'];
@@ -354,7 +354,7 @@ export class StepExecutor {
         success,
         executionMode:'agent',
         ...(admission?{stepAdmissionReserve:admission.reserve}:{}),
-        ...(initialSource?{initialSourceRequested:true}:{}),
+        ...(initialSource?{initialSourceRequested:true,initialSourceUsed:toolResults.some(t=>t.sourceHandoffUsed===true)}:{}),
         ...(runtimeCheckpoint?{runtimeCheckpointEnabled:true}:{}),
         ...(result.stopCause==='token_admission'?{terminationReason:'token_admission'}:{}),
         ...(this.isolateHistory?.(plan,step) ? {isolatedHistory:true} : {}),

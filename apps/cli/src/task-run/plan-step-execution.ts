@@ -118,9 +118,14 @@ export function scopedInitialSource(plan:TaskPlan,step:TaskStep):{path:string;ex
 /** The runtime may run an advisory test only after all other source steps
  * normally finished; it is not a new model command permission. */
 export function canCheckpointSource(plan:TaskPlan,step:TaskStep,command:VerificationCommand):boolean{
-  return isScopedCodingPlan(plan,command)&&plan.steps.at(-2)?.step_id===step.step_id&&step.risk_level==='modify'&&step.verification.type==='file_changed'&&
+  const sourcePath=(p:unknown):p is string=>typeof p==='string'&&/^[-\w./]+\.(?:[cm]?[jt]sx?|py|rs|go|java)$/i.test(p)&&!p.split('/').some(part=>part==='..'||part==='.git')&&!/(?:^|\/)(?:tests?|__tests__|fixtures?|\.forgex)(?:\/|$)|(?:\.test|\.spec)\.[^.]+$|(?:^|\/)test[_-]/i.test(p);
+  return isScopedCodingPlan(plan,command)&&plan.steps.at(-2)?.step_id===step.step_id&&step.risk_level==='modify'&&step.verification.type==='file_changed'&&sourcePath(step.verification.target)&&
     step.required_tools.every(t=>['read_file','edit_file','edit_file_hashline'].includes(t))&&step.required_tools.includes('edit_file')&&
-    plan.steps.slice(0,-2).every(s=>s.status==='completed'&&s.result?.success===true&&s.result.toolResults?.every(t=>t.ok&&t.executionState==='completed'&&!t.error?.outcomeUnknown));
+    plan.steps.slice(0,-2).every(s=>s.status==='completed'&&s.result?.success===true&&!!s.result.toolResults?.length&&s.result.toolResults.every(t=>{
+      if(!t.ok||t.executionState!=='completed'||t.error?.outcomeUnknown)return false;
+      if(!['edit_file','edit_file_hashline','write_file'].includes(t.toolName))return true;
+      return s.risk_level==='modify'&&s.verification.type==='file_changed'&&sourcePath(s.verification.target)&&!t.truncated&&!t.error&&t.data&&typeof t.data==='object'&&!Array.isArray(t.data)&&t.data.path===s.verification.target;
+    }));
 }
 
 /** Only runtime-observed bounded metadata, not previous assistant claims or

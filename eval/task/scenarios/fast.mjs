@@ -43,7 +43,7 @@ export const fastScenarios = [
     cliArgs:['--yes','--execution','plan','--context-profile','compact'],
     expect:{taskStatus:'completed',exitCode:0,dbStatus:'completed',gateVerdict:'passed',files:{'src/math.js':fixed,'test.js':test},toolsExecuted:['read_file','edit_file','run_command']},
     verify:ctx=>[
-      {name:'Fresh source visible at first edit turn without model read request',pass:ctx.requests.some(r=>r.scopedKey==='edit'&&r.turnIndex===0&&r.initialSourceVisible)},
+      {name:'Fresh source visible at first edit turn without model read request',pass:ctx.requests.some(r=>r.scopedKey==='edit'&&r.turnIndex===0&&r.initialSourceVisible)&&ctx.json?.execution?.results?.some(s=>s.step_id==='step_002'&&s.execution_result?.initialSourceUsed===true)===true},
       {name:'Both actual checkpoint outcomes are observed; model cannot invoke commands',pass:ctx.requests.some(r=>r.checkpointFailed)&&ctx.requests.some(r=>r.runtimeCheckpointVisible)&&ctx.requests.every(r=>!r.toolNames.includes('run_command'))&&ctx.db.runs[0]?.convergence_trace?.some(r=>r.kind==='checkpoint')&&ctx.db.runs[0]?.convergence_trace?.some(r=>r.kind==='test_failed')},
       {name:'Still needs normal model termination and deterministic final test',pass:ctx.requests.some(r=>r.scopedKey==='edit'&&r.turnIndex===2)&&ctx.db.steps.every(s=>s.final_status==='completed')}
     ]

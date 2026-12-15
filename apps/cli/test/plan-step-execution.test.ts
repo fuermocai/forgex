@@ -95,6 +95,18 @@ describe('configured plan test',()=>{
     read.result.toolResults![0]!.truncated=true;
     expect(scopedInitialSource(plan,source)).toBeUndefined();
   });
+  it('only enables last-source checkpoints for explicit source targets and completed prior steps',()=>{
+    const {plan}=fixture(),source=plan.steps[0]!;
+    source.status='running';
+    expect(canCheckpointSource(plan,source,command)).toBe(true);
+    source.verification.target='test.js';
+    expect(canCheckpointSource(plan,source,command)).toBe(false);
+    source.verification.target='a.ts';
+    const read=createStep({task_id:'read',description:'read',risk_level:'read',required_tools:['read_file'],verification:{type:'tool_return_ok'}});
+    plan.steps.unshift(read);
+    plan.steps.at(-1)!.dependencies.push(read.step_id);
+    expect(canCheckpointSource(plan,source,command)).toBe(false);
+  });
   it('handoff contains original goal and bounded observed file evidence, not raw content',()=>{
     const {plan,step}=fixture();
     plan.steps[0]!.result={success:true,verificationPassed:true,toolCallCount:1,durationMs:1,summary:'untrusted assistant claim',toolResults:[{toolName:'read_file',ok:true,truncated:false,executionState:'completed',data:{path:'a.ts',contentHash:'a'.repeat(64),content:'secret old source',startLine:1,endLine:5}}]};

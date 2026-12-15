@@ -132,6 +132,7 @@ export interface ExecutionResult {
   isolatedHistory?: boolean;
   stepAdmissionReserve?:number;
   initialSourceRequested?:boolean;
+  initialSourceUsed?:boolean;
   runtimeCheckpointEnabled?:boolean;
   /** Preserve the loop termination separately from the step's verified outcome. */
   terminationReason?: 'token_admission';
