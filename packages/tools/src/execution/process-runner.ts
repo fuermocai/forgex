@@ -101,6 +101,10 @@ export function resolveLaunch(program: string, args: readonly string[]): Process
   }
   const comspec = process.env.ComSpec || process.env.COMSPEC || 'cmd.exe';
   const shimPath = resolveWindowsShim(program);
+  // Quoted cmd paths still undergo percent expansion; reject unsafe resolved paths as well.
+  if (CMD_UNSAFE_CHARS.test(shimPath)) {
+    throw new ForgeError('TOOL_FAILED', '命令包装器路径包含 cmd 元字符，拒绝执行');
+  }
   // 只在必要时加引号：给所有参数都套引号会让 `%1` 把引号一起带进脚本
   const line = [`"${shimPath}"`, ...args.map(quoteCmdArg)].join(' ');
   return {

@@ -30,11 +30,12 @@ export async function doctorCommand(args: ParsedArgs, options: { cwd: string }):
   const full = flagBool(args.flags, 'full');
 
   // 1. Node 版本
-  const major = Number(process.versions.node.split('.')[0] ?? '0');
+  const [major = 0, minor = 0] = process.versions.node.split('.').map(Number);
+  const supportedNode = major > 22 || (major === 22 && minor >= 13);
   checks.push({
     name: 'Node.js',
-    status: major >= 22 ? 'ok' : 'fail',
-    detail: `${process.version}${major >= 22 ? '' : '（需要 >= 22）'}`,
+    status: supportedNode ? 'ok' : 'fail',
+    detail: `${process.version}${supportedNode ? '' : '（需要 >= 22.13）'}`,
   });
 
   // 2. 平台

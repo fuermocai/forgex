@@ -161,6 +161,6 @@ async function assertTextFile(absPath: string, size: number): Promise<void> {
 export function toWorkspaceRelative(root: string, absPath: string): string {
   // The guard returns canonical paths; normalize the existing root too (macOS /var, Windows 8.3 aliases).
   // This helper only formats an already-authorized path; it does not grant access.
-  const rel = relative(realpathSync(root), absPath);
+  const rel = relative(realpathSync.native(root), absPath);
   return rel === '' ? '.' : rel.split(sep).join('/');
 }

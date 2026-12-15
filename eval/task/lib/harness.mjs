@@ -9,7 +9,7 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, readdirSync, readFileSync, rmSync, writeFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { startFakeModel } from './fake-model.mjs';
@@ -115,8 +115,8 @@ function* readDirRecursive(dir) {
  */
 export async function runScenario(scenario, options = {}) {
   const started = Date.now();
-  const ws = mkdtempSync(join(tmpdir(), 'forgex-eval-'));
-  const art = mkdtempSync(join(tmpdir(), 'forgex-eval-art-'));
+  const ws = realpathSync.native(mkdtempSync(join(tmpdir(), 'forgex-eval-')));
+  const art = realpathSync.native(mkdtempSync(join(tmpdir(), 'forgex-eval-art-')));
   const checks = [];
   const base = {
     id: scenario.id,
@@ -188,6 +188,7 @@ export async function runScenario(scenario, options = {}) {
         totalTokens: nullableNumber(runSummary.total_tokens),
       };
     }
+    observed.stepFailures = ctx.db.steps.filter((step) => step.status === 'failed' || step.verification_passed === 0).map((step) => ({ stepId: step.step_id, status: step.status, verificationReason: step.verification_reason, failureReason: step.failure_reason }));
     observed.qualityGate = {
       stages: ctx.db.gates.length,
       passedStages: ctx.db.gates.filter((gate) => gate.passed === 1).length,

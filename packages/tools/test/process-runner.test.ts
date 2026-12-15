@@ -48,6 +48,12 @@ describe.runIf(isWindows)('Windows .cmd 包装器', () => {
     expect(result.stdout).toContain('got=[hello world]');
   });
 
+  it('拒绝包含 cmd 元字符的包装器路径', async () => {
+    const shim = join(dir, 'unsafe%PATH%.cmd');
+    await writeFile(shim, '@echo off\r\nexit /b 0\r\n', 'utf8');
+    await expect(runProcess({ program: shim, args: [], cwd: dir, timeoutMs: 15_000 })).rejects.toThrow(/元字符/);
+  });
+
   it('拒绝把 cmd 元字符当参数传入', async () => {
     await writeFile(join(dir, 'echo-args.cmd'), '@echo off\r\necho %1\r\n', 'utf8');
     await expect(
