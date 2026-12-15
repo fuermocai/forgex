@@ -200,6 +200,20 @@ Windows 首次配置可在 WSL 2 的 Ubuntu 发行版中运行 `sudo apt update 
 
 本表没有单独验证 Rust 执行器自身的超时、截断和进程树清理；这些能力由 Rust 侧实现与对应测试覆盖。
 
+### SSH 远端执行（`ssh_exec` / `ssh_read_file` / `ssh_write_file` / `ssh_edit_file` / `ssh_list_dir`）
+
+远端工作能力与只读诊断（`ssh_inspect`）是两条不同的边界：
+
+- **启用条件**：主机必须先在 `remoteHosts`（或桌面端 SSH 面板）里核对 Host Key 指纹，并配置 `remoteRoot`（远端绝对路径）。没有 `remoteRoot` 时只注册只读诊断。
+- **路径边界**：所有远端路径经 `resolveRemotePath` 解析，拒绝 `..` 与控制字符；结果必须落在 `remoteRoot` 内。写/改文件前后还会对父目录做 `realpath` 复核，防止通过软链接逃逸到目录外。
+- **命令结构**：`ssh_exec` 只接受 `program + args` 数组，每个参数单独做 POSIX 单引号转义，API 层不存在"传一条 shell 字符串"的入口；程序名不允许包含路径分隔符或 shell 元字符。
+- **不是程序沙箱**：`ssh_exec` 允许执行 `sh`、`python`、`node` 等解释器，因此仍可能间接运行任意命令；`remoteRoot` 只约束默认 cwd 与文件工具的路径，不限制远端进程自己能访问什么。真正的控制点是权限模式与审批，不要把这里的校验当成远端沙箱。
+- **硬性拒绝**：`HARD_DENIED_PROGRAMS`（mkfs、dd、shutdown、reboot、systemctl、iptables、reg 等）以及递归强制删除（`rm -r -f`、`-rf`、`--no-preserve-root`）在**所有权限模式**下都被拒绝，配置无法放开。
+- **审批**：不强制逐次审批，按既有 PolicyEngine 判定——`readonly` 拒绝写/执行，`standard` 默认只自动放行本地工作区内的 `write_file`、`edit_file` 和 `edit_file_hashline`，其他写入与命令执行默认需审批；配置 `requireApprovalForWrite: true` 可恢复普通文件编辑逐次审批，`requireApprovalForExecute: false` 可关闭标准模式的命令审批，`trusted` 写操作放行、执行按配置，`yolo` 放行。审批只决定"是否允许"，不限制远端进程能访问什么。
+- **没有本地 OS 沙箱**：远端命令在远端主机上以登录用户权限运行，本地 bubblewrap/Seatbelt/SRT 隔离不适用；`yolo` 模式下远端执行不会经过任何沙箱。需要强隔离时请使用受限的远端账户或容器。
+
+**远端项目模式（桌面端“作为项目打开”）**：把远端目录当项目打开时，本地只创建占位目录（`userData/remote-projects/`）承载会话与配置，运行时不再注册本地文件/命令/Git 工具，只保留 `ssh_*` 与 `web_search` / `github_query` / 记忆工具。项目路径由用户在 SSH 面板中浏览或输入选定，可以是任意绝对路径；**用户选定的这个目录就是该项目的授权边界**，远端工具只在它之内读写，主机默认的 `remoteRoot` 只作为选择器的默认值，`/` 不允许作为项目根。模型无法自行指定或扩大该边界。主机被删除或指纹不再受信任时，打开会话直接失败，不会静默降级为本地项目。任务模式与 Git 面板在远端项目下被禁用（二者依赖本地 worktree、确定性验证与质量门禁）。
+
 ### 尚未提供（不要当成已有）
 
 - 无 seccomp 系统调用过滤；无 cgroup CPU/内存/IO 配额（资源限制只是超时 + 输出截断）。

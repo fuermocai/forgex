@@ -15,6 +15,7 @@ interface GitPanelProps {
   projectPath: string | null;
   visible: boolean;
   suspended: boolean;
+  readOnly: boolean;
   api: DesktopApi;
 }
 
@@ -80,7 +81,7 @@ function DiffText({ text }: { text: string }) {
   </code></pre>;
 }
 
-export function GitPanel({ projectPath, visible, suspended, api }: GitPanelProps) {
+export function GitPanel({ projectPath, visible, suspended, readOnly, api }: GitPanelProps) {
   const [status, setStatus] = useState<GitStatusResult | null>(null);
   const [statusError, setStatusError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
@@ -117,7 +118,7 @@ export function GitPanel({ projectPath, visible, suspended, api }: GitPanelProps
     void api.getGitStatus().then((nextStatus) => {
       if (!active) return;
       setStatus(nextStatus);
-      setStatusError('');
+      setStatusError(nextStatus ? '' : '当前项目没有可读取的 Git 工作区。');
       setRefreshing(false);
     }, (reason: unknown) => {
       if (!active) return;
@@ -207,6 +208,7 @@ export function GitPanel({ projectPath, visible, suspended, api }: GitPanelProps
         </div>
         {refreshing && <span className="git-progress" role="status">正在读取 Git 状态…</span>}
         {mutating && <span className="git-progress" role="status">正在更新仓库…</span>}
+        {readOnly && <span className="git-progress" role="status">远端只读</span>}
         <button type="button" className="secondary-button" disabled={controlsLocked} onClick={() => {
           setActionError('');
           refresh();
@@ -241,7 +243,7 @@ export function GitPanel({ projectPath, visible, suspended, api }: GitPanelProps
                         <span className={id === 'conflicted' ? 'git-code git-conflict' : 'git-code'}>{code}</span>
                         <span className="git-file-path">{displayPath}</span>
                       </button>
-                      {id !== 'conflicted' && <button type="button" className="secondary-button git-file-action" disabled={controlsLocked}
+                      {!readOnly && id !== 'conflicted' && <button type="button" className="secondary-button git-file-action" disabled={controlsLocked}
                         aria-label={`${action} ${displayPath}`} onClick={() => void mutate(() => id === 'staged'
                           ? api.unstageGitFiles(actionPaths)
                           : api.stageGitFiles(actionPaths))}>{action}</button>}
@@ -267,26 +269,30 @@ export function GitPanel({ projectPath, visible, suspended, api }: GitPanelProps
             </> : <p className="git-feedback">{status.entries.length ? '选择文件查看差异。' : '没有可查看的差异。'}</p>}
           </section>
         </div>
-        <form className="git-commit" onSubmit={openConfirmation}>
-          <small>ForgeX 暂存、取消暂存及提交时均跳过仓库 Git 钩子。</small>
-          <label htmlFor="git-commit-message">提交说明 <span>（{stagedCount} 个已暂存文件）</span></label>
-          <div className="git-commit-input">
-            <textarea id="git-commit-message" rows={2} maxLength={4096} value={message} disabled={mutating} onChange={(event) => setMessage(event.target.value)} />
-            <button className="send-button" type="submit" disabled={!canCommit}>提交…</button>
-          </div>
-        </form>
-        <dialog ref={confirmation} onClose={() => setPending(null)} className="git-confirmation" aria-labelledby="git-confirmation-title" aria-describedby="git-confirmation-description">
-          <h2 id="git-confirmation-title">提交 {pending?.count} 个已暂存文件？</h2>
-          <div id="git-confirmation-description">
-            <p>提交目标：{pending?.snapshot.headRef?.replace(/^refs\/heads\//, '') ?? '分离的 HEAD'}</p>
-            <p>ForgeX 将跳过仓库的 Git 钩子。本次提交只包含已暂存的内容。</p>
-            <pre>{pending?.message}</pre>
-          </div>
-          <div className="setup-actions">
-            <button type="button" className="secondary-button" onClick={() => confirmation.current?.close()}>取消</button>
-            <button type="button" className="send-button" disabled={!canCommit} onClick={commit}>确认提交</button>
-          </div>
-        </dialog>
+        {readOnly
+          ? <p className="git-feedback">远端 Git 状态与差异为只读。暂存和提交请在远端工作区完成。</p>
+          : <>
+            <form className="git-commit" onSubmit={openConfirmation}>
+              <small>ForgeX 暂存、取消暂存及提交时均跳过仓库 Git 钩子。</small>
+              <label htmlFor="git-commit-message">提交说明 <span>（{stagedCount} 个已暂存文件）</span></label>
+              <div className="git-commit-input">
+                <textarea id="git-commit-message" rows={2} maxLength={4096} value={message} disabled={mutating} onChange={(event) => setMessage(event.target.value)} />
+                <button className="send-button" type="submit" disabled={!canCommit}>提交…</button>
+              </div>
+            </form>
+            <dialog ref={confirmation} onClose={() => setPending(null)} className="git-confirmation" aria-labelledby="git-confirmation-title" aria-describedby="git-confirmation-description">
+              <h2 id="git-confirmation-title">提交 {pending?.count} 个已暂存文件？</h2>
+              <div id="git-confirmation-description">
+                <p>提交目标：{pending?.snapshot.headRef?.replace(/^refs\/heads\//, '') ?? '分离的 HEAD'}</p>
+                <p>ForgeX 将跳过仓库的 Git 钩子。本次提交只包含已暂存的内容。</p>
+                <pre>{pending?.message}</pre>
+              </div>
+              <div className="setup-actions">
+                <button type="button" className="secondary-button" onClick={() => confirmation.current?.close()}>取消</button>
+                <button type="button" className="send-button" disabled={!canCommit} onClick={commit}>确认提交</button>
+              </div>
+            </dialog>
+          </>}
       </>}
     </section>
   );

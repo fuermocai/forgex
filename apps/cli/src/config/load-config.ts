@@ -84,6 +84,11 @@ const RemoteHostSchema = z.object({
   hostKeyFingerprint: z.string().min(16).max(128),
   aliases: z.array(z.string().min(1).max(253)).default([]),
   allowedPaths: z.array(z.string().min(1)).default([]),
+  /**
+   * 远端工作目录（绝对路径）。配置后 Agent 才获得该主机上的命令执行与
+   * 文件读写能力；留空则只开放只读诊断。不允许 . / .. 段（会进入远端 shell 与 SFTP）。
+   */
+  remoteRoot: z.string().min(1).max(4096).regex(/^\//).optional(),
 });
 
 const SecuritySchema = z.object({

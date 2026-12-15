@@ -8,6 +8,7 @@ export const IPC_CHANNELS = {
   setPermissionMode: 'forgex:set-permission-mode',
   recentProjects: 'forgex:recent-projects',
   selectProject: 'forgex:select-project',
+  openRemoteProject: 'forgex:open-remote-project',
   connectModel: 'forgex:connect-model',
   startSession: 'forgex:start-session',
   sendMessage: 'forgex:send-message',
@@ -40,13 +41,31 @@ export const IPC_CHANNELS = {
   trustSshHostKey: 'forgex:trust-ssh-host-key',
   testSshHost: 'forgex:test-ssh-host',
   runSshDiagnostic: 'forgex:run-ssh-diagnostic',
+  listRemoteDirectory: 'forgex:list-remote-directory',
   cancelSshOperation: 'forgex:cancel-ssh-operation',
   event: 'forgex:event',
 } as const;
 
+/**
+ * 远端项目绑定：把已授权 SSH 主机上的远端目录当作项目打开。
+ *
+ * 本地只用一个占位目录承载会话与配置（ForgeX 的会话库、审计都需要本地路径），
+ * 真正的代码读写全部经 ssh_* 工具在远端完成。`path` 是占位目录，不是远端路径。
+ */
+export interface RemoteProjectBinding {
+  /** ssh-hosts.json 中的主机 id；主机被删除或身份变化后需要重新打开项目 */
+  hostId: string;
+  /** 主机显示名，用于界面与提示词 */
+  hostName: string;
+  /** 该项目的远端根目录（绝对 POSIX 路径） */
+  remoteRoot: string;
+}
+
 export interface ProjectSelection {
   path: string;
   name: string;
+  /** 存在则该项目是远端项目 */
+  remote?: RemoteProjectBinding;
 }
 
 export interface SessionSummary {
@@ -270,6 +289,8 @@ export interface SshHostProfileInput {
   port: number;
   username: string;
   privateKeyPath: string;
+  /** 远端工作目录（绝对路径）；空字符串表示只开放只读诊断 */
+  remoteRoot: string;
 }
 
 export interface SshHostProfile extends SshHostProfileInput {
@@ -280,6 +301,14 @@ export interface SshHostProfile extends SshHostProfileInput {
 export interface SshHostOperation {
   id: string;
   operationId: string;
+}
+
+/** 远端目录浏览结果：只列子目录，供"作为项目打开"选择远端路径 */
+export interface RemoteDirectoryListing {
+  path: string;
+  /** 上一级目录；根目录为 null */
+  parent: string | null;
+  entries: Array<{ name: string; path: string }>;
 }
 
 export type RemoteDiagActionDto = RemoteDiagAction;
@@ -302,11 +331,15 @@ export interface DesktopApi {
   trustSshHostKey(input: { id: string; fingerprint: string }): Promise<SshHostProfile>;
   testSshHost(input: SshHostOperation): Promise<{ ok: true }>;
   runSshDiagnostic(input: SshHostOperation & { action: RemoteDiagActionDto }): Promise<SshDiagnosticResult>;
+  /** 列出远端某一层目录的子目录（只读，用于选择远端项目路径） */
+  listRemoteDirectory(input: SshHostOperation & { path: string }): Promise<RemoteDirectoryListing>;
   cancelSshOperation(operationId: string): Promise<void>;
   getAppState(): Promise<DesktopAppState>;
   setPermissionMode(mode: PermissionMode): Promise<PermissionMode>;
   getRecentProjects(): Promise<ProjectSelection[]>;
   selectProject(): Promise<ProjectSelection | null>;
+  /** 把已授权主机的远端目录作为项目打开并加入最近项目 */
+  openRemoteProject(input: { hostId: string; remoteRoot: string }): Promise<ProjectSelection>;
   connectModel(input: ConnectModelInput): Promise<ConnectModelResult>;
   startSession(input: { projectPath: string; sessionId?: string }): Promise<SessionSummary>;
   sendMessage(text: string): Promise<void>;
@@ -327,7 +360,7 @@ export interface DesktopApi {
   deleteSession(sessionId: string): Promise<void>;
   resolveApproval(input: { approvalId: string; decision: 'approve' | 'reject' }): Promise<void>;
   openExternal(url: string): Promise<void>;
-  getGitStatus(): Promise<GitStatusResult>;
+  getGitStatus(): Promise<GitStatusResult | null>;
   getGitDiff(input: { path: string; staged: boolean }): Promise<string>;
   stageGitFiles(paths: string[]): Promise<void>;
   unstageGitFiles(paths: string[]): Promise<void>;

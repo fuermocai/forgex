@@ -13,7 +13,7 @@ interface WorkbenchHomeProps {
   onModeChange(mode: 'task' | 'chat'): void;
   onSubmit(prompt: string, mode: 'task' | 'chat'): void;
   onChooseProject(): void;
-  onOpenTasks(): void;
+  onOpenTasks(runId?: string): void;
 }
 
 const statusLabels: Record<string, string> = {
@@ -22,6 +22,9 @@ const statusLabels: Record<string, string> = {
 };
 
 export function WorkbenchHome(props: WorkbenchHomeProps) {
+  const location = props.project
+    ? props.project.remote ? `${props.project.remote.hostName}:${props.project.remote.remoteRoot}` : props.project.path
+    : '';
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const prompt = props.prompt.trim();
@@ -32,7 +35,7 @@ export function WorkbenchHome(props: WorkbenchHomeProps) {
     <section className="home-view">
       <div className="home-intro">
         <div className="home-orbit"><Icon name="spark" /></div>
-        <h1>{props.project ? '下午好，今天想先推进什么？' : '从一个项目开始'}</h1>
+        <h1>{props.project ? '今天想先推进什么？' : '从一个项目开始'}</h1>
         <p>{props.project
           ? `在 ${props.project.name} 中描述目标，ForgeX 会先给出计划，再按步骤执行和验证。`
           : '选择本机项目文件夹，ForgeX 会在现有权限和沙箱设置下协助你工作。'}</p>
@@ -79,10 +82,10 @@ export function WorkbenchHome(props: WorkbenchHomeProps) {
 
       <div className="home-lower">
         <section className="home-card">
-          <div className="home-card-heading"><h2>最近任务</h2><button className="text-button" onClick={props.onOpenTasks}>查看全部</button></div>
+          <div className="home-card-heading"><h2>最近任务</h2><button className="text-button" onClick={() => props.onOpenTasks()}>查看全部</button></div>
           {props.taskRuns.length === 0
             ? <div className="home-empty-task"><Icon name="clock" /><span>当前项目还没有任务记录</span></div>
-            : props.taskRuns.slice(0, 3).map((run) => <button className="recent-task-row" key={run.runId} onClick={props.onOpenTasks} title={run.runId}>
+            : props.taskRuns.slice(0, 3).map((run) => <button className="recent-task-row" key={run.runId} onClick={() => props.onOpenTasks(run.runId)} title={run.runId}>
               <span className={`recent-task-mark ${run.status}`}>{run.status === 'completed' ? <Icon name="check" /> : <Icon name="spark" />}</span>
               <span className="recent-task-copy"><strong>{run.prompt || run.runId}</strong><small>{new Date(run.updatedAt).toLocaleString()}</small></span>
               <span className={`recent-tag ${run.status}`}>{statusLabels[run.status] ?? run.status}</span>
@@ -91,8 +94,8 @@ export function WorkbenchHome(props: WorkbenchHomeProps) {
         <section className="home-card project-card">
           <div className="home-card-heading"><h2>当前项目</h2>{props.project && <span className="project-ready"><i />已连接</span>}</div>
           {props.project
-            ? <><div className="project-summary"><span className="summary-folder"><Icon name="folder" /></span><span><strong>{props.project.name}</strong><small title={props.project.path}>{props.project.path}</small></span></div>
-              <div className="summary-stats"><span><strong>{props.taskRuns.length}</strong> 个任务</span><span><strong>本地</strong> 工作区</span></div></>
+            ? <><div className="project-summary"><span className="summary-folder"><Icon name="folder" /></span><span><strong>{props.project.name}</strong><small title={location}>{location}</small></span></div>
+              <div className="summary-stats"><span><strong>{props.taskRuns.length}</strong> 个任务</span><span><strong>{props.project.remote ? '远端 SSH' : '本地'}</strong> 工作区</span></div></>
             : <p className="project-empty-copy">选择项目后可开始对话、创建任务并查看 Git 变更。</p>}
         </section>
       </div>

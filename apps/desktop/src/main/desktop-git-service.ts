@@ -541,7 +541,15 @@ async function inspectFilePath(root: string, path: string, git: GitCommand, head
 }
 
 async function readStatus(git: GitCommand, root: string): Promise<GitStatusResult> {
-  const records = (await git(['status', '--porcelain=v1', '-z', '--branch', '--untracked-files=all'])).split('\0');
+  return parseGitStatusOutput(
+    await git(['status', '--porcelain=v1', '-z', '--branch', '--untracked-files=all']),
+    root,
+  );
+}
+
+/** Parse Git's NUL-delimited porcelain v1 status, including renamed paths. */
+export function parseGitStatusOutput(output: string, root: string): GitStatusResult {
+  const records = output.split('\0');
   const header = records.shift();
   if (!header?.startsWith('## ') || records.pop() !== '') {
     throw new Error('无法解析 Git 仓库状态');

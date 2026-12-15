@@ -7,8 +7,8 @@
   --ui-selected: #edf1ff;
   --ui-ink: #1c2639;
   --ui-ink-soft: #455168;
-  --ui-muted: #7f8a9d;
-  --ui-quiet: #a8b0bd;
+  --ui-muted: #5c6b80;
+  --ui-quiet: #627187;
   --ui-line: #e9ecf2;
   --ui-line-strong: #dfe4ec;
   --ui-blue: #315be7;
@@ -503,4 +503,113 @@ kbd { padding: 2px 5px; border: 1px solid var(--ui-line); border-radius: 5px; co
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
+
+/* Desktop readability: keep supporting information legible at normal Windows scaling. */
+@media (min-width: 651px) {
+  .redesigned-app-shell .sidebar-brand-note { font-size: 10px; }
+  .redesigned-app-shell .new-task-button { min-height: 42px; font-size: 13px; }
+  .redesigned-app-shell .search-box { min-height: 38px; }
+  .redesigned-app-shell .search-box input { font-size: 12px; }
+  .redesigned-app-shell .search-box kbd,
+  .redesigned-app-shell .nav-count,
+  .redesigned-app-shell .change-count { font-size: 10px; }
+  .redesigned-app-shell .nav-section-label,
+  .redesigned-app-shell .session-heading { font-size: 11px; }
+  .redesigned-app-shell .nav-item { min-height: 39px; font-size: 13px; }
+  .redesigned-app-shell .small-icon-button { width: 30px; height: 30px; }
+  .redesigned-app-shell .project-switcher { min-height: 48px; }
+  .redesigned-app-shell .project-label strong,
+  .redesigned-app-shell .connection-card strong { font-size: 12px; }
+  .redesigned-app-shell .project-label small,
+  .redesigned-app-shell .connection-card small,
+  .redesigned-app-shell .profile-row small { font-size: 10px; }
+  .redesigned-app-shell .session-row { min-height: 48px; }
+  .redesigned-app-shell .session-open .list-row-label { font-size: 12px; }
+  .redesigned-app-shell .session-actions button { min-height: 27px; font-size: 10px; }
+  .redesigned-app-shell .sidebar-empty { font-size: 11px; }
+  .redesigned-app-shell .profile-row strong { font-size: 11px; }
+  .redesigned-app-shell .profile-version { font-size: 9px; }
+
+  .redesigned-app-shell .breadcrumbs { font-size: 11px; }
+  .redesigned-app-shell .permission-pill { min-height: 34px; font-size: 12px; }
+  .redesigned-app-shell .permission-menu-heading { font-size: 11px; }
+  .redesigned-app-shell .permission-option-copy strong { font-size: 12px; }
+  .redesigned-app-shell .permission-option-copy small { font-size: 10px; }
+  .redesigned-app-shell .permission-menu-note { font-size: 9px; }
+  .redesigned-app-shell .topbar .settings-button { min-height: 32px; font-size: 10px; }
+  .redesigned-app-shell .icon-button { width: 36px; height: 36px; }
+
+  .redesigned-app-shell .conversation-title h1 { font-size: 15px; }
+  .redesigned-app-shell .conversation-title p,
+  .redesigned-app-shell .message-author { font-size: 11px; }
+  .redesigned-app-shell .chat-empty p,
+  .redesigned-app-shell .home-intro > p { font-size: 13px; }
+  .redesigned-app-shell .message-avatar { font-size: 10px; }
+  .redesigned-app-shell .user-bubble,
+  .redesigned-app-shell .assistant-copy { font-size: 13px; }
+  .redesigned-app-shell .activity-heading strong { font-size: 11px; }
+  .redesigned-app-shell .activity-live,
+  .redesigned-app-shell .tool-activity > span:last-child { font-size: 10px; }
+  .redesigned-app-shell .tool-activity { font-size: 11px; }
+  .redesigned-app-shell .composer textarea { font-size: 13px; }
+  .redesigned-app-shell .composer-footer { font-size: 10px; }
+  .redesigned-app-shell .composer-mode-label,
+  .redesigned-app-shell .home-project-context,
+  .redesigned-app-shell .enter-hint { font-size: 10px; }
+  .redesigned-app-shell .mode-option { min-height: 28px; font-size: 10px; }
+  .redesigned-app-shell .send-button,
+  .redesigned-app-shell .cancel-button { min-height: 34px; font-size: 11px; }
+  .redesigned-app-shell .chat-notice,
+  .redesigned-app-shell .banner-error { font-size: 10px; }
+
+  .redesigned-app-shell .details-eyebrow,
+  .redesigned-app-shell .context-meta,
+  .redesigned-app-shell .detail-meta { font-size: 10px; }
+  .redesigned-app-shell .details-header h2 { font-size: 13px; }
+  .redesigned-app-shell .context-line strong { font-size: 11px; }
+  .redesigned-app-shell .context-line small,
+  .redesigned-app-shell .context-meta strong,
+  .redesigned-app-shell .detail-meta strong { font-size: 10px; }
+  .redesigned-app-shell .section-heading h3 { font-size: 11px; }
+  .redesigned-app-shell .text-button,
+  .redesigned-app-shell .file-count,
+  .redesigned-app-shell .task-phase-copy,
+  .redesigned-app-shell .details-empty { font-size: 10px; }
+  .redesigned-app-shell .mini-step,
+  .redesigned-app-shell .details-task-row > span:nth-child(2) { font-size: 10px; }
+  .redesigned-app-shell .details-task-row { min-height: 32px; }
+  .redesigned-app-shell .details-task-row small,
+  .redesigned-app-shell .details-tool-row small { font-size: 9px; }
+  .redesigned-app-shell .details-tool-row span { font-size: 9px; }
+  .redesigned-app-shell .file-type,
+  .redesigned-app-shell .git-file-state { font-size: 8px; }
+  .redesigned-app-shell .file-name { font-size: 9px; }
+  .redesigned-app-shell .isolation-note { font-size: 9px; }
+
+  .redesigned-app-shell .home-intro h1 { font-size: 27px; }
+  .redesigned-app-shell .home-select-project { min-height: 40px; font-size: 12px; }
+  .redesigned-app-shell .suggestion-chip { min-height: 34px; font-size: 11px; }
+  .redesigned-app-shell .home-card h2 { font-size: 12px; }
+  .redesigned-app-shell .home-empty-task,
+  .redesigned-app-shell .project-empty-copy { font-size: 11px; }
+  .redesigned-app-shell .recent-task-copy strong { font-size: 10px; }
+  .redesigned-app-shell .recent-task-copy small { font-size: 9px; }
+  .redesigned-app-shell .recent-tag { font-size: 8px; }
+  .redesigned-app-shell .project-summary strong { font-size: 11px; }
+  .redesigned-app-shell .project-summary small { font-size: 9px; }
+  .redesigned-app-shell .summary-stats { font-size: 9px; }
+
+  .task-workspace .task-kicker,
+  .task-workspace .task-options > label:not(.task-check),
+  .task-workspace .task-check,
+  .task-workspace .task-submit-row { font-size: 11px; }
+  .task-workspace .task-create h1 { font-size: 21px; }
+  .task-workspace .task-create textarea { font-size: 13px; }
+  .task-workspace .task-options select { min-height: 34px; font-size: 11px; }
+  .task-workspace .task-history-heading .secondary-button { min-height: 32px; font-size: 10px; }
+  .task-workspace .task-run-row { min-height: 88px; padding: 11px; }
+  .task-workspace .task-run-row strong { font-size: 11px; }
+  .task-workspace .task-run-row small { font-size: 10px; }
+  .task-workspace .task-status { font-size: 10px; }
 }

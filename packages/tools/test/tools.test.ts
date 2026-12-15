@@ -102,6 +102,49 @@ describe('ToolRegistry', () => {
     }
   });
 
+  it('SSH 主机未配置时不注册，配置后注册并把主机写进工具描述', () => {
+    expect(new ToolRegistry(createBuiltinTools()).names()).not.toContain('ssh_inspect');
+
+    const registry = new ToolRegistry(createBuiltinTools({
+      remoteHosts: [{
+        host: '10.0.0.5',
+        port: 2222,
+        username: 'root',
+        privateKeyPath: '/keys/id_ed25519',
+        hostKeyFingerprint: 'SHA256:0123456789abcdef',
+        aliases: ['生产服务器'],
+      }],
+    }));
+    expect(registry.names()).toContain('ssh_inspect');
+    const spec = registry.specs().find((item) => item.function.name === 'ssh_inspect');
+    expect(spec?.function.description).toContain('生产服务器 = 10.0.0.5:2222（root）');
+  });
+
+  it('远端工作工具只在配置了 remoteRoot 的主机上注册', () => {
+    const inspectOnly = new ToolRegistry(createBuiltinTools({
+      remoteHosts: [{
+        host: '10.0.0.5', username: 'root', privateKeyPath: '/keys/id_ed25519',
+        hostKeyFingerprint: 'SHA256:0123456789abcdef',
+      }],
+    }));
+    expect(inspectOnly.names()).toContain('ssh_inspect');
+    for (const name of ['ssh_exec', 'ssh_read_file', 'ssh_list_dir', 'ssh_write_file', 'ssh_edit_file']) {
+      expect(inspectOnly.names()).not.toContain(name);
+    }
+
+    const withRoot = new ToolRegistry(createBuiltinTools({
+      remoteHosts: [{
+        host: '10.0.0.5', username: 'root', privateKeyPath: '/keys/id_ed25519',
+        hostKeyFingerprint: 'SHA256:0123456789abcdef', remoteRoot: '/srv/app',
+      }],
+    }));
+    expect(withRoot.names()).toEqual(expect.arrayContaining([
+      'ssh_inspect', 'ssh_exec', 'ssh_read_file', 'ssh_list_dir', 'ssh_write_file', 'ssh_edit_file',
+    ]));
+    expect(withRoot.require('ssh_exec').riskLevel).toBe('execute');
+    expect(withRoot.require('ssh_write_file').riskLevel).toBe('write');
+  });
+
   it('拒绝重复注册与非法名称', () => {
     const registry = new ToolRegistry();
     const tool = createReadFileTool();

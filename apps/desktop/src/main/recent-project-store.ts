@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { mkdirSync } from 'node:fs';
-import type { ProjectSelection } from '../shared/desktop-api.js';
+import type { ProjectSelection, RemoteProjectBinding } from '../shared/desktop-api.js';
 
 const MAX_RECENT_PROJECTS = 10;
 
@@ -34,5 +34,17 @@ export class RecentProjectStore {
 function isProjectSelection(value: unknown): value is ProjectSelection {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const item = value as Record<string, unknown>;
-  return typeof item.path === 'string' && typeof item.name === 'string';
+  if (typeof item.path !== 'string' || typeof item.name !== 'string') return false;
+  // 旧数据没有 remote 字段，缺省即为本地项目，保持兼容
+  if (item.remote === undefined) return true;
+  return isRemoteProjectBinding(item.remote);
+}
+
+function isRemoteProjectBinding(value: unknown): value is RemoteProjectBinding {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const binding = value as Record<string, unknown>;
+  return typeof binding.hostId === 'string' && /^[\w-]{1,100}$/.test(binding.hostId)
+    && typeof binding.hostName === 'string' && binding.hostName.length > 0 && binding.hostName.length <= 120
+    && typeof binding.remoteRoot === 'string' && binding.remoteRoot.startsWith('/') && binding.remoteRoot.length <= 4096
+    && !binding.remoteRoot.split('/').some((segment) => segment === '.' || segment === '..');
 }

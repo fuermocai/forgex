@@ -42,6 +42,17 @@ Previews show up to 40 lines per file. Long lines are shortened and common crede
 - The project sidebar supports creating, renaming, and deleting sessions. Deletion hides the session from normal history while retaining its append-only event records; the active session cannot be deleted while a task is running.
 - Task runs share the project's configured session event store and task budget with the CLI. Worktree runs remain separate from the selected project's ordinary chat workspace and must be reviewed or cleaned explicitly.
 
+## Remote projects (SSH)
+
+A saved SSH host with a trusted host-key fingerprint can be opened as a project. In the **SSH 主机** panel, pick the remote directory — either browse it starting from `/` (**从根目录开始**) or type any absolute path — then choose **作为项目打开**. The chosen directory becomes the project root and appears in the sidebar and recent projects as `host-name:/remote/path`.
+
+- The local side only holds a placeholder directory under `userData/remote-projects/`; sessions, audit events and configuration keep using local paths.
+- The runtime for a remote project registers only the `ssh_*` tools plus web search, GitHub and memory. Local file, command and Git tools are not registered, so the model cannot read the placeholder directory or produce local side effects.
+- The directory you select is the project's authorization boundary: only that directory (and its subtree) is reachable through the remote tools. The host's configured remote working directory is just the default suggestion for the picker; choosing a path outside it does not widen that host's default scope for other sessions, and `/` itself cannot be opened as a project root.
+- A deleted host or a no-longer-trusted fingerprint makes opening fail instead of silently falling back to a local project.
+- Git changes and Tasks are disabled for remote projects: both depend on a local worktree, deterministic verification and the local quality gate. Ask the Agent to run `git` through `ssh_exec` instead.
+- Remote commands run as the SSH login user on the remote host and are not covered by the local OS sandbox. Host fingerprint checks, workspace policy and approvals apply exactly as for local projects; destructive programs and recursive forced deletes stay hard-denied in every permission mode.
+
 ## Security and platform limits
 
 The renderer has Node integration disabled, context isolation and Chromium sandbox enabled, and a small allow-listed IPC API. The main process validates IPC senders and payloads. Agent permissions and OS sandbox support are still determined by the selected project's ForgeX configuration and the current platform provider; the desktop shell does not add a new OS sandbox.

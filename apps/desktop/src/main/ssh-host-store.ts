@@ -20,10 +20,29 @@ export function sshFingerprint(value: unknown): string {
   return value;
 }
 
-const profileFields = ['name', 'host', 'port', 'username', 'privateKeyPath'];
+const profileFields = ['name', 'host', 'port', 'username', 'privateKeyPath', 'remoteRoot'];
 const printable = /^[^\x00-\x1f\x7f]+$/;
 
-function parseFields({ name, host, port, username, privateKeyPath }: Record<string, unknown>): SshHostProfileInput {
+/**
+ * 远端工作目录：空字符串表示未配置（只开放只读诊断）。
+ * 配置时必须是绝对 POSIX 路径，且不允许 . / .. 段——这些路径最终会进入
+ * 远端 shell 命令与 SFTP 调用，格式不合法的一律拒绝。
+ */
+function parseRemoteRoot(value: unknown): string {
+  if (value === undefined || value === null) return '';
+  if (typeof value !== 'string' || value.length > 4096) throw new Error('远端工作目录无效');
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return '';
+  if (!printable.test(trimmed) || !trimmed.startsWith('/')) {
+    throw new Error('远端工作目录必须是绝对路径，例如 /srv/app');
+  }
+  if (trimmed.split('/').some((segment) => segment === '.' || segment === '..')) {
+    throw new Error('远端工作目录不允许包含 . 或 .. 段');
+  }
+  return trimmed;
+}
+
+function parseFields({ name, host, port, username, privateKeyPath, remoteRoot }: Record<string, unknown>): SshHostProfileInput {
   if (typeof name !== 'string' || !name.trim() || name.length > 120 || !printable.test(name)) throw new Error('请输入有效的主机显示名称');
   if (typeof host !== 'string' || !host || host.length > 253 || (!isIP(host)
     && (/^[\d.]+$/.test(host) || !host.replace(/\.$/, '').split('.').every(
@@ -35,7 +54,7 @@ function parseFields({ name, host, port, username, privateKeyPath }: Record<stri
     || privateKeyPath.length > 4096 || (process.platform === 'win32' && !/^[A-Z]:[\\/][^:*?"<>|]+$/i.test(privateKeyPath))) {
     throw new Error('请输入本机私钥文件的绝对路径');
   }
-  return { name: name.trim(), host, port, username, privateKeyPath };
+  return { name: name.trim(), host, port, username, privateKeyPath, remoteRoot: parseRemoteRoot(remoteRoot) };
 }
 
 export function parseSshHostInput(value: unknown): SshHostProfileInput & { id?: string } {

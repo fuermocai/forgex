@@ -211,3 +211,67 @@ export interface SshExecSpec {
   action: RemoteDiagAction;
   options?: SshConnectOptions;
 }
+
+/* ------------------------------------------------------------------ */
+/* 远端工作能力（命令执行 / 文件读写）                                      */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 结构化远端程序调用：program + args，绝不接受整条 shell 命令。
+ * `cwd` 必须已由 ssh-remote.ts 解析并校验在远端工作目录内。
+ */
+export interface RemoteProgramSpec {
+  program: string;
+  args: readonly string[];
+  cwd: string;
+  /** 单条命令超时（毫秒），默认 120s，上限由调用方策略决定 */
+  timeoutMs?: number;
+  /** stdout/stderr 各自的字节上限，默认 256KB */
+  maxOutputBytes?: number;
+}
+
+/** 远端路径元信息（SFTP stat 结果的精简视图） */
+export interface RemotePathStat {
+  path: string;
+  size: number;
+  mode: number;
+  isDirectory: boolean;
+  /** 修改时间（毫秒）；远端未提供时为 null */
+  modifiedMs: number | null;
+}
+
+export interface RemoteReadOptions {
+  /** 起始行号（1 起） */
+  startLine?: number;
+  /** 最多读取的行数 */
+  limit?: number;
+  /** 最多读取的字节数，超过即截断 */
+  maxBytes?: number;
+}
+
+export interface RemoteReadResult {
+  text: string;
+  startLine: number;
+  endLine: number;
+  /** 完整读完时给出总行数；中途截断时为 null */
+  totalLines: number | null;
+  sizeBytes: number;
+  truncated: boolean;
+}
+
+/**
+ * 一条已建立的远端文件会话（SFTP）。
+ *
+ * 写/编辑文件需要 stat、realpath、写入多步，复用同一条连接可以避免反复握手；
+ * 路径校验仍由调用方（ssh-remote.ts）在进入会话前完成。
+ */
+export interface RemoteFileSession {
+  /** 读取路径属性；不存在返回 null */
+  stat(path: string): Promise<RemotePathStat | null>;
+  /** 解析真实路径（展开软链接），用于越界复核 */
+  realpath(path: string): Promise<string>;
+  listDir(path: string): Promise<RemotePathStat[]>;
+  /** 按行读取文本；超过 limit/maxBytes 截断 */
+  readText(path: string, options?: RemoteReadOptions): Promise<RemoteReadResult>;
+  writeText(path: string, content: string): Promise<{ bytes: number }>;
+}

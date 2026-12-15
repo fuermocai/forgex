@@ -1,9 +1,21 @@
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
-import ssh2, { type Client, type ConnectConfig } from 'ssh2';
+import { Readable } from 'node:stream';
+import { StringDecoder } from 'node:string_decoder';
+import ssh2, { type Client, type ConnectConfig, type SFTPWrapper } from 'ssh2';
 import { ForgeError, type JsonValue } from '@forgex/shared';
 import type { GuardedSpec } from './ssh-guard.js';
-import type { SshExecuteResult, SshExecSpec, SshHostConfig } from './types.js';
+import { buildRemoteCommand } from './ssh-remote.js';
+import type {
+  RemoteFileSession,
+  RemotePathStat,
+  RemoteProgramSpec,
+  RemoteReadOptions,
+  RemoteReadResult,
+  SshExecuteResult,
+  SshExecSpec,
+  SshHostConfig,
+} from './types.js';
 
 const CONNECT_TIMEOUT_MS = 10_000;
 type Endpoint = Pick<SshHostConfig, 'host' | 'port' | 'username'>;
@@ -127,8 +139,52 @@ export class SshClient {
 
   async execute(spec: SshExecSpec, guard: GuardedSpec, signal?: AbortSignal): Promise<SshExecuteResult> {
     const { host, command } = guard;
+    const result = await this.runChannel(
+      host,
+      command.shellCommand,
+      { timeoutMs: Math.min(command.timeoutMs, 30_000), maxOutputBytes: Math.min(command.maxOutputBytes, 256 * 1024) },
+      signal,
+    );
+    return {
+      ...result,
+      action: command.action,
+      input: spec.action as unknown as JsonValue,
+    };
+  }
+
+  /**
+   * 执行结构化远端程序（program + args）。
+   *
+   * 命令字符串由 buildRemoteCommand 生成：每个参数单独单引号转义，
+   * 这里不做任何二次拼接，也不接受调用方传入的整条命令。
+   */
+  async execProgram(host: SshHostConfig, spec: RemoteProgramSpec, signal?: AbortSignal): Promise<SshExecuteResult> {
+    const command = buildRemoteCommand(spec.program, spec.args, spec.cwd);
+    const result = await this.runChannel(
+      host,
+      command,
+      {
+        timeoutMs: Math.min(spec.timeoutMs ?? 120_000, 120_000),
+        maxOutputBytes: Math.min(spec.maxOutputBytes ?? 256 * 1024, 256 * 1024),
+      },
+      signal,
+    );
+    return {
+      ...result,
+      action: `exec:${spec.program}`,
+      input: { program: spec.program, args: [...spec.args], cwd: spec.cwd } as unknown as JsonValue,
+    };
+  }
+
+  /** 执行一条已经构造好的远端命令，收集 stdout/stderr 并按上限截断 */
+  private async runChannel(
+    host: SshHostConfig,
+    shellCommand: string,
+    limits: { timeoutMs: number; maxOutputBytes: number },
+    signal?: AbortSignal,
+  ): Promise<Omit<SshExecuteResult, 'action' | 'input'>> {
     const started = Date.now();
-    const limit = Math.min(command.maxOutputBytes, 256 * 1024);
+    const limit = limits.maxOutputBytes;
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     let stdoutBytes = 0;
@@ -141,8 +197,8 @@ export class SshClient {
     try {
       exitCode = await withClient<number | null>(signal, (client, resolve, reject) => {
         client.once('ready', () => {
-          timer = setTimeout(() => { timedOut = true; resolve(null); }, Math.min(command.timeoutMs, 30_000));
-          client.exec(command.shellCommand, (err, channel) => {
+          timer = setTimeout(() => { timedOut = true; resolve(null); }, limits.timeoutMs);
+          client.exec(shellCommand, (err, channel) => {
             if (err) { reject(new ForgeError('SSH_EXEC_FAILED', '无法启动远程诊断')); return; }
             channel.on('error', () => reject(new ForgeError('SSH_EXEC_FAILED', '远程诊断通道失败')));
             channel.once('close', (code: number | undefined) => resolve(code ?? null));
@@ -160,7 +216,7 @@ export class SshClient {
             });
           });
         });
-        void authenticate(client, host, reject, signal, spec.options?.connectTimeoutMs).catch(reject);
+        void authenticate(client, host, reject, signal).catch(reject);
       });
     } catch (err) {
       if (!signal?.aborted) throw err;
@@ -170,8 +226,188 @@ export class SshClient {
     }
     return {
       exitCode, stdout: Buffer.concat(stdout).toString(), stderr: Buffer.concat(stderr).toString(),
-      truncated, timedOut, durationMs: Date.now() - started, action: command.action,
-      input: spec.action as unknown as JsonValue, ...(connectionError ? { connectionError } : {}),
+      truncated, timedOut, durationMs: Date.now() - started,
+      ...(connectionError ? { connectionError } : {}),
     };
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* SFTP：远端文件读写（不做 shell 拼接，路径由调用方先行校验）           */
+  /* ---------------------------------------------------------------- */
+
+  /**
+   * 在一条 SFTP 通道内执行多次文件操作。
+   *
+   * 写文件/改文件需要 stat + realpath + 写入多步，复用同一连接避免反复握手；
+   * 会话内的路径仍需调用方先用 ssh-remote.ts 的守卫校验。
+   */
+  async withFileSession<T>(
+    host: SshHostConfig,
+    signal: AbortSignal | undefined,
+    run: (session: RemoteFileSession) => Promise<T>,
+  ): Promise<T> {
+    return this.withSftp(host, signal, (sftp) => run(new SftpFileSession(sftp)));
+  }
+
+  /** 打开一条 SFTP 通道执行回调，结束后关闭会话 */
+  private async withSftp<T>(
+    host: SshHostConfig,
+    signal: AbortSignal | undefined,
+    run: (sftp: SFTPWrapper) => Promise<T>,
+  ): Promise<T> {
+    return withClient<T>(signal, (client, resolve, reject) => {
+      client.once('ready', () => {
+        client.sftp((err, sftp) => {
+          if (err) {
+            reject(new ForgeError('SSH_SFTP_FAILED', '远端未启用 SFTP 子系统'));
+            return;
+          }
+          run(sftp).then(
+            (value) => { sftp.end(); resolve(value); },
+            (error: Error) => { sftp.end(); reject(error); },
+          );
+        });
+      });
+      void authenticate(client, host, reject, signal).catch(reject);
+    });
+  }
+}
+
+/** SFTP 会话实现：所有方法都对错误做固定文案封装，避免把远端输出带进错误信息 */
+export class SftpFileSession implements RemoteFileSession {
+  constructor(private readonly sftp: SFTPWrapper) {}
+
+  stat(path: string): Promise<RemotePathStat | null> {
+    return new Promise((resolve, reject) => {
+      this.sftp.stat(path, (err, stats) => {
+        if (err) {
+          // SFTP_STATUS_CODE.NO_SUCH_FILE = 2；不存在按"没有该路径"返回，其余按失败上报
+          if ((err as { code?: number }).code === 2) { resolve(null); return; }
+          reject(new ForgeError('SSH_SFTP_FAILED', `无法读取远端路径属性（${path}）`));
+          return;
+        }
+        resolve({
+          path,
+          size: stats.size,
+          mode: stats.mode,
+          isDirectory: stats.isDirectory(),
+          modifiedMs: typeof stats.mtime === 'number' ? stats.mtime * 1000 : null,
+        });
+      });
+    });
+  }
+
+  realpath(path: string): Promise<string> {
+    return new Promise((resolve, reject) => {
+      this.sftp.realpath(path, (err, resolved) => {
+        if (err || typeof resolved !== 'string') {
+          reject(new ForgeError('SSH_PATH_INVALID', `远端路径无法解析（${path}）`));
+          return;
+        }
+        resolve(resolved);
+      });
+    });
+  }
+
+  listDir(path: string): Promise<RemotePathStat[]> {
+    return new Promise((resolve, reject) => {
+      this.sftp.readdir(path, (err, entries) => {
+        if (err) {
+          reject(new ForgeError('SSH_SFTP_FAILED', `无法列出远端目录（${path}）`));
+          return;
+        }
+        resolve(entries
+          .filter((entry) => entry.filename !== '.' && entry.filename !== '..')
+          .map((entry) => ({
+            path: path === '/' ? `/${entry.filename}` : `${path}/${entry.filename}`,
+            size: entry.attrs.size,
+            mode: entry.attrs.mode,
+            isDirectory: entry.attrs.isDirectory(),
+            modifiedMs: typeof entry.attrs.mtime === 'number' ? entry.attrs.mtime * 1000 : null,
+          })));
+      });
+    });
+  }
+
+  /**
+   * 按行读取；超过 limit/maxBytes 时中断流并标记截断。
+   * 中途截断时无法得知总行数，返回 totalLines=null。
+   */
+  async readText(path: string, options: RemoteReadOptions = {}): Promise<RemoteReadResult> {
+    const startLine = Math.max(1, options.startLine ?? 1);
+    const limit = Math.max(1, options.limit ?? 400);
+    const maxBytes = Math.max(1024, options.maxBytes ?? 128 * 1024);
+    const stat = await this.stat(path);
+    if (!stat) throw new ForgeError('SSH_PATH_MISSING', `远端文件不存在（${path}）`);
+    if (stat.isDirectory) throw new ForgeError('SSH_PATH_INVALID', `远端路径是目录，不是文件（${path}）`);
+
+    const stream = this.sftp.createReadStream(path) as unknown as Readable;
+    const decoder = new StringDecoder('utf8');
+    return new Promise((resolve, reject) => {
+      const selected: string[] = [];
+      let pending = '';
+      let consumedLines = 0;
+      let bytes = 0;
+      let truncated = false;
+      let settled = false;
+
+      const finish = (total: number | null): void => {
+        if (settled) return;
+        settled = true;
+        stream.destroy();
+        resolve({
+          text: selected.join('\n'),
+          startLine,
+          endLine: startLine + Math.max(0, selected.length - 1),
+          totalLines: total,
+          sizeBytes: stat.size,
+          truncated,
+        });
+      };
+
+      stream.on('data', (chunk: Buffer) => {
+        bytes += chunk.length;
+        pending += decoder.write(chunk);
+        const parts = pending.split('\n');
+        pending = parts.pop() ?? '';
+        for (const raw of parts) {
+          consumedLines += 1;
+          if (consumedLines >= startLine && selected.length < limit) {
+            selected.push(raw.replace(/\r$/, ''));
+          }
+        }
+        if (selected.length >= limit || bytes >= maxBytes) {
+          truncated = true;
+          finish(null);
+        }
+      });
+      stream.on('error', () => {
+        if (settled) return;
+        settled = true;
+        reject(new ForgeError('SSH_SFTP_FAILED', `读取远端文件失败（${path}）`));
+      });
+      stream.on('end', () => {
+        if (settled) return;
+        const tail = pending + decoder.end();
+        if (tail.length > 0) {
+          consumedLines += 1;
+          if (consumedLines >= startLine && selected.length < limit) selected.push(tail.replace(/\r$/, ''));
+        }
+        finish(selected.length < limit ? consumedLines : null);
+      });
+    });
+  }
+
+  writeText(path: string, content: string): Promise<{ bytes: number }> {
+    const data = Buffer.from(content, 'utf8');
+    return new Promise((resolve, reject) => {
+      this.sftp.writeFile(path, data, { encoding: 'utf8', mode: 0o644 }, (err) => {
+        if (err) {
+          reject(new ForgeError('SSH_SFTP_FAILED', `写入远端文件失败（${path}）`));
+          return;
+        }
+        resolve({ bytes: data.byteLength });
+      });
+    });
   }
 }

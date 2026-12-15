@@ -40,6 +40,13 @@ export type ErrorCode =
   | 'SSH_CONNECTION_FAILED'
   | 'SSH_AUTH_FAILED'
   | 'SSH_EXEC_FAILED'
+  /* SSH 远端工作能力（命令执行 / 文件读写） */
+  | 'SSH_ROOT_INVALID'
+  | 'SSH_PROGRAM_INVALID'
+  | 'SSH_PROGRAM_DENIED'
+  | 'SSH_ARG_DENIED'
+  | 'SSH_PATH_MISSING'
+  | 'SSH_SFTP_FAILED'
   /* Skills */
   | 'SKILL_LOAD_FAILED'
   | 'SKILL_VALIDATION_FAILED'

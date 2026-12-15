@@ -19,6 +19,14 @@ import { createInspectMemoryTool } from './system/inspect-memory.js';
 import { createReadLogsTool } from './system/read-logs.js';
 import { createRunCommandTool, type RunCommandToolOptions } from './execution/run-command.js';
 import { createSshInspectTool } from './system/ssh-inspect.js';
+import {
+  createSshEditFileTool,
+  createSshExecTool,
+  createSshListDirTool,
+  createSshReadFileTool,
+  createSshWriteFileTool,
+} from './system/ssh-remote-tools.js';
+import { hasRemoteWorkHost } from './system/ssh-host.js';
 import { createCorrelateCodeRuntimeTool } from './system/correlate-code-runtime.js';
 import { createHybridSearchTool } from './search/hybrid-search-tool.js';
 import { createLspTool } from './lsp/lsp-tool.js';
@@ -80,6 +88,13 @@ export { createInspectMemoryTool } from './system/inspect-memory.js';
 export { createReadLogsTool } from './system/read-logs.js';
 export { createRunCommandTool } from './execution/run-command.js';
 export { createSshInspectTool } from './system/ssh-inspect.js';
+export {
+  createSshEditFileTool,
+  createSshExecTool,
+  createSshListDirTool,
+  createSshReadFileTool,
+  createSshWriteFileTool,
+} from './system/ssh-remote-tools.js';
 export { createCorrelateCodeRuntimeTool } from './system/correlate-code-runtime.js';
 export { createHybridSearchTool } from './search/hybrid-search-tool.js';
 export { createLspTool } from './lsp/lsp-tool.js';
@@ -110,6 +125,14 @@ import type { RemoteHostConfig } from '@forgex/shared';
  */
 export function createBuiltinTools(options?: {
   remoteHosts?: readonly RemoteHostConfig[];
+  /**
+   * 工作区模式：'remote' 表示当前项目的代码在远端主机上，本地 cwd 只是占位目录。
+   *
+   * 此时不注册任何本地文件/命令/Git 工具，只保留 ssh_* 与联网、记忆等通用工具：
+   * 占位目录里没有任何项目内容，注册本地工具只会诱导模型读错目录；
+   * 同时避免在不受 OS 沙箱约束的占位目录里产生本地副作用。
+   */
+  workspaceMode?: 'local' | 'remote';
   languageServers?: readonly LspServerConfig[];
   codeExecution?: CodeExecutionToolOptions;
   codeSessionManager?: CodeExecutionSessionManager;
@@ -124,11 +147,28 @@ export function createBuiltinTools(options?: {
   backgroundTasks?: BackgroundTaskService;
 }): RegisteredTool[] {
   const hasRemoteHosts = (options?.remoteHosts?.length ?? 0) > 0;
+  const remoteWorkspace = options?.workspaceMode === 'remote';
   const languageServers = options?.languageServers ?? [];
   const hasLanguageServers = languageServers.length > 0;
   const debugAdapters = options?.debugAdapters ?? [];
   const hasDebugAdapters = debugAdapters.length > 0;
   const workspaceEdits = new WorkspaceEditPreviewStore();
+  // v0.2.0：SSH 远程只读诊断（条件注册；主机列表写进描述，模型才知道能连哪台）
+  const sshTools: RegisteredTool[] = [
+    ...(hasRemoteHosts ? [createSshInspectTool(options?.remoteHosts ?? [])] : []),
+    // 远端工作能力：只有配置了 remoteRoot 的主机才开放执行/读写工具
+    ...(hasRemoteWorkHost(options?.remoteHosts)
+      ? [createSshExecTool(), createSshReadFileTool(), createSshListDirTool(), createSshWriteFileTool(), createSshEditFileTool()]
+      : []),
+  ];
+  if (remoteWorkspace) {
+    return [
+      ...sshTools,
+      createWebSearchTool(),
+      createGitHubQueryTool(),
+      ...(options?.memoryTools ? createMemoryTools(options.memoryTools) : []),
+    ] as unknown as RegisteredTool[];
+  }
   const tools: RegisteredTool[] = [
     createReadFileTool(),
     createListDirectoryTool(),
@@ -147,9 +187,8 @@ export function createBuiltinTools(options?: {
       ...(options?.runCommand ?? {}),
       ...(options?.backgroundTasks ? { background: options.backgroundTasks } : {}),
     }),
-    // v0.2.0：SSH 远程只读诊断（条件注册）
-    ...(hasRemoteHosts ? [createSshInspectTool()] : []),
-    // v0.2.0：代码+运行环境关联分析（纯确定性，无条件注册）
+    // v0.2.0：SSH 远程只读诊断与远端工作工具（条件注册；主机列表写进描述，模型才知道能连哪台）
+    ...sshTools,    // v0.2.0：代码+运行环境关联分析（纯确定性，无条件注册）
     createCorrelateCodeRuntimeTool(),
     // v0.3.0：三层混合检索（关键词+结构+语义，全离线，无条件注册）
     createHybridSearchTool(),

@@ -1,15 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Dispatch, FormEvent, Ref, SetStateAction } from 'react';
 import type {
-  DesktopApi, RemoteDiagActionDto, SshDiagnosticResult, SshHostOperation, SshHostProfile,
+  DesktopApi, ProjectSelection, RemoteDiagActionDto, RemoteDirectoryListing, SshDiagnosticResult, SshHostOperation, SshHostProfile,
 } from '../../shared/desktop-api.js';
 
 interface SshHostPanelProps {
   api: Pick<DesktopApi, 'listSshHosts' | 'saveSshHost' | 'deleteSshHost' | 'probeSshHost' | 'trustSshHostKey'
-    | 'testSshHost' | 'runSshDiagnostic' | 'cancelSshOperation'>;
+    | 'testSshHost' | 'runSshDiagnostic' | 'cancelSshOperation' | 'openRemoteProject' | 'listRemoteDirectory'>;
   suspended: boolean;
   mismatches: ReadonlySet<string>;
   setMismatches: Dispatch<SetStateAction<ReadonlySet<string>>>;
+  /** 把主机上的远端工作目录作为项目打开 */
+  onOpenProject(project: ProjectSelection): void;
   onClose: () => void;
 }
 
@@ -20,6 +22,7 @@ interface HostEditor {
   port: string;
   username: string;
   privateKeyPath: string;
+  remoteRoot: string;
 }
 
 interface PendingOperation {
@@ -32,7 +35,7 @@ interface FingerprintReview {
   previous: string | null;
 }
 
-const EMPTY_EDITOR: HostEditor = { name: '', host: '', port: '22', username: '', privateKeyPath: '' };
+const EMPTY_EDITOR: HostEditor = { name: '', host: '', port: '22', username: '', privateKeyPath: '', remoteRoot: '' };
 const DIAGNOSTIC_LABELS: Record<RemoteDiagActionDto['action'], string> = {
   system_info: '系统信息', top_processes: '进程排行', port_list: '监听端口', disk_usage: '磁盘用量',
   memory_usage: '内存用量', journalctl: '系统日志', systemctl_status: '服务状态',
@@ -150,7 +153,7 @@ function DiagnosticResult({ result, titleRef }: { result: SshDiagnosticResult; t
 }
 
 /** Manages saved SSH hosts, fingerprint verification and fixed read-only diagnostics. */
-export function SshHostPanel({ api, suspended, mismatches, setMismatches, onClose }: SshHostPanelProps) {
+export function SshHostPanel({ api, suspended, mismatches, setMismatches, onOpenProject, onClose }: SshHostPanelProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const addButtonRef = useRef<HTMLButtonElement>(null);
@@ -177,6 +180,9 @@ export function SshHostPanel({ api, suspended, mismatches, setMismatches, onClos
   const [result, setResult] = useState<SshDiagnosticResult | null>(null);
   const [unit, setUnit] = useState('');
   const [remotePath, setRemotePath] = useState('');
+  /** "作为项目打开"使用的远端目录：可手输，也可通过目录浏览选择 */
+  const [projectRoot, setProjectRoot] = useState('');
+  const [browser, setBrowser] = useState<RemoteDirectoryListing | null>(null);
   const [focusRequest, setFocusRequest] = useState<HostAction | null>(null);
 
   const selected = hosts.find((host) => host.id === selectedId);
@@ -221,6 +227,7 @@ export function SshHostPanel({ api, suspended, mismatches, setMismatches, onClos
         if (!active) return;
         setHosts(items);
         setSelectedId(items[0]?.id ?? null);
+        setProjectRoot(items[0]?.remoteRoot ?? '');
       } catch (reason: unknown) {
         if (active) setError(sshError(reason));
       } finally {
@@ -265,7 +272,7 @@ export function SshHostPanel({ api, suspended, mismatches, setMismatches, onClos
     });
   };
 
-  const changeSelection = (id: string | null) => {
+  const changeSelection = (id: string | null, fallbackRoot?: string) => {
     setSelectedId(id);
     setReview(null);
     setVerified(false);
@@ -274,6 +281,8 @@ export function SshHostPanel({ api, suspended, mismatches, setMismatches, onClos
     setResult(null);
     setUnit('');
     setRemotePath('');
+    setBrowser(null);
+    setProjectRoot(fallbackRoot ?? hosts.find((host) => host.id === id)?.remoteRoot ?? '');
   };
 
   const run = async <T,>(operation: PendingOperation, request: () => Promise<T>, complete: (value: T) => void) => {
@@ -338,18 +347,25 @@ export function SshHostPanel({ api, suspended, mismatches, setMismatches, onClos
     setNotice('');
     setEditor(profile ? {
       id: profile.id, name: profile.name, host: profile.host, port: String(profile.port), username: profile.username,
-      privateKeyPath: profile.privateKeyPath,
+      privateKeyPath: profile.privateKeyPath, remoteRoot: profile.remoteRoot,
     } : EMPTY_EDITOR);
   };
 
   const handleSave = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!editor) return;
-    const input = { ...editor, name: editor.name.trim(), host: editor.host.trim(), port: Number(editor.port), username: editor.username.trim() };
+    const input = {
+      ...editor,
+      name: editor.name.trim(),
+      host: editor.host.trim(),
+      port: Number(editor.port),
+      username: editor.username.trim(),
+      remoteRoot: editor.remoteRoot.trim(),
+    };
     void run({ label: '正在保存主机…' }, () => api.saveSshHost(input), (saved) => {
       if (selected?.id === saved.id && trustIdentity(selected) !== trustIdentity(saved)) recordMismatch(selected, false);
       setHosts((current) => editor.id === undefined ? [...current, saved] : current.map((host) => host.id === saved.id ? saved : host));
-      changeSelection(saved.id);
+      changeSelection(saved.id, saved.remoteRoot);
       setEditor(null);
       setNotice('已保存主机。');
       setFocusRequest('edit');
@@ -399,6 +415,29 @@ export function SshHostPanel({ api, suspended, mismatches, setMismatches, onClos
     if (!verified || mismatch) return;
     setResult(null);
     runHostOperation(`正在运行${DIAGNOSTIC_LABELS[action.action]}…`, (input) => api.runSshDiagnostic({ ...input, action }), setResult);
+  };
+
+  /**
+   * 把用户选定的远端目录作为项目打开：远端项目只用本地占位目录承载会话，
+   * 代码读写全部交给 ssh_* 工具。目录可以任意选择，该目录即项目授权边界。
+   */
+  const openAsProject = (path = projectRoot.trim()) => {
+    if (!selected || mismatch) return;
+    if (!path) {
+      setError('请先选择或输入远端目录');
+      return;
+    }
+    void run({ label: '正在打开远端项目…' }, () => api.openRemoteProject({ hostId: selected.id, remoteRoot: path }), (project) => {
+      setNotice(`已把 ${project.name} 作为远端项目打开。`);
+      onOpenProject(project);
+    });
+  };
+
+  /** 列出远端某一层目录的子目录，供选择项目路径（从 / 开始也可以） */
+  const browseRemote = (path: string) => {
+    if (!selected) return;
+    setProjectRoot(path);
+    runHostOperation('正在读取远端目录…', (input) => api.listRemoteDirectory({ ...input, path }), setBrowser);
   };
 
   const deleteHost = () => {
@@ -460,6 +499,11 @@ export function SshHostPanel({ api, suspended, mismatches, setMismatches, onClos
             <label className="ssh-field ssh-field-wide">本机私钥文件的绝对路径
               <input required maxLength={4096} spellCheck={false} value={editor.privateKeyPath} onChange={(event) => setEditor({ ...editor, privateKeyPath: event.target.value })} />
             </label>
+            <label className="ssh-field ssh-field-wide">远端工作目录（可选）
+              <input maxLength={4096} spellCheck={false} placeholder="例如 /srv/app，留空则只开放只读诊断"
+                value={editor.remoteRoot} onChange={(event) => setEditor({ ...editor, remoteRoot: event.target.value })} />
+            </label>
+            <p className="ssh-field ssh-field-wide ssh-hint">填写远端工作目录后，Agent 才能在远端该目录内执行命令、读写与修改文件；留空仅保留只读诊断。</p>
             <div className="ssh-actions ssh-field-wide">
               <button type="submit" className="send-button">保存主机</button>
               <button type="button" className="secondary-button" onClick={() => {
@@ -471,7 +515,9 @@ export function SshHostPanel({ api, suspended, mismatches, setMismatches, onClos
           </fieldset>
         </form> : selected ? <>
           <div className="ssh-row ssh-host-heading">
-            <div><h3>{selected.name}</h3><code>{hostAddress(selected)}</code></div>
+            <div><h3>{selected.name}</h3><code>{hostAddress(selected)}</code>
+              <code>{selected.remoteRoot ? `默认远端工作目录 ${selected.remoteRoot}` : '未配置远端工作目录：Agent 只能只读诊断'}</code>
+            </div>
             <div className="ssh-actions">
               <button type="button" className="secondary-button" ref={editButtonRef} disabled={locked} onClick={() => openEditor(selected)}>编辑</button>
               <button type="button" className="secondary-button" ref={deleteButtonRef} disabled={locked} onClick={() => {
@@ -481,6 +527,47 @@ export function SshHostPanel({ api, suspended, mismatches, setMismatches, onClos
               }}>删除…</button>
             </div>
           </div>
+          {!deleteConfirmation && !review && <section className="ssh-connection" aria-labelledby="ssh-project-title">
+            <h3 id="ssh-project-title">作为项目打开</h3>
+            <p className="ssh-hint">可浏览远端目录或直接输入任意绝对路径（例如 /home/pms/searxng）。项目授权边界就是你选定的这个目录，Agent 只会在它之内读写。</p>
+            <div className="ssh-row">
+              <label className="ssh-field ssh-field-wide">远端项目目录
+                <input spellCheck={false} maxLength={4096} value={projectRoot} disabled={pending !== null}
+                  placeholder="/home/pms/searxng" onChange={(event) => setProjectRoot(event.target.value)} />
+              </label>
+            </div>
+            <div className="ssh-actions">
+              <button type="button" className="secondary-button" disabled={pending !== null || !selected.hostKeyFingerprint || mismatch}
+                onClick={() => browseRemote(projectRoot.trim() || '/')}>浏览目录</button>
+              <button type="button" className="secondary-button" disabled={pending !== null || !selected.hostKeyFingerprint || mismatch}
+                onClick={() => browseRemote('/')}>从根目录开始</button>
+              <button type="button" className="send-button" disabled={pending !== null || !selected.hostKeyFingerprint || mismatch}
+                title={!selected.hostKeyFingerprint ? '请先核对并信任主机指纹' : '把该远端目录作为项目打开'} onClick={() => openAsProject()}>作为项目打开</button>
+            </div>
+            {browser && <div className="ssh-browser">
+              <div className="ssh-row">
+                <code aria-label="当前远端目录">{browser.path}</code>
+                <span className="ssh-actions">
+                  <button type="button" className="secondary-button" disabled={pending !== null || !browser.parent} onClick={() => browseRemote(browser.parent ?? browser.path)}>上一级</button>
+                  <button type="button" className="secondary-button" disabled={pending !== null} onClick={() => setBrowser(null)}>关闭浏览</button>
+                </span>
+              </div>
+              {browser.entries.length === 0
+                ? <p>该目录下没有子目录，可直接在这里打开项目。</p>
+                : <ul>
+                  {browser.entries.map((entry) => <li key={entry.path}>
+                    <button type="button" className="ssh-host-select" disabled={pending !== null} onClick={() => browseRemote(entry.path)}>
+                      <strong>{entry.name}</strong>
+                      <code>{entry.path}</code>
+                    </button>
+                  </li>)}
+                </ul>}
+              <div className="ssh-actions">
+                <button type="button" className="send-button" disabled={pending !== null || mismatch || browser.path === '/'}
+                  onClick={() => openAsProject(browser.path)}>在此目录打开项目</button>
+              </div>
+            </div>}
+          </section>}
           {deleteConfirmation ? <section className="ssh-review" aria-labelledby="ssh-delete-title">
             <h3 id="ssh-delete-title">删除「{selected.name}」的配置？</h3>
             <div className="ssh-actions">

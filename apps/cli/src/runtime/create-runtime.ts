@@ -6,7 +6,7 @@
  *  - 避免隐式单例导致权限配置被绕过；
  *  - 审计、审批、策略三者的依赖方向保持单向。
  */
-import type { Logger } from '@forgex/shared';
+import type { Logger, RemoteHostConfig } from '@forgex/shared';
 import { createLogger } from '@forgex/shared';
 import { createProvider, ModelRouter, RoutedModelProvider, type ModelProvider } from '@forgex/models';
 import {
@@ -34,6 +34,23 @@ export interface CreateRuntimeOptions {
   /** 恢复指定会话 */
   sessionId?: string;
   extensions?: ReadonlyArray<ForgeExtension>;
+  /**
+   * 宿主应用（如桌面端 SSH 面板）注入的额外授权主机。
+   *
+   * 与配置文件里的 security.remoteHosts 合并后作为本次运行时的 ssh_inspect
+   * 白名单：只影响本进程内存，绝不写回配置文件。指纹未信任、缺少私钥路径的
+   * 主机不应出现在这里——是否可连接仍由 SshGuard 在执行前二次校验。
+   */
+  remoteHosts?: readonly RemoteHostConfig[];
+  /**
+   * 工作区模式。'remote' 用于"远端项目"：项目代码在远端主机上，cwd 只是本地占位目录。
+   *
+   * 该模式下不注册本地文件/命令/Git 工具，只保留 ssh_* 与联网、记忆等通用工具，
+   * 避免模型把占位目录当成真实项目，或在没有项目内容的地方产生本地副作用。
+   */
+  workspaceMode?: 'local' | 'remote';
+  /** 追加到系统提示词末尾的宿主说明（例如远端项目绑定了哪台主机、哪个目录） */
+  systemPromptSuffix?: string;
 }
 
 export interface ForgeRuntime {
@@ -85,8 +102,15 @@ export function createRuntime(options: CreateRuntimeOptions): ForgeRuntime {
     requireApprovalForExecute: config.security.requireApprovalForExecute,
     commandTimeoutMs: config.security.commandTimeoutMs,
     auditLogPath: config.security.auditLogPath,
-    // v0.2.0：SSH 远程授权主机从配置透传到策略
-    remoteHosts: config.security.remoteHosts,
+    // v0.2.0：SSH 远程授权主机从配置透传到策略；
+    // 宿主应用注入的主机（桌面 SSH 面板）在此合并。
+    // 远端项目模式下，注入条目优先：项目绑定的目录才是该会话的授权边界，
+    // 不能被配置文件里的同名主机（remoteRoot 不同）覆盖。
+    remoteHosts: mergeRemoteHosts(
+      config.security.remoteHosts,
+      options.remoteHosts ?? [],
+      options.workspaceMode === 'remote',
+    ),
   });
 
   const workspace = new WorkspaceGuard({
@@ -201,6 +225,7 @@ export function createRuntime(options: CreateRuntimeOptions): ForgeRuntime {
   // v0.2.0：根据 PolicySettings.remoteHosts 条件注册 ssh_inspect
   const registry = new ToolRegistry(createBuiltinTools({
     remoteHosts: settings.remoteHosts,
+    workspaceMode: options.workspaceMode ?? 'local',
     languageServers: config.tools.languageServers,
     ...(codeExecution && codeSessions ? { codeExecution, codeSessionManager: codeSessions } : {}),
     ...(dapSessions ? { debugAdapters: config.tools.debugAdapters, dapSessionManager: dapSessions } : {}),
@@ -231,6 +256,7 @@ export function createRuntime(options: CreateRuntimeOptions): ForgeRuntime {
     ...(config.agent.taskBudget ? { defaultTaskBudget: config.agent.taskBudget } : {}),
     backgroundTasks,
     logger,
+    ...(options.systemPromptSuffix ? { systemPromptSuffix: options.systemPromptSuffix } : {}),
     ...(options.sessionId ? { sessionId: options.sessionId } : {}),
     ...(options.extensions ? { extensions: options.extensions } : {}),
   });
@@ -290,4 +316,37 @@ export function createRuntime(options: CreateRuntimeOptions): ForgeRuntime {
       evidenceStore.close();
     },
   };
+}
+
+/**
+ * 合并 SSH 授权主机：默认配置文件条目优先；`injectedPriority` 为 true 时
+ * 注入条目优先（远端项目模式：项目绑定目录必须覆盖配置里的同名主机）。
+ *
+ * 去重键不含私钥路径：同一台机器同一账号只应有一条授权，避免模型看到
+ * 两台"同名主机"却在指纹校验阶段得到不一致的行为。
+ */
+function mergeRemoteHosts(
+  configured: readonly RemoteHostConfig[],
+  injected: readonly RemoteHostConfig[],
+  injectedPriority = false,
+): RemoteHostConfig[] {
+  const keyOf = (host: RemoteHostConfig) =>
+    `${host.host.toLowerCase()}|${host.port ?? 22}|${host.username.toLowerCase()}`;
+  const first = injectedPriority ? injected : configured;
+  const second = injectedPriority ? configured : injected;
+  const seen = new Set<string>();
+  const merged: RemoteHostConfig[] = [];
+  for (const host of first) {
+    const key = keyOf(host);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(host);
+  }
+  for (const host of second) {
+    const key = keyOf(host);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(host);
+  }
+  return merged;
 }

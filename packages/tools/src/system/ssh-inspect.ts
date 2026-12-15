@@ -17,8 +17,9 @@
 import { z } from 'zod';
 import type { JsonValue, RemoteHostConfig, ToolContext, ToolDefinition, ToolOutcome } from '@forgex/shared';
 import { SshGuard, SshClient } from '@forgex/devops';
-import type { RemoteDiagAction, SshHostConfig } from '@forgex/devops';
+import type { RemoteDiagAction } from '@forgex/devops';
 import { errorToOutcome, toolError, toolOk } from '../tool-result.js';
+import { lookupRemoteHost, toSshHostConfig } from './ssh-host.js';
 
 const inputSchema = z.object({
   host: z.string().min(1).max(253).describe('目标远程主机名或 IP（必须在授权白名单内）'),
@@ -42,16 +43,39 @@ type Input = z.infer<typeof inputSchema>;
 
 const guard = new SshGuard();
 
-export function createSshInspectTool(): ToolDefinition<Input> {
+/** 工具描述里最多列出多少台主机，避免主机很多时把 schema 撑大。 */
+const MAX_LISTED_HOSTS = 10;
+
+/**
+ * 生成"当前已授权主机"说明。
+ *
+ * 模型看不到配置，只靠工具描述判断能不能连、连哪台；不列出主机名时，
+ * 它只能瞎猜 host 参数。别名（如桌面端的显示名称）一并列出，因为它同样
+ * 能被 findHost 解析。
+ */
+function describeAuthorizedHosts(hosts: readonly RemoteHostConfig[]): string {
+  if (hosts.length === 0) return '';
+  const listed = hosts.slice(0, MAX_LISTED_HOSTS).map((host) => {
+    const aliases = (host.aliases ?? []).filter((alias) => alias.toLowerCase() !== host.host.toLowerCase());
+    const label = aliases.length > 0 ? `${aliases[0]} = ` : '';
+    const port = host.port && host.port !== 22 ? `:${host.port}` : '';
+    return `${label}${host.host}${port}（${host.username}）`;
+  });
+  const rest = hosts.length - listed.length;
+  return `当前已授权主机（host 可填主机名或别名）：${listed.join('；')}${rest > 0 ? ` 等共 ${hosts.length} 台` : ''}。`;
+}
+
+export function createSshInspectTool(hosts: readonly RemoteHostConfig[] = []): ToolDefinition<Input> {
+  const authorized = describeAuthorizedHosts(hosts);
   return {
     name: 'ssh_inspect',
     description:
       '通过 SSH 对**授权远程 Linux 主机**执行只读诊断。' +
       '支持：system_info、uptime、memory_usage、disk_usage、port_list、top_processes、' +
       'journalctl、systemctl_status、read_remote_log、list_dir、stat_file、kernel_modules。' +
-      '只接受结构化诊断动作（action 字段），绝不接受任意 shell 命令字符串。' +
+      '只接受结构化诊断动作（action 字段），绝不接受任意 shell 命令字符串，也不能修改远端。' +
       '目标主机必须在配置的 remoteHosts 白名单内，且 Host Key 指纹必须匹配。' +
-      '默认禁用——需要在策略配置里显式配置 remoteHosts 才会生效。',
+      (authorized ? authorized : '默认禁用——需要在策略配置里显式配置 remoteHosts 才会生效。'),
     parameters: inputSchema as unknown as ToolDefinition<Input>['parameters'],
     riskLevel: 'read',
     timeoutMs: 120_000,
@@ -59,35 +83,10 @@ export function createSshInspectTool(): ToolDefinition<Input> {
     tags: ['devops', 'remote', 'read', 'ssh'],
     async execute(input: Input, ctx: ToolContext): Promise<ToolOutcome<JsonValue>> {
       try {
-        // 1. 检查 SSH 功能是否启用
-        const remoteHosts = ctx.policy.remoteHosts ?? [];
-        if (remoteHosts.length === 0) {
-          return toolError(
-            'SSH_DISABLED',
-            'SSH 远程诊断未启用：策略配置中 remoteHosts 为空。请先在配置里添加授权主机（host、username、privateKeyPath、hostKeyFingerprint）。',
-          );
-        }
-
-        // 2. 找到匹配的授权主机
-        const hostConfig = findHost(remoteHosts, input.host);
-        if (!hostConfig) {
-          const allowed = remoteHosts.map((h) => h.host).join(', ');
-          return toolError(
-            'SSH_HOST_NOT_AUTHORIZED',
-            `主机 ${input.host} 未在授权白名单内。当前授权主机: ${allowed}`,
-            { details: { requestedHost: input.host, allowedHosts: remoteHosts.map((h) => h.host) } },
-          );
-        }
-
-        // 3. 构建 Guard 需要的 SshHostConfig（Guard 里再做格式校验）
-        const sshHost: SshHostConfig = {
-          host: hostConfig.host,
-          port: hostConfig.port ?? 22,
-          username: hostConfig.username,
-          privateKeyPath: hostConfig.privateKeyPath,
-          hostKeyFingerprint: hostConfig.hostKeyFingerprint,
-          allowedAliases: hostConfig.aliases ?? [hostConfig.host],
-        };
+        // 1. 主机授权判断（含 SSH 整体禁用与别名匹配）
+        const lookup = lookupRemoteHost(ctx, input.host);
+        if (!lookup.ok) return lookup.outcome;
+        const sshHost = toSshHostConfig(lookup.host);
 
         // 4. Guard 校验（action 白名单 + 参数校验 + 路径白名单 + hostKey 必填）
         let guarded;
@@ -139,12 +138,4 @@ export function createSshInspectTool(): ToolDefinition<Input> {
       }
     },
   };
-}
-
-function findHost(remoteHosts: readonly RemoteHostConfig[], target: string): RemoteHostConfig | undefined {
-  const lower = target.toLowerCase();
-  return (
-    remoteHosts.find((h) => h.host.toLowerCase() === lower) ??
-    remoteHosts.find((h) => (h.aliases ?? []).some((a) => a.toLowerCase() === lower))
-  );
 }

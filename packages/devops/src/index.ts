@@ -22,13 +22,26 @@ export type { ReadLogTailOptions } from './logs.js';
 /* SSH 远程诊断 */
 export { SshGuard } from './ssh/ssh-guard.js';
 export type { GuardedSpec, SshCommand } from './ssh/ssh-guard.js';
-export { SshClient } from './ssh/ssh-client.js';
+export { SshClient, SftpFileSession } from './ssh/ssh-client.js';
+export {
+  REMOTE_PROGRAM_PATTERN,
+  buildRemoteCommand,
+  isInsideRemoteRoot,
+  normalizeRemoteRoot,
+  quoteRemoteArg,
+  resolveRemotePath,
+} from './ssh/ssh-remote.js';
 export type {
   SshHostConfig,
   SshExecSpec,
   SshExecuteResult,
   SshConnectOptions,
   RemoteDiagAction,
+  RemotePathStat,
+  RemoteProgramSpec,
+  RemoteFileSession,
+  RemoteReadOptions,
+  RemoteReadResult,
 } from './ssh/types.js';
 
 /* Phase 4：代码 + 运行环境关联分析 */

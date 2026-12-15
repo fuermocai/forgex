@@ -534,4 +534,12 @@ export interface RemoteHostConfig {
   aliases?: string[];
   /** 只允许读这些目录（SSH 工具的路径白名单基础），默认 ['/var/log', '/tmp', '/home'] */
   allowedPaths?: string[];
+  /**
+   * 远端工作目录（绝对路径，如 /srv/app）。
+   *
+   * 配置后 Agent 才能在该目录内执行命令、读写文件与修改代码：
+   *   - 所有远端路径都按此目录解析并做越界检查（不允许 `..` 与软链接逃逸）；
+   *   - 为空表示只开放只读诊断（ssh_inspect），不注册远端执行/写入工具。
+   */
+  remoteRoot?: string;
 }

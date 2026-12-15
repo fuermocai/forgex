@@ -430,7 +430,7 @@ button:disabled:hover { background-color: inherit; }
 .git-file-select[aria-pressed="true"] { border-color: var(--surface-border-accent); background: var(--surface-selected); }
 .git-code { min-width: 2ch; flex-shrink: 0; color: var(--text-accent-soft); font: 11px var(--code-font); }
 .git-code.git-conflict { color: var(--warning); }
-.git-file-path { min-width: 0; font: 11px/1.45 var(--code-font); white-space: pre-wrap; overflow-wrap: anywhere; }
+.git-file-path { min-width: 0; overflow: hidden; font: 11px/1.45 var(--code-font); text-overflow: ellipsis; white-space: nowrap; }
 .git-file-action { min-height: 26px; flex-shrink: 0; padding: 1px 6px; white-space: nowrap; }
 .git-diff {
   display: flex;
@@ -521,6 +521,7 @@ button:disabled:hover { background-color: inherit; }
 .ssh-hosts { border-right: 1px solid var(--border); background: var(--graphite); }
 .ssh-dialog h3 { margin: 0; font-size: 14px; }
 .ssh-dialog p { margin: 0; color: var(--muted); line-height: 1.55; overflow-wrap: anywhere; }
+.ssh-dialog p.ssh-hint { margin-top: -6px; font-size: 12px; }
 .ssh-hosts > p { margin-top: 14px; }
 .ssh-hosts ul { display: grid; gap: 5px; margin: 12px 0 0; padding: 0; list-style: none; }
 .ssh-host-select {
@@ -700,6 +701,7 @@ button:disabled:hover { background-color: inherit; }
 .task-panel { display: grid; min-width: 0; min-height: 0; flex: 1; grid-template-columns: minmax(0, 1fr) minmax(205px, 250px); }
 .task-main { min-width: 0; overflow: auto; padding: 22px clamp(16px, 3vw, 34px); }
 .task-create, .task-detail, .task-activity, .task-diff { width: min(900px, 100%); margin: 0 auto 18px; padding: 18px; border: 1px solid var(--border); border-radius: 9px; background: var(--graphite); }
+.task-create { container-type: inline-size; }
 .task-kicker { color: var(--arc); font-size: 10px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; }
 .task-create h1 { margin: 6px 0 15px; font-size: 19px; font-weight: 630; }
 .task-create textarea, .task-options select, .task-reconcile input {
@@ -711,11 +713,16 @@ button:disabled:hover { background-color: inherit; }
 }
 .task-create textarea { display: block; width: 100%; min-height: 95px; resize: vertical; padding: 10px; font-size: 12px; line-height: 1.55; }
 .task-create textarea::placeholder { color: var(--placeholder); }
-.task-options { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 14px; }
-.task-options > label:not(.task-check) { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 10px; }
-.task-options select { max-width: 200px; min-height: 30px; padding: 4px 7px; font-size: 10px; }
-.task-check { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); font-size: 10px; }
-.task-check input { accent-color: var(--arc); }
+.task-options { display: grid; gap: 13px; margin-top: 14px; }
+.task-select-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.task-option-field { display: grid; min-width: 0; gap: 6px; color: var(--muted); font-size: 11px; }
+.task-options select { width: 100%; min-height: 34px; padding: 5px 8px; font-size: 11px; }
+.task-check-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 14px; padding-top: 11px; border-top: 1px solid var(--border); }
+.task-check { display: flex; min-width: 0; min-height: 30px; align-items: center; gap: 8px; color: var(--text-secondary); font-size: 11px; line-height: 1.4; }
+.task-check input { flex: 0 0 auto; accent-color: var(--arc); }
+@container (max-width: 560px) {
+  .task-select-options, .task-check-options { grid-template-columns: minmax(0, 1fr); }
+}
 .task-caveat { margin: 12px 0 0; color: var(--warning); font-size: 10px; line-height: 1.5; }
 .task-submit-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; padding-top: 11px; border-top: 1px solid var(--border); color: var(--muted); font-size: 10px; }
 .task-submit-row .send-button, .task-submit-row .cancel-button { min-height: 31px; }

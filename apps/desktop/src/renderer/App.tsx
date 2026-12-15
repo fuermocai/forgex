@@ -46,7 +46,9 @@ export default function App() {
   const [homePrompt, setHomePrompt] = useState('');
   const [homeMode, setHomeMode] = useState<'task' | 'chat'>('task');
   const [taskPromptDraft, setTaskPromptDraft] = useState('');
+  const [focusTaskComposer, setFocusTaskComposer] = useState(false);
   const [taskRuns, setTaskRuns] = useState<DesktopTaskRunSummary[]>([]);
+  const [selectedTaskRunId, setSelectedTaskRunId] = useState<string | null>(null);
   const [taskPhase, setTaskPhase] = useState('');
   const [taskSteps, setTaskSteps] = useState<DesktopTaskStep[]>([]);
   const [taskChanges, setTaskChanges] = useState<Extract<DesktopEvent, { type: 'task:file-changes' }> | null>(null);
@@ -57,7 +59,10 @@ export default function App() {
   const [themeId, setThemeId] = useState<ThemeId>(() => readSavedTheme());
   const busyRef = useRef(false);
   const navigationLockRef = useRef(false);
+  const projectTransitionRef = useRef(false);
+  const gitStatusRequestRef = useRef(0);
   const [pendingNavigation, setPendingNavigation] = useState<PendingNavigation | null>(null);
+  const pendingWorkspaceViewRef = useRef<'chat' | 'tasks' | null>(null);
 
   const selectTheme = (nextTheme: ThemeId) => {
     setThemeId(nextTheme);
@@ -87,24 +92,28 @@ export default function App() {
   }, [project]);
 
   const refreshTaskRuns = useCallback(async () => {
-    if (!project) {
+    if (projectTransitionRef.current || starting || !project || project.remote) {
+      // 远端项目没有本地任务记录与 Git 工作区
       setTaskRuns([]);
       return;
     }
     setTaskRuns(await window.forgex.listTasks());
-  }, [project]);
+  }, [project, starting]);
 
   const refreshGitStatus = useCallback(async () => {
-    if (!project) {
+    if (projectTransitionRef.current || starting || !project) {
+      gitStatusRequestRef.current += 1;
       setGitStatus(null);
       return;
     }
+    const requestId = ++gitStatusRequestRef.current;
     try {
-      setGitStatus(await window.forgex.getGitStatus());
+      const status = await window.forgex.getGitStatus();
+      if (requestId === gitStatusRequestRef.current && !projectTransitionRef.current) setGitStatus(status);
     } catch {
-      setGitStatus(null);
+      if (requestId === gitStatusRequestRef.current && !projectTransitionRef.current) setGitStatus(null);
     }
-  }, [project]);
+  }, [project, starting]);
 
   useEffect(() => {
     void refreshState().catch((reason: unknown) => setError(messageOf(reason)));
@@ -127,6 +136,7 @@ export default function App() {
   }, [project, refreshTaskRuns]);
 
   useEffect(() => {
+    if (workspaceView === 'git') return;
     void refreshGitStatus();
   }, [refreshGitStatus, workspaceView]);
 
@@ -229,6 +239,7 @@ export default function App() {
           : event);
         break;
       case 'task:run-created':
+        setSelectedTaskRunId(event.runId);
         void refreshTaskRuns().catch((reason: unknown) => setError(messageOf(reason)));
         break;
       case 'task:finished':
@@ -247,12 +258,16 @@ export default function App() {
   const openProject = async (selected: ProjectSelection, sessionId?: string) => {
     if (navigationLockRef.current) return;
     navigationLockRef.current = true;
+    projectTransitionRef.current = true;
+    gitStatusRequestRef.current += 1;
     setStarting(true);
     setError('');
     try {
       const opened = await window.forgex.startSession({ projectPath: selected.path, ...(sessionId ? { sessionId } : {}) });
+      if (project?.path !== selected.path) setSelectedTaskRunId(null);
       setProject(selected);
-      setWorkspaceView('chat');
+      setWorkspaceView(pendingWorkspaceViewRef.current ?? 'chat');
+      pendingWorkspaceViewRef.current = null;
       setSession(opened);
       setTools([]);
       setTaskChanges(null);
@@ -262,9 +277,12 @@ export default function App() {
       setShowSetup(false);
       await refreshState();
     } catch (reason) {
+      pendingWorkspaceViewRef.current = null;
+      setFocusTaskComposer(false);
       setError(messageOf(reason));
     } finally {
       navigationLockRef.current = false;
+      projectTransitionRef.current = false;
       setStarting(false);
     }
   };
@@ -291,7 +309,13 @@ export default function App() {
     try {
       const selected = await window.forgex.selectProject();
       if (selected) requestOpenProject(selected);
+      else {
+        pendingWorkspaceViewRef.current = null;
+        setFocusTaskComposer(false);
+      }
     } catch (reason) {
+      pendingWorkspaceViewRef.current = null;
+      setFocusTaskComposer(false);
       setError(messageOf(reason));
     }
   };
@@ -381,6 +405,10 @@ export default function App() {
       setError('请先选择一个项目文件夹。');
       return;
     }
+    if (project.remote) {
+      setError('远端项目暂不支持任务模式：任务计划与门禁依赖本地工作区，请切换到「只聊天」并让 Agent 用 ssh_* 工具操作远端。');
+      return;
+    }
     if (!state?.modelConfigured) {
       setShowSetup(true);
       return;
@@ -388,6 +416,7 @@ export default function App() {
     setError('');
     setHomePrompt('');
     setTaskPromptDraft(content);
+    setFocusTaskComposer(true);
     setWorkspaceView('tasks');
   };
 
@@ -417,9 +446,31 @@ export default function App() {
   };
 
   const clearTaskPromptDraft = useCallback(() => setTaskPromptDraft(''), []);
+  const clearTaskComposerFocus = useCallback(() => setFocusTaskComposer(false), []);
+  const createNewTask = () => {
+    if (project?.remote) {
+      setError('远端项目暂不支持任务模式：任务计划与门禁依赖本地工作区，请改用「只聊天」让 Agent 用 ssh_* 工具操作远端。');
+      setWorkspaceView('chat');
+      return;
+    }
+    if (!project) {
+      pendingWorkspaceViewRef.current = 'tasks';
+      setFocusTaskComposer(true);
+      void chooseProject();
+      return;
+    }
+    setSelectedTaskRunId(null);
+    setFocusTaskComposer(true);
+    setWorkspaceView('tasks');
+  };
+  const openTaskRun = (runId?: string) => {
+    if (runId) setSelectedTaskRunId(runId);
+    setWorkspaceView('tasks');
+  };
 
   const setupVisible = showSetup || state?.modelConfigured === false;
-  const gitVisible = workspaceView === 'git' && project !== null;
+  const remoteProject = project?.remote ?? null;
+  const gitVisible = workspaceView === 'git' && project !== null && !starting;
   const visibleSessions = sessions.filter((item) => `${item.title ?? ''} ${item.model}`.toLocaleLowerCase().includes(sessionQuery.trim().toLocaleLowerCase()));
   const activeTask = taskRuns.find((run) => run.status === 'running' || run.status === 'planned') ?? null;
   const viewLabels = { home: '工作台', chat: '对话', tasks: '任务记录', git: 'Git 变更' } as const;
@@ -444,7 +495,7 @@ export default function App() {
           <div className="brand-name">Forge<span>X</span><small>LOCAL AGENT</small></div>
           <span className="sidebar-brand-note">桌面端</span>
         </div>
-        <button className="new-task-button" onClick={() => project ? setWorkspaceView('tasks') : void chooseProject()} disabled={starting}>
+        <button className="new-task-button" onClick={createNewTask} disabled={starting}>
           <Icon name="plus" /><span>新建任务</span><kbd>Ctrl K</kbd>
         </button>
         <label className="search-box"><Icon name="search" /><input ref={sessionSearchRef} value={sessionQuery} onChange={(event) => setSessionQuery(event.target.value)} placeholder="搜索会话" aria-label="搜索会话" /><kbd>Ctrl F</kbd></label>
@@ -453,14 +504,14 @@ export default function App() {
         <nav className="primary-nav" aria-label="工作区导航">
           <button className={`nav-item ${workspaceView === 'home' ? 'active' : ''}`} aria-current={workspaceView === 'home' ? 'page' : undefined} onClick={() => setWorkspaceView('home')}><Icon name="spark" /><span>工作台</span></button>
           <button className={`nav-item ${workspaceView === 'chat' ? 'active' : ''}`} aria-current={workspaceView === 'chat' ? 'page' : undefined} onClick={() => setWorkspaceView('chat')}><Icon name="chat" /><span>对话</span><span className="nav-count">{sessions.length}</span></button>
-          <button className={`nav-item ${workspaceView === 'tasks' ? 'active' : ''}`} aria-current={workspaceView === 'tasks' ? 'page' : undefined} onClick={() => setWorkspaceView('tasks')} disabled={!project || starting || !state?.modelConfigured}><Icon name="list" /><span>任务记录</span></button>
-          <button className={`nav-item ${workspaceView === 'git' ? 'active' : ''}`} aria-current={workspaceView === 'git' ? 'page' : undefined} onClick={() => setWorkspaceView('git')} disabled={!project || starting}><Icon name="git" /><span>Git 变更</span>{gitStatus && gitStatus.entries.length > 0 && <span className="change-count">{gitStatus.entries.length}</span>}</button>
+          <button className={`nav-item ${workspaceView === 'tasks' ? 'active' : ''}`} aria-current={workspaceView === 'tasks' ? 'page' : undefined} onClick={() => setWorkspaceView('tasks')} disabled={!project || starting || !state?.modelConfigured || remoteProject !== null} title={remoteProject ? '远端项目暂不支持任务模式' : undefined}><Icon name="list" /><span>任务记录</span></button>
+          <button className={`nav-item ${workspaceView === 'git' ? 'active' : ''}`} aria-current={workspaceView === 'git' ? 'page' : undefined} onClick={() => setWorkspaceView('git')} disabled={!project || starting} title={remoteProject ? '远端 Git 变更只读' : undefined}><Icon name="git" /><span>Git 变更</span>{gitStatus && gitStatus.entries.length > 0 && <span className="change-count">{gitStatus.entries.length}</span>}</button>
         </nav>
 
         <div className="project-section" ref={projectSectionRef}>
           <div className="project-heading"><div className="nav-section-label">项目</div><button className="small-icon-button" aria-label="选择其他项目" title="选择其他项目" onClick={() => void chooseProject()}><Icon name="plus" /></button></div>
           <button className="project-switcher" onClick={() => setShowProjectMenu((open) => !open)} aria-expanded={showProjectMenu}>
-            <span className="project-icon"><Icon name="folder" /></span><span className="project-label"><strong>{project?.name ?? '选择项目'}</strong><small title={project?.path}>{project?.path ?? '打开本机工作区'}</small></span><Icon name="chevronDown" className="chevron" />
+            <span className="project-icon"><Icon name="folder" /></span><span className="project-label"><strong>{project?.name ?? '选择项目'}</strong><small title={project ? projectLocation(project) : undefined}>{project ? projectLocation(project) : '打开本机工作区'}</small></span><Icon name="chevronDown" className="chevron" />
           </button>
           {showProjectMenu && <div className="project-menu"><ProjectPicker projects={recentProjects} activePath={project?.path ?? null} disabled={starting} onOpen={(item) => { setShowProjectMenu(false); requestOpenProject(item); }} /></div>}
         </div>
@@ -506,26 +557,26 @@ export default function App() {
           : workspaceView === 'home'
             ? <WorkbenchHome project={project} taskRuns={taskRuns} prompt={homePrompt} mode={homeMode} busy={busy} modelConfigured={state?.modelConfigured === true}
                 onPromptChange={setHomePrompt} onModeChange={setHomeMode} onSubmit={(prompt, mode) => void submitHomePrompt(prompt, mode)}
-                onChooseProject={() => void chooseProject()} onOpenTasks={() => setWorkspaceView('tasks')} />
+                onChooseProject={() => void chooseProject()} onOpenTasks={openTaskRun} />
             : workspaceView === 'chat'
               ? <section className="workspace chat-workspace">
                   <div className="conversation-column">
                     <div className="conversation-header">
-                      <div className="conversation-title"><div className="thread-mark"><Icon name="spark" /></div><div><h1>{session?.title || session?.model || (project ? '新会话' : 'ForgeX')}</h1><p><span className={`active-indicator ${busy ? 'busy' : ''}`} />{busy ? (tools.some((tool) => tool.status === 'running') ? '正在执行 · 工具运行中' : 'Agent 正在处理') : project ? '本地项目会话' : '准备开始工作'}</p></div></div>
+                      <div className="conversation-title"><div className="thread-mark"><Icon name="spark" /></div><div><h1>{session?.title || session?.model || (project ? '新会话' : 'ForgeX')}</h1><p><span className={`active-indicator ${busy ? 'busy' : ''}`} />{busy ? (tools.some((tool) => tool.status === 'running') ? '正在执行 · 工具运行中' : 'Agent 正在处理') : remoteProject ? '远端项目会话 · 通过 SSH 工具操作' : project ? '本地项目会话' : '准备开始工作'}</p></div></div>
                       <div className="conversation-actions"><button className="icon-button" type="button" title="新建会话" aria-label="新建会话" onClick={() => project ? requestOpenProject(project) : void chooseProject()} disabled={starting}><Icon name="plus" /></button><button className="icon-button" type="button" title="显示或隐藏详情" aria-label="显示或隐藏详情" onClick={() => setShowDetailsPanel((visible) => !visible)}><Icon name="panel" /></button></div>
                     </div>
                     <div className="conversation-content">{mainContent}</div>
                   </div>
                   {showDetailsPanel && project && <aside className="details-panel">
                     <div className="details-header"><div><span className="details-eyebrow">{activeTask ? '正在执行' : '当前项目'}</span><h2>{activeTask?.prompt ?? project.name}</h2></div><span className={`task-status ${activeTask?.status ?? (busy ? 'running' : 'completed')}`}>{activeTask ? taskStatusLabel(activeTask.status) : busy ? '运行中' : '就绪'}</span></div>
-                    <div className="context-card"><div className="context-line"><span className="context-icon"><Icon name="folder" /></span><span><strong>{project.name}</strong><small title={project.path}>{project.path}</small></span></div>
-                      <div className="context-meta"><span>模型</span><strong>{session?.model ?? '已连接'}</strong></div><div className="context-meta"><span>分支</span><strong>{gitStatus?.branch ?? '暂不可用'}</strong></div>
+                    <div className="context-card"><div className="context-line"><span className="context-icon"><Icon name="folder" /></span><span><strong>{project.name}</strong><small title={projectLocation(project)}>{projectLocation(project)}</small></span></div>
+                      <div className="context-meta"><span>模型</span><strong>{session?.model ?? '已连接'}</strong></div><div className="context-meta"><span>分支</span><strong>{gitStatus?.branch ?? (remoteProject ? '读取远端中' : '暂不可用')}</strong></div>
                     </div>
                     {activeTask && <section className="detail-section"><div className="section-heading"><h3>任务进度</h3><span className="activity-live"><i />进行中</span></div><div className="progress-track indeterminate"><span /></div><p className="task-phase-copy">{taskPhase || '正在准备执行'}</p>
                       {taskSteps.length > 0 && <div className="mini-steps">{taskSteps.slice(-4).map((step) => <div className={`mini-step ${step.status === 'completed' ? 'done' : step.status === 'running' ? 'active' : ''}`} key={step.stepId}><span className="mini-step-icon">{step.status === 'completed' ? <Icon name="check" /> : step.status === 'running' ? <i /> : null}</span><span>{step.description}</span></div>)}</div>}
                     </section>}
                     <section className="detail-section"><div className="section-heading"><h3>最近任务</h3><button className="text-button" onClick={() => setWorkspaceView('tasks')}>查看全部</button></div>
-                      {taskRuns.length === 0 ? <p className="details-empty">此项目还没有任务记录。</p> : taskRuns.slice(0, 3).map((run) => <button className="details-task-row" key={run.runId} onClick={() => setWorkspaceView('tasks')} title={run.runId}><span className={`task-state-dot ${run.status}`} /><span>{run.prompt || run.runId}</span><small>{taskStatusLabel(run.status)}</small></button>)}
+                      {taskRuns.length === 0 ? <p className="details-empty">此项目还没有任务记录。</p> : taskRuns.slice(0, 3).map((run) => <button className="details-task-row" key={run.runId} onClick={() => openTaskRun(run.runId)} title={run.runId}><span className={`task-state-dot ${run.status}`} /><span>{run.prompt || run.runId}</span><small>{taskStatusLabel(run.status)}</small></button>)}
                     </section>
                     <section className="detail-section"><div className="section-heading"><h3>本轮工具</h3><span className="tool-count">{tools.length}</span></div>
                       {tools.length === 0 ? <p className="details-empty">发送消息后，工具活动会显示在这里。</p> : tools.slice(-4).reverse().map((tool) => <div className="details-tool-row" key={tool.callId}><Icon name="terminal" /><span>{tool.name}</span><small className={tool.status}>{tool.status === 'running' ? '运行中' : tool.status === 'done' ? '完成' : '失败'}</small></div>)}
@@ -539,14 +590,25 @@ export default function App() {
                 </section>
               : workspaceView === 'tasks'
                 ? project
-                  ? <div className="workspace task-workspace"><TaskPanel key={project.path} projectPath={project.path} busy={busy} fileChanges={taskChanges} initialPrompt={taskPromptDraft} onInitialPromptConsumed={clearTaskPromptDraft} /></div>
+                  ? remoteProject
+                    ? <div className="workspace-view"><section className="empty-state"><h1>远端项目暂不支持任务模式</h1><p>任务计划、质量门禁与 worktree 依赖本地工作区和 Git。请切换到「只聊天」，让 Agent 用 ssh_* 工具在远端执行。</p><button className="project-button" onClick={() => setWorkspaceView('chat')}>切换到对话</button></section></div>
+                    : starting
+                      ? <div className="workspace-view"><section className="empty-state"><h1>正在切换项目</h1><p>ForgeX 正在准备工作区。</p></section></div>
+                    : <div className="workspace task-workspace"><TaskPanel key={project.path} projectPath={project.path} busy={busy} fileChanges={taskChanges} initialPrompt={taskPromptDraft} onInitialPromptConsumed={clearTaskPromptDraft} focusComposer={focusTaskComposer} onFocusComposerConsumed={clearTaskComposerFocus} selectedRunId={selectedTaskRunId} onSelectedRunIdChange={setSelectedTaskRunId} /></div>
                   : <div className="workspace-view"><section className="empty-state"><h1>先选择一个项目</h1><p>任务计划和历史记录会按项目保存。</p><button className="project-button" onClick={() => void chooseProject()}>选择项目文件夹</button></section></div>
                 : project
-                  ? <div className="workspace git-workspace"><GitPanel key={project.path} projectPath={project.path} visible={gitVisible} suspended={approval !== null} api={window.forgex} /></div>
+                  ? starting
+                      ? <div className="workspace-view"><section className="empty-state"><h1>正在切换项目</h1><p>ForgeX 正在准备工作区。</p></section></div>
+                    : <div className="workspace git-workspace"><GitPanel key={project.path} projectPath={project.path} visible={gitVisible} suspended={approval !== null} readOnly={Boolean(remoteProject)} api={window.forgex} /></div>
                   : <div className="workspace-view"><section className="empty-state"><h1>先选择一个项目</h1><p>选择本机项目后，可查看 Git 状态和文件差异。</p><button className="project-button" onClick={() => void chooseProject()}>选择项目文件夹</button></section></div>}
       </section>
       {showSshHosts && <SshHostPanel api={window.forgex} suspended={approval !== null} mismatches={sshMismatches}
-        setMismatches={setSshMismatches} onClose={() => {
+        setMismatches={setSshMismatches}
+        onOpenProject={(selection) => {
+          setShowSshHosts(false);
+          requestOpenProject(selection);
+        }}
+        onClose={() => {
           setShowSshHosts(false);
           sshLauncherRef.current?.focus();
         }} />}
@@ -565,6 +627,11 @@ export default function App() {
       </div>}
     </main>
   );
+}
+
+/** 项目位置展示：远端项目显示 host:远端路径，本地项目显示本地路径 */
+function projectLocation(project: ProjectSelection): string {
+  return project.remote ? `${project.remote.hostName}:${project.remote.remoteRoot}` : project.path;
 }
 
 function permissionModeLabel(mode: PermissionMode | undefined): string {

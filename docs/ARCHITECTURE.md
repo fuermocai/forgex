@@ -194,7 +194,8 @@ crates/executor ──► serde / serde_json（独立进程，无 TS 依赖）
 
 | 工具 | 注册条件 | 风险级别 |
 | --- | --- | --- |
-| `ssh_inspect` | `security.remoteHosts` 非空 | read |
+| `ssh_inspect` | `security.remoteHosts` 非空，或宿主应用（桌面端 SSH 面板）注入了已核对指纹的主机 | read |
+| `ssh_exec` / `ssh_read_file` / `ssh_list_dir` / `ssh_write_file` / `ssh_edit_file` | 至少一台授权主机配置了 `remoteRoot`（远端工作目录） | execute / read / write |
 | `lsp` | `tools.languageServers` 非空 | execute |
 | `apply_workspace_edit` | 同上（与 `lsp` 同批，共享 `WorkspaceEditPreviewStore`） | write |
 | `code_session` | `tools.codeExecution.enabled` | execute |
@@ -207,9 +208,13 @@ crates/executor ──► serde / serde_json（独立进程，无 TS 依赖）
 
 `lsp`、`apply_workspace_edit`、`code_session`、`dap_debug`、`browser_automation` 以及三个记忆写入工具设置了 `alwaysRequireApproval: true`，即使处于 `trusted` / `yolo` 模式也逐次请求审批。其中 `apply_workspace_edit`、`code_session`、`dap_debug`、`browser_automation` 还要求 `requireCompleteApprovalPreview`，预览未展示完整则拒绝执行。
 
+远端工作工具（`ssh_exec` 等）**不**设置 `alwaysRequireApproval`：是否审批由 PolicyEngine 按权限模式判定（`standard` 下命令默认需审批、远端写入需审批，`trusted` 下执行按 `requireApprovalForExecute`、`yolo` 放行）。标准模式默认自动放行仅限本地工作区的普通文件编辑工具。目录边界（`remoteRoot` + `..`/软链接复核）与破坏性程序拒绝在所有模式下都生效。
+
+`workspaceMode: 'remote'`（桌面端“把远端目录作为项目打开”）只注册 `ssh_*` 与 `web_search` / `github_query` / 记忆工具，本地文件、命令与 Git 工具全部不注册。此时本地 cwd 只是 `userData/remote-projects/` 下的占位目录，用于承载会话库与配置；项目绑定的主机在注入白名单时用**用户选定的远端目录**覆盖 `remoteRoot`（面板支持从 `/` 开始浏览或直接输入任意绝对路径，`/` 本身不能作为项目根）。桌面端的任务模式与 Git 面板在该模式下禁用并给出明确提示。
+
 ### 8.4 隔离边界
 
-`code_session`、`dap_debug`、`browser_automation` 与 `ssh_inspect` 不是沙箱：它们以当前 OS 用户权限运行，审批只控制"是否执行"，不限制进程可访问的文件与网络。详见 [安全设计](SECURITY.md) 第 9 节。
+`code_session`、`dap_debug`、`browser_automation`、`ssh_inspect` 与远端工作工具不是沙箱：它们以当前 OS 用户（或远端登录用户）权限运行，审批只控制"是否执行"，不限制进程可访问的文件与网络。详见 [安全设计](SECURITY.md) 第 9 节。
 
 ### 8.5 后台任务（Background Tasks）
 

@@ -56,6 +56,16 @@ export function registerShellIpcHandlers(owner: BrowserWindow, runtime: DesktopR
     return { path, name: basename(path) };
   };
 
+  const openRemoteProject = async (event: IpcMainInvokeEvent, input: unknown): Promise<ProjectSelection> => {
+    assertTrustedSender(event, owner);
+    if (!isRecord(input) || Object.keys(input).some((key) => key !== 'hostId' && key !== 'remoteRoot')
+      || typeof input.hostId !== 'string' || typeof input.remoteRoot !== 'string'
+      || input.remoteRoot.length === 0 || input.remoteRoot.length > 4096) {
+      throw new Error('远端项目参数无效');
+    }
+    return runtime.openRemoteProject({ hostId: sshId(input.hostId), remoteRoot: input.remoteRoot });
+  };
+
   const connectModel = async (event: IpcMainInvokeEvent, input: unknown) => {
     assertTrustedSender(event, owner);
     if (!isRecord(input) || typeof input.providerId !== 'string' || typeof input.baseUrl !== 'string'
@@ -284,6 +294,11 @@ export function registerShellIpcHandlers(owner: BrowserWindow, runtime: DesktopR
       return runtime.runSshDiagnostic(parseOperation(row), parseRemoteDiagAction(row.action));
     }],
     [IPC_CHANNELS.cancelSshOperation, (value) => runtime.cancelSshOperation(sshId(value))],
+    [IPC_CHANNELS.listRemoteDirectory, (value) => {
+      const row = sshRecord(value, ['id', 'operationId', 'path']);
+      if (typeof row.path !== 'string' || row.path.length === 0 || row.path.length > 4096) throw new Error('远端目录路径无效');
+      return runtime.listRemoteDirectory({ ...parseOperation(row), path: row.path });
+    }],
   ]);
   for (const [channel, handle] of sshHandlers) {
     ipcMain.handle(channel, (event, ...args: unknown[]) => {
@@ -297,6 +312,7 @@ export function registerShellIpcHandlers(owner: BrowserWindow, runtime: DesktopR
   ipcMain.handle(IPC_CHANNELS.setPermissionMode, setPermissionMode);
   ipcMain.handle(IPC_CHANNELS.recentProjects, recentProjects);
   ipcMain.handle(IPC_CHANNELS.selectProject, selectProject);
+  ipcMain.handle(IPC_CHANNELS.openRemoteProject, openRemoteProject);
   ipcMain.handle(IPC_CHANNELS.connectModel, connectModel);
   ipcMain.handle(IPC_CHANNELS.startSession, startSession);
   ipcMain.handle(IPC_CHANNELS.sendMessage, sendMessage);
@@ -325,7 +341,7 @@ export function registerShellIpcHandlers(owner: BrowserWindow, runtime: DesktopR
 
   return () => {
     for (const channel of sshHandlers.keys()) ipcMain.removeHandler(channel);
-    for (const channel of [IPC_CHANNELS.appState, IPC_CHANNELS.setPermissionMode, IPC_CHANNELS.recentProjects, IPC_CHANNELS.selectProject, IPC_CHANNELS.connectModel,
+    for (const channel of [IPC_CHANNELS.appState, IPC_CHANNELS.setPermissionMode, IPC_CHANNELS.recentProjects, IPC_CHANNELS.selectProject, IPC_CHANNELS.openRemoteProject, IPC_CHANNELS.connectModel,
       IPC_CHANNELS.startSession, IPC_CHANNELS.sendMessage, IPC_CHANNELS.cancelTurn, IPC_CHANNELS.startTask,
       IPC_CHANNELS.cancelTask, IPC_CHANNELS.resolveTaskPlan, IPC_CHANNELS.listTasks, IPC_CHANNELS.taskDetail,
       IPC_CHANNELS.resumeTask, IPC_CHANNELS.reconcileTask, IPC_CHANNELS.taskDiff, IPC_CHANNELS.cleanTask,

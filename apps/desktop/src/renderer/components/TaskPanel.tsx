@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { DesktopEvent, DesktopTaskDetail, DesktopTaskPlan, DesktopTaskRunOptions, DesktopTaskRunSummary, DesktopTaskWorktreeDiff, DesktopWorkflowOption } from '../../shared/desktop-api.js';
 import { FileChanges } from './FileChanges.js';
 
@@ -8,11 +8,14 @@ export function TaskPanel(props: {
   fileChanges: Extract<DesktopEvent, { type: 'task:file-changes' }> | null;
   initialPrompt?: string;
   onInitialPromptConsumed?(): void;
+  focusComposer: boolean;
+  onFocusComposerConsumed(): void;
+  selectedRunId: string | null;
+  onSelectedRunIdChange(runId: string | null): void;
 }) {
   const [runs, setRuns] = useState<DesktopTaskRunSummary[]>([]);
   const [workflows, setWorkflows] = useState<DesktopWorkflowOption[]>([]);
   const [detail, setDetail] = useState<DesktopTaskDetail | null>(null);
-  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [prompt, setPrompt] = useState('');
   const [workflowId, setWorkflowId] = useState('');
   const [worktree, setWorktree] = useState(false);
@@ -28,12 +31,19 @@ export function TaskPanel(props: {
   const [diff, setDiff] = useState<DesktopTaskWorktreeDiff | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const promptRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     if (!props.initialPrompt) return;
     setPrompt(props.initialPrompt);
     props.onInitialPromptConsumed?.();
   }, [props.initialPrompt, props.onInitialPromptConsumed]);
+
+  useEffect(() => {
+    if (!props.focusComposer) return;
+    if (!props.busy) promptRef.current?.focus();
+    props.onFocusComposerConsumed();
+  }, [props.busy, props.focusComposer, props.onFocusComposerConsumed]);
 
   const refreshRuns = useCallback(async () => {
     setRuns(await window.forgex.listTasks());
@@ -45,7 +55,6 @@ export function TaskPanel(props: {
 
   useEffect(() => {
     setError('');
-    setSelectedRunId(null);
     setDetail(null);
     void Promise.all([window.forgex.listTasks(), window.forgex.listWorkflows()])
       .then(([nextRuns, nextWorkflows]) => {
@@ -61,10 +70,10 @@ export function TaskPanel(props: {
           setActivity([]);
           setDraftPlan(null);
           setError('');
-          if (event.runId) setSelectedRunId(event.runId);
+          if (event.runId) props.onSelectedRunIdChange(event.runId);
           break;
         case 'task:run-created':
-          setSelectedRunId(event.runId);
+          props.onSelectedRunIdChange(event.runId);
           void refreshRuns().catch((reason: unknown) => setError(messageOf(reason)));
           break;
         case 'task:planned':
@@ -85,7 +94,7 @@ export function TaskPanel(props: {
         case 'task:finished':
           setPhase(event.message);
           if (event.runId) {
-            setSelectedRunId(event.runId);
+            props.onSelectedRunIdChange(event.runId);
             void refreshDetail(event.runId).catch((reason: unknown) => setError(messageOf(reason)));
           }
           void refreshRuns().catch((reason: unknown) => setError(messageOf(reason)));
@@ -94,19 +103,19 @@ export function TaskPanel(props: {
           break;
       }
     });
-  }, [props.projectPath, refreshDetail, refreshRuns]);
+  }, [props.onSelectedRunIdChange, props.projectPath, refreshDetail, refreshRuns]);
 
   useEffect(() => {
-    if (!selectedRunId) {
+    if (!props.selectedRunId) {
       setDetail(null);
       return;
     }
-    void refreshDetail(selectedRunId).catch((reason: unknown) => setError(messageOf(reason)));
-  }, [selectedRunId, refreshDetail]);
+    void refreshDetail(props.selectedRunId).catch((reason: unknown) => setError(messageOf(reason)));
+  }, [props.selectedRunId, refreshDetail]);
 
   useEffect(() => {
     setResetBudget(false);
-  }, [selectedRunId]);
+  }, [props.selectedRunId]);
 
   const start = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -191,26 +200,30 @@ export function TaskPanel(props: {
         <form className="task-create" onSubmit={(event) => void start(event)}>
           <div className="task-kicker">任务执行</div>
           <h1>写下目标，先审阅计划，再开始执行</h1>
-          <textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} rows={4}
+          <textarea ref={promptRef} value={prompt} onChange={(event) => setPrompt(event.target.value)} rows={4}
             placeholder="描述想完成的结果。ForgeX 会先整理步骤和验收方式，等你确认后再执行。" disabled={props.busy || loading} />
           <div className="task-options">
-            <label>工作流
-              <select value={workflowId} onChange={(event) => setWorkflowId(event.target.value)} disabled={props.busy || loading}>
-                <option value="">自动规划</option>
-                {workflows.map((workflow) => <option key={workflow.id} value={workflow.id}>{workflow.name}</option>)}
-              </select>
-            </label>
-            <label>预算
-              <select value={budget} onChange={(event) => setBudget(event.target.value as DesktopTaskRunOptions['budget'])} disabled={props.busy || loading}>
-                <option value="default">配置默认值</option>
-                <option value="standard">标准</option>
-                <option value="extended">扩展</option>
-              </select>
-            </label>
-            <label className="task-check"><input type="checkbox" checked={requirements} onChange={(event) => setRequirements(event.target.checked)} disabled={props.busy || loading} />需求验收草案</label>
-            <label className="task-check"><input type="checkbox" checked={repair} onChange={(event) => setRepair(event.target.checked)} disabled={props.busy || loading} />启用一次门禁修复</label>
-            <label className="task-check"><input type="checkbox" checked={worktree} onChange={(event) => setWorktree(event.target.checked)} disabled={props.busy || loading} />使用 Git worktree</label>
-            <label className="task-check"><input type="checkbox" checked={planOnly} onChange={(event) => setPlanOnly(event.target.checked)} disabled={props.busy || loading} />只生成计划</label>
+            <div className="task-select-options">
+              <label className="task-option-field">工作流
+                <select value={workflowId} onChange={(event) => setWorkflowId(event.target.value)} disabled={props.busy || loading}>
+                  <option value="">自动规划</option>
+                  {workflows.map((workflow) => <option key={workflow.id} value={workflow.id}>{workflow.name}</option>)}
+                </select>
+              </label>
+              <label className="task-option-field">预算
+                <select value={budget} onChange={(event) => setBudget(event.target.value as DesktopTaskRunOptions['budget'])} disabled={props.busy || loading}>
+                  <option value="default">配置默认值</option>
+                  <option value="standard">标准</option>
+                  <option value="extended">扩展</option>
+                </select>
+              </label>
+            </div>
+            <div className="task-check-options" role="group" aria-label="执行选项">
+              <label className="task-check"><input type="checkbox" checked={requirements} onChange={(event) => setRequirements(event.target.checked)} disabled={props.busy || loading} />需求验收草案</label>
+              <label className="task-check"><input type="checkbox" checked={repair} onChange={(event) => setRepair(event.target.checked)} disabled={props.busy || loading} />启用一次门禁修复</label>
+              <label className="task-check"><input type="checkbox" checked={worktree} onChange={(event) => setWorktree(event.target.checked)} disabled={props.busy || loading} />使用 Git worktree</label>
+              <label className="task-check"><input type="checkbox" checked={planOnly} onChange={(event) => setPlanOnly(event.target.checked)} disabled={props.busy || loading} />只生成计划</label>
+            </div>
           </div>
           {worktree && <p className="task-caveat">worktree 要求 Git 工作区干净，只隔离文件修改和分支，不替代 OS 沙箱。</p>}
           <div className="task-submit-row">
@@ -225,7 +238,7 @@ export function TaskPanel(props: {
           <h2>运行进度</h2>
           <ol>{activity.map((item, index) => <li key={`${index}:${item}`}>{item}</li>)}</ol>
         </section>}
-        {props.fileChanges && (!selectedRunId || selectedRunId === props.fileChanges.runId) &&
+        {props.fileChanges && (!props.selectedRunId || props.selectedRunId === props.fileChanges.runId) &&
           <FileChanges key={props.fileChanges.runId} changes={props.fileChanges.changes} />}
         {draftPlan && <section className="task-detail task-plan-preview">
           <div className="task-kicker">计划预览</div><h2>{draftPlan.userRequest}</h2>
@@ -258,8 +271,8 @@ export function TaskPanel(props: {
       <aside className="task-history">
         <div className="task-history-heading"><h2>任务记录</h2><button type="button" className="secondary-button" onClick={() => void refreshRuns()}>刷新</button></div>
         {runs.length === 0 ? <p className="sidebar-empty">当前项目还没有任务记录</p> : runs.map((run) => (
-          <button key={run.runId} type="button" className={`task-run-row ${selectedRunId === run.runId ? 'selected' : ''}`}
-            onClick={() => setSelectedRunId(run.runId)} title={run.runId}>
+          <button key={run.runId} type="button" className={`task-run-row ${props.selectedRunId === run.runId ? 'selected' : ''}`}
+            onClick={() => props.onSelectedRunIdChange(run.runId)} title={run.runId}>
             <span className={`task-status ${run.status}`}>{run.status}</span>
             <strong>{run.prompt || run.runId}</strong>
             <small>{run.createdAt.replace('T', ' ').slice(0, 16)} · {run.isolation === 'worktree' ? 'worktree' : '原地'}</small>

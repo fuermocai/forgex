@@ -1,6 +1,6 @@
-import { randomUUID } from 'node:crypto';
-import { realpath, stat } from 'node:fs/promises';
-import { basename, isAbsolute, resolve } from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, realpath, stat } from 'node:fs/promises';
+import { basename, isAbsolute, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
 import { createRuntime, type CreateRuntimeOptions, type ForgeRuntime } from '../../../cli/src/runtime/create-runtime.js';
 import { runCommand } from '../../../cli/src/commands/run.js';
@@ -32,14 +32,18 @@ import type {
   GitSnapshot,
   GitStatusResult,
   PermissionMode,
+  ProjectSelection,
   SessionSummary,
 } from '../shared/desktop-api.js';
+import type { RemoteProjectBinding } from '../shared/desktop-api.js';
+import { normalizeRemoteRoot } from '../../../../packages/devops/src/ssh/ssh-remote.js';
 import { DesktopApprovalBroker } from './desktop-approval-broker.js';
 import { DesktopGitService } from './desktop-git-service.js';
 import { DesktopTaskService, toDesktopPlan } from './desktop-task-service.js';
 import { RecentProjectStore } from './recent-project-store.js';
 
 import type { RemoteDiagActionDto, SshHostOperation, SshHostProfile, SshHostProfileInput } from '../shared/desktop-api.js';
+import type { RemoteHostConfig } from '../../../../packages/shared/src/types/index.js';
 import type { DesktopSshService } from './desktop-ssh-service.js';
 import type { SshHostStore } from './ssh-host-store.js';
 
@@ -61,6 +65,10 @@ export class DesktopRuntime {
 
   private readonly sshOperations = new Map<string, { hostId: string; controller: AbortController }>();
   private readonly probedFingerprints = new Map<string, { profile: SshHostProfile; fingerprint: string }>();
+  /** 远端项目：本地占位目录 → 远端绑定。键是 resolve 后的本地路径。 */
+  private readonly remoteProjects = new Map<string, RemoteProjectBinding>();
+  /** Agent 运行期间改了主机配置：等本轮结束后再重建运行时应用 */
+  private sshHostsDirty = false;
   private closing = false;
 
   constructor(
@@ -68,9 +76,17 @@ export class DesktopRuntime {
     private readonly recentProjectStore: RecentProjectStore,
     private readonly sshHosts: SshHostStore,
     private readonly sshService: DesktopSshService,
+    /** 远端项目占位目录的父目录（app.getPath('userData')/remote-projects） */
+    private readonly remoteProjectsRoot: string,
   ) {
     this.approvals = new DesktopApprovalBroker(emit);
-    for (const project of recentProjectStore.list()) this.authorizedProjectPaths.add(resolve(project.path));
+    for (const project of recentProjectStore.list()) {
+      this.authorizedProjectPaths.add(resolve(project.path));
+      // 只有确实落在占位目录下的记录才恢复为远端项目，避免被改写的历史记录把本地目录当成远端
+      if (project.remote && isInside(this.remoteProjectsRoot, project.path)) {
+        this.remoteProjects.set(remoteProjectKey(project.path), project.remote);
+      }
+    }
   }
 
   listSshHosts() { return this.sshHosts.list(); }
@@ -88,21 +104,23 @@ export class DesktopRuntime {
     }
   }
 
-  saveSshHost(input: SshHostProfileInput & { id?: string }) {
+  async saveSshHost(input: SshHostProfileInput & { id?: string }) {
     const old = input.id ? this.requireHost(input.id) : undefined;
     const sameIdentity = old?.host === input.host && old.port === input.port && old.username === input.username;
     const saved = this.sshHosts.upsert({ ...input, id: old?.id ?? randomUUID(),
       hostKeyFingerprint: sameIdentity ? old.hostKeyFingerprint : null });
     this.invalidateHost(saved.id);
+    await this.applySshHostsChange();
     return saved;
   }
 
-  deleteSshHost(id: string): void {
+  async deleteSshHost(id: string): Promise<void> {
     this.sshHosts.remove(id);
     this.invalidateHost(id);
+    await this.applySshHostsChange();
   }
 
-  trustSshHostKey(id: string, fingerprint: string) {
+  async trustSshHostKey(id: string, fingerprint: string) {
     const profile = this.requireHost(id);
     const probe = this.probedFingerprints.get(id);
     if (!probe || probe.fingerprint !== fingerprint || probe.profile.host !== profile.host
@@ -110,7 +128,70 @@ export class DesktopRuntime {
       || probe.profile.hostKeyFingerprint !== profile.hostKeyFingerprint) throw new Error('请重新探测并核对主机指纹');
     const saved = this.sshHosts.upsert({ ...profile, hostKeyFingerprint: fingerprint });
     this.invalidateHost(id);
+    await this.applySshHostsChange();
     return saved;
+  }
+
+  /**
+   * 把 SSH 面板里"已核对指纹"的主机映射为 Agent 侧授权白名单。
+   *
+   * 只有 hostKeyFingerprint 已确认的主机能进入这里：注册即等于授权 Agent
+   * 对它执行只读诊断。指纹未核对的主机仍可被用户手动测试，但不会交给模型。
+   *
+   * 打开远端项目时，该项目绑定的主机用项目的远端路径覆盖 remoteRoot：
+   * 项目授权边界以用户打开项目时选择的目录为准，而不是主机上的全局默认目录。
+   */
+  private agentRemoteHosts(binding?: RemoteProjectBinding): RemoteHostConfig[] {
+    let profiles: SshHostProfile[];
+    try {
+      profiles = this.sshHosts.list();
+    } catch (err) {
+      this.emit({ type: 'notice', level: 'warn', message: `SSH 主机配置读取失败，Agent 暂时无法使用 ssh_inspect：${redactText(err instanceof Error ? err.message : String(err))}` });
+      return [];
+    }
+    const hosts: RemoteHostConfig[] = [];
+    for (const profile of profiles) {
+      const fingerprint = profile.hostKeyFingerprint;
+      if (!fingerprint || !profile.privateKeyPath) continue;
+      const remoteRoot = binding && binding.hostId === profile.id ? binding.remoteRoot : profile.remoteRoot;
+      hosts.push({
+        host: profile.host,
+        port: profile.port,
+        username: profile.username,
+        privateKeyPath: profile.privateKeyPath,
+        hostKeyFingerprint: fingerprint,
+        // 显示名称作为别名，Agent 可以按用户熟悉的名称指定主机
+        aliases: [profile.name],
+        // 填写了远端工作目录，才向 Agent 开放该主机上的命令执行与文件读写
+        ...(remoteRoot ? { remoteRoot } : {}),
+      });
+    }
+    return hosts;
+  }
+
+  /**
+   * 主机配置变化后重建运行时，让 ssh_inspect 的白名单立即生效。
+   * 运行中不能打断当前回合：标记 dirty，等本轮结束再重建。
+   */
+  private async applySshHostsChange(): Promise<void> {
+    if (this.closing || !this.runtime || !this.projectPath) return;
+    if (this.activeRun) {
+      this.sshHostsDirty = true;
+      return;
+    }
+    const sessionId = this.runtime.agent.sessionId;
+    try {
+      await this.startProject(this.projectPath, sessionId);
+    } catch (err) {
+      this.emit({ type: 'notice', level: 'warn', message: `SSH 主机已保存，但重建会话失败：${redactText(err instanceof Error ? err.message : String(err))}` });
+    }
+  }
+
+  /** 本轮结束后补做延迟的运行时重建 */
+  private refreshSshHostsAfterRun(): void {
+    if (!this.sshHostsDirty) return;
+    this.sshHostsDirty = false;
+    void this.applySshHostsChange();
   }
 
   probeSshHost(input: SshHostOperation) {
@@ -129,6 +210,11 @@ export class DesktopRuntime {
 
   runSshDiagnostic(input: SshHostOperation, action: RemoteDiagActionDto) {
     return this.runSshOperation(input, (profile, signal) => this.sshService.diagnose(profile, action, signal));
+  }
+
+  /** 列出远端目录的子目录：让用户从根目录开始自由选择远端项目路径 */
+  listRemoteDirectory(input: SshHostOperation & { path: string }) {
+    return this.runSshOperation(input, (profile, signal) => this.sshService.listDirectories(profile, input.path, signal));
   }
 
   cancelSshOperation(id: string): void {
@@ -158,6 +244,60 @@ export class DesktopRuntime {
 
   authorizeProjectPath(path: string): void {
     this.authorizedProjectPaths.add(resolve(path));
+  }
+
+  /**
+   * 把已授权主机的远端目录作为项目打开。
+   *
+   * 主机必须已完成指纹核对；路径由用户在 SSH 面板里浏览或输入决定，可以是任意
+   * 绝对路径（不再要求落在主机默认远端工作目录内）——用户显式选定的这个目录
+   * 就是该项目的授权边界，工具只会在它之内读写。模型无法自行扩大这个边界。
+   * 本地只创建一个占位目录承载会话与配置；代码读写全部由 ssh_* 工具完成。
+   */
+  async openRemoteProject(input: { hostId: string; remoteRoot: string }): Promise<ProjectSelection> {
+    if (this.closing) throw new Error('窗口正在关闭');
+    const profile = this.requireHost(input.hostId);
+    if (!profile.hostKeyFingerprint) {
+      throw new Error('该主机尚未核对并信任主机指纹，请先在 SSH 面板完成指纹核对与连接测试');
+    }
+    let remoteRoot: string;
+    try {
+      remoteRoot = normalizeRemoteRoot(input.remoteRoot.trim());
+    } catch {
+      throw new Error('远端项目路径必须是绝对路径，例如 /home/pms/searxng，且不能包含 . 或 .. 段');
+    }
+    if (remoteRoot === '/') {
+      throw new Error('请选择一个具体目录作为项目根，而不是远端根目录 /');
+    }
+    const placeholder = resolve(this.remoteProjectsRoot, `${profile.id}-${remoteProjectDigest(profile.id, remoteRoot)}`);
+    await mkdir(placeholder, { recursive: true });
+    const binding: RemoteProjectBinding = { hostId: profile.id, hostName: profile.name, remoteRoot };
+    const selection: ProjectSelection = {
+      path: placeholder,
+      name: remoteProjectName(binding),
+      remote: binding,
+    };
+    this.remoteProjects.set(remoteProjectKey(placeholder), binding);
+    this.authorizedProjectPaths.add(resolve(placeholder));
+    this.recentProjectStore.remember(selection);
+    return selection;
+  }
+
+  /** 当前项目若是远端项目，返回它的远端绑定 */
+  private activeRemoteBinding(): RemoteProjectBinding | null {
+    return this.projectPath ? (this.remoteProjects.get(remoteProjectKey(this.projectPath)) ?? null) : null;
+  }
+
+  /**
+   * 校验远端绑定仍然可用：主机被删除或指纹不再受信任时拒绝，
+   * 而不是静默降级成本地项目。项目路径本身已由用户选定并持久化，
+   * 主机默认远端目录的变化不再影响它。
+   */
+  private requireUsableRemoteBinding(binding: RemoteProjectBinding): SshHostProfile {
+    const profile = this.sshHosts.list().find((row) => row.id === binding.hostId);
+    if (!profile) throw new Error('远端项目绑定的 SSH 主机已被删除，请重新在 SSH 面板中打开该项目');
+    if (!profile.hostKeyFingerprint) throw new Error('远端项目绑定的 SSH 主机指纹不再受信任，请重新核对主机指纹后再打开');
+    return profile;
   }
 
   listRecentProjects() {
@@ -247,6 +387,12 @@ export class DesktopRuntime {
     }
     if (!(await stat(absolutePath)).isDirectory()) throw new Error('所选项目路径不是文件夹');
 
+    const binding = this.remoteProjects.get(remoteProjectKey(absolutePath)) ?? null;
+    if (binding && !isInside(this.remoteProjectsRoot, absolutePath)) {
+      throw new Error('远端项目必须使用桌面端创建的占位目录');
+    }
+    if (binding) this.requireUsableRemoteBinding(binding);
+
     const sameProject = this.projectPath !== null && isSamePath(this.projectPath, absolutePath);
     const keepOverride = this.permissionModeOverride
       && (!this.permissionModeOverride.projectPath || (sameProject && isSamePath(this.permissionModeOverride.projectPath, absolutePath)));
@@ -258,6 +404,10 @@ export class DesktopRuntime {
       loaded,
       ...(sessionId ? { sessionId } : {}),
       approvalHandler: this.approvals.handler,
+      // 桌面 SSH 面板里已核对指纹的主机，直接成为 Agent 的 ssh_inspect 白名单
+      remoteHosts: this.agentRemoteHosts(binding ?? undefined),
+      // 远端项目：本地只是占位目录，不注册本地文件/命令/Git 工具
+      ...(binding ? { workspaceMode: 'remote' as const, systemPromptSuffix: remoteProjectSuffix(binding) } : {}),
     };
     const runtime = createRuntime(options);
     if (this.permissionModeOverride && (!this.permissionModeOverride.projectPath || isSamePath(this.permissionModeOverride.projectPath, absolutePath))) {
@@ -279,7 +429,9 @@ export class DesktopRuntime {
     this.unsubscribeEvents = runtime.agent.events.on((event) => this.forwardAgentEvent(event));
     const session = runtime.store.getSession(runtime.agent.sessionId);
     if (!session) throw new Error('ForgeX 未能创建会话');
-    this.recentProjectStore.remember({ path: absolutePath, name: basename(absolutePath) });
+    this.recentProjectStore.remember(binding
+      ? { path: absolutePath, name: remoteProjectName(binding), remote: binding }
+      : { path: absolutePath, name: basename(absolutePath) });
     return toSessionSummary(session);
   }
 
@@ -304,6 +456,7 @@ export class DesktopRuntime {
         this.activeController = null;
         this.activeRun = null;
         this.activeRunKind = null;
+        this.refreshSshHostsAfterRun();
       });
   }
 
@@ -312,6 +465,9 @@ export class DesktopRuntime {
     if (!prompt) throw new Error('任务描述不能为空');
     if (prompt.length > 100_000) throw new Error('任务描述超出长度限制');
     if (this.activeRun) throw new Error('Agent 正在运行，请等待或取消当前任务');
+    if (this.activeRemoteBinding()) {
+      throw new Error('远端项目暂不支持任务模式：任务计划、质量门禁与 worktree 都依赖本地工作区和 Git，请改用对话模式配合 ssh_* 工具。');
+    }
     const options = input.options ?? {};
     if (options.workflowId && options.workflowId.length > 100) throw new Error('工作流 ID 无效');
     this.launchTaskRun(prompt, options);
@@ -340,6 +496,10 @@ export class DesktopRuntime {
   }
 
   listTasks(): DesktopTaskRunSummary[] {
+    // Renderer project transitions can leave a list request in flight after the
+    // runtime has already switched to a remote project. An empty list is the
+    // correct read-only result because remote projects have no local task store.
+    if (this.activeRemoteBinding()) return [];
     return this.taskService().list();
   }
 
@@ -361,6 +521,7 @@ export class DesktopRuntime {
   }
 
   listWorkflows(): DesktopWorkflowOption[] {
+    if (this.activeRemoteBinding()) return [];
     return this.taskService().workflows();
   }
 
@@ -407,11 +568,36 @@ export class DesktopRuntime {
     if (!runtime.store.deleteSession(sessionId)) throw new Error('会话已不存在');
   }
 
-  async getGitStatus(): Promise<GitStatusResult> {
-    return this.git.status(await this.requireGitWorkspaceRoot());
+  async getGitStatus(): Promise<GitStatusResult | null> {
+    // Git status is a read-only snapshot. Returning null lets an in-flight
+    // request settle cleanly if the renderer switches to a remote project.
+    const binding = this.activeRemoteBinding();
+    if (binding) {
+      this.requireUsableRemoteBinding(binding);
+      return this.runSshOperation(
+        { id: binding.hostId, operationId: randomUUID() },
+        (profile, signal) => this.sshService.gitStatus(profile, binding.remoteRoot, signal),
+      );
+    }
+    try {
+      return await this.git.status(await this.requireGitWorkspaceRoot());
+    } catch (error) {
+      // A project can switch while requireGitWorkspaceRoot awaits filesystem
+      // validation. In that case the old renderer request is now obsolete.
+      if (this.activeRemoteBinding()) return null;
+      throw error;
+    }
   }
 
   async getGitDiff(input: { path: string; staged: boolean }): Promise<string> {
+    const binding = this.activeRemoteBinding();
+    if (binding) {
+      this.requireUsableRemoteBinding(binding);
+      return this.runSshOperation(
+        { id: binding.hostId, operationId: randomUUID() },
+        (profile, signal) => this.sshService.gitDiff(profile, binding.remoteRoot, input.path, input.staged, signal),
+      );
+    }
     return this.git.diff(await this.requireGitWorkspaceRoot(), input.path, input.staged);
   }
 
@@ -455,6 +641,9 @@ export class DesktopRuntime {
   private taskService(): DesktopTaskService {
     const runtime = this.requireRuntime();
     if (!this.projectPath || !this.workspaceRoot) throw new Error('请先选择本地项目并启动会话');
+    if (this.activeRemoteBinding()) {
+      throw new Error('远端项目不使用本地任务服务：任务记录、门禁与 worktree 只在本地项目可用，请改用对话模式。');
+    }
     return new DesktopTaskService(runtime, this.projectPath, this.workspaceRoot);
   }
 
@@ -489,7 +678,12 @@ export class DesktopRuntime {
       cwd,
       runtime,
       signal: controller.signal,
-      runtimeFactory: (runtimeOptions) => createRuntime({ ...runtimeOptions, approvalHandler: this.approvals.handler }),
+      runtimeFactory: (runtimeOptions) => createRuntime({
+        ...runtimeOptions,
+        approvalHandler: this.approvals.handler,
+        // 任务模式会因 worktree 等重建运行时，SSH 白名单必须一起带过去
+        remoteHosts: this.agentRemoteHosts(),
+      }),
       onPlan: (plan, requirements) => {
         const desktopPlan = toDesktopPlan(plan, requirements);
         this.activeTaskPlan = desktopPlan;
@@ -558,6 +752,7 @@ export class DesktopRuntime {
       this.activeTaskRunId = null;
       this.activeTaskPlan = null;
       this.pendingTaskPlan = null;
+      this.refreshSshHostsAfterRun();
     });
   }
 
@@ -565,6 +760,10 @@ export class DesktopRuntime {
     const { runtime, projectPath, workspaceRoot } = this;
     if (!runtime || !projectPath || !workspaceRoot) {
       throw new Error('请先选择本地项目并启动会话');
+    }
+    const binding = this.activeRemoteBinding();
+    if (binding) {
+      throw new Error(`远端项目没有本地 Git 工作区：请让 Agent 在 ${binding.hostName}:${binding.remoteRoot} 上用 ssh_exec 执行 git 命令。`);
     }
     const root = await realpath(workspaceRoot).catch(() => {
       throw new Error('无法访问当前项目的工作区');
@@ -633,4 +832,42 @@ function toSessionSummary(session: { id: string; title: string | null; workspace
 
 function isSamePath(left: string, right: string): boolean {
   return resolve(left).toLocaleLowerCase() === resolve(right).toLocaleLowerCase();
+}
+
+/** 远端项目映射的键：本地占位路径（Windows 下大小写不敏感） */
+function remoteProjectKey(path: string): string {
+  return resolve(path).toLocaleLowerCase();
+}
+
+/** 占位目录名后缀：同一主机同一远端路径始终映射到同一个占位目录，会话才能复用 */
+function remoteProjectDigest(hostId: string, remoteRoot: string): string {
+  return createHash('sha256').update(`${hostId}\n${remoteRoot}`).digest('hex').slice(0, 16);
+}
+
+/** 远端项目在界面上的名称：远端目录名，根目录退化为主机名 */
+function remoteProjectName(binding: RemoteProjectBinding): string {
+  const segments = binding.remoteRoot.split('/').filter(Boolean);
+  return segments.at(-1) ?? binding.hostName;
+}
+
+/** child 是否等于 root 或位于其下（按平台分隔符判断） */
+function isInside(root: string, child: string): boolean {
+  const base = resolve(root);
+  const target = resolve(child);
+  const prefix = base.endsWith(sep) ? base : `${base}${sep}`;
+  return target.toLocaleLowerCase() === base.toLocaleLowerCase()
+    || target.toLocaleLowerCase().startsWith(prefix.toLocaleLowerCase());
+}
+
+/** 远端项目的系统提示补充：说明项目在远端、本地只有占位目录、该用哪些工具 */
+function remoteProjectSuffix(binding: RemoteProjectBinding): string {
+  return [
+    '## 远端项目',
+    `- 当前项目的代码在远端主机「${binding.hostName}」的 ${binding.remoteRoot}，不在本机。`,
+    '- 本地工作区只是一个空占位目录：没有项目文件，也没有可用的本地 Git 仓库。',
+    `- 读取、搜索、修改代码和执行命令都必须使用 ssh_* 工具，host 参数填「${binding.hostName}」，远端路径相对该远端工作目录。`,
+    '- 本机未注册 read_file / list_directory / grep_search / edit_file / write_file / run_command / git_status 等本地工具；不要尝试用它们访问项目。',
+    '- 需要 Git 状态或差异时用 ssh_exec 执行 git，例如 program="git", args=["status", "--porcelain"]。',
+    '- 远端命令没有本地 OS 沙箱：只在该远端工作目录内操作，破坏性命令在所有权限模式下都会被拒绝。',
+  ].join('\n');
 }
