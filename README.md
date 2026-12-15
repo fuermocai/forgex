@@ -12,6 +12,13 @@ ForgeX 自己维护 Agent Runtime、工具权限、任务 Harness、预算治理
 - **桌面应用** 位于 `apps/desktop`，处于预览阶段；“任务”视图复用 CLI 的任务执行、验收与恢复流程。
 - 项目包含 Rust Executor 和多个可选平台沙箱后端。它们的可用性取决于平台与运行时探测；Git worktree 本身不提供 OS 级隔离。
 
+## 平台支持
+
+- CLI：Windows / Linux 为主要支持平台；macOS 基础编码功能仍为预览，本机 DevOps 诊断暂不支持。
+- Desktop：当前仅提供 Windows x64 安装包；其他平台不要视为已验证支持。
+- OS Sandbox：按本机探针结果启用，Windows SRT 为 Alpha；远程 SSH 命令不受本地 OS Sandbox 隔离。
+- 发布前门禁、安装验证与维护者操作见 [Release checklist](docs/RELEASE-CHECKLIST.md)。
+
 ## 安装
 
 ### npm

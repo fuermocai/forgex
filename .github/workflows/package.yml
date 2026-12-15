@@ -10,7 +10,7 @@ name: package
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, 'release/**']
     tags: ['v*']
   pull_request:
   workflow_dispatch:
@@ -18,6 +18,9 @@ on:
 concurrency:
   group: package-${{ github.ref }}
   cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   release-version-check:
@@ -111,7 +114,7 @@ jobs:
         with:
           name: tarball-${{ matrix.os }}
           path: dist-npm/*.tgz
-          retention-days: 7
+          retention-days: 14
 
   rust-executor:
     name: rust executor build+test
@@ -173,3 +176,88 @@ jobs:
         env:
           FORGEX_EXECUTOR: ${{ github.workspace }}/target/release/forgex-executor
         run: pnpm vitest run packages/sandbox/test/os-sandbox-linux.integration.test.ts
+
+  desktop-windows:
+    name: desktop installer smoke (windows-x64)
+    needs: release-version-check
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm desktop:package:win
+      - name: Verify clean Windows installation and startup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content -Raw apps/desktop/package.json | ConvertFrom-Json).version
+          $installer = Get-Item "apps/desktop/release/ForgeX-$version-win-x64.exe"
+          $installDir = Join-Path $env:RUNNER_TEMP 'forgex-install-smoke'
+          if (Test-Path $installDir) { throw 'Smoke install directory must be fresh' }
+          $setup = Start-Process -FilePath $installer.FullName -ArgumentList @('/S', "/D=$installDir") -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Installer exited $($setup.ExitCode)" }
+          $exe = Get-Item (Join-Path $installDir 'ForgeX.exe')
+          $profile = Join-Path $env:RUNNER_TEMP 'forgex-smoke-profile'
+          $process = Start-Process -FilePath $exe.FullName -ArgumentList "--user-data-dir=$profile" -PassThru
+          try {
+            Start-Sleep -Seconds 8
+            $process.Refresh()
+            if ($process.HasExited) { throw "Desktop exited during startup: $($process.ExitCode)" }
+          } finally {
+            if (-not $process.HasExited) { taskkill /PID $process.Id /T /F | Out-Null }
+          }
+          Get-FileHash $installer.FullName -Algorithm SHA256 | Format-List
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-windows-x64
+          path: apps/desktop/release/ForgeX-*-win-x64.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  task-release-eval:
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/task-eval.yml
+
+  draft-release:
+    name: prepare verified draft release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [release-version-check, build-test, pack-install-smoke, rust-executor, os-sandbox-integration, desktop-windows, task-release-eval]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-windows-x64
+          path: release-artifacts
+      - uses: actions/download-artifact@v4
+        with:
+          name: tarball-ubuntu-latest
+          path: release-artifacts
+      - name: Validate artifact names and create checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          cd release-artifacts
+          test -f "ForgeX-$version-win-x64.exe"
+          test -f "forgex-agent-$version.tgz"
+          sha256sum "ForgeX-$version-win-x64.exe" "forgex-agent-$version.tgz" > SHA256SUMS.txt
+      - name: Create draft only (no npm publication)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite it."
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" release-artifacts/* --verify-tag --draft --generate-notes

@@ -6,7 +6,7 @@
  *  - 按行读取：大文件不整体载入内存，达到行数/字节上限即停止；
  *  - 原子写入：先写同目录临时文件再 rename，避免中途失败留下半截文件。
  */
-import { createReadStream } from 'node:fs';
+import { createReadStream, realpathSync } from 'node:fs';
 import { chmod, open, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -159,6 +159,8 @@ async function assertTextFile(absPath: string, size: number): Promise<void> {
 
 /** 转为工作区内相对路径（统一使用 / 分隔，便于模型理解与跨平台展示） */
 export function toWorkspaceRelative(root: string, absPath: string): string {
-  const rel = relative(root, absPath);
+  // The guard returns canonical paths; normalize the existing root too (macOS /var, Windows 8.3 aliases).
+  // This helper only formats an already-authorized path; it does not grant access.
+  const rel = relative(realpathSync(root), absPath);
   return rel === '' ? '.' : rel.split(sep).join('/');
 }
