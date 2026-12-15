@@ -186,7 +186,7 @@ export function readExistingConfig(path: string): ExistingConfig {
     security: {
       mode: 'standard',
       workspaceRoots: ['.'],
-      requireApprovalForWrite: true,
+      requireApprovalForWrite: false,
       requireApprovalForExecute: true,
     },
     session: { dbPath: join('.forgex', 'events.jsonl') },

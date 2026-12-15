@@ -45,17 +45,26 @@ describe('PolicyEngine 权限模式矩阵', () => {
     expect(policy.evaluate({ tool: 'x', riskLevel: 'privileged', settings: s }).decision).toBe('deny');
   });
 
-  it('standard：写入/执行需要审批，高权限拒绝', () => {
+  it('standard：默认放行工作区写入，执行仍需审批，高权限拒绝', () => {
     const s = settingsWith({ mode: 'standard' });
     expect(policy.evaluate({ tool: 'read_file', riskLevel: 'read', settings: s }).decision).toBe('allow');
-    expect(policy.evaluate({ tool: 'edit_file', riskLevel: 'write', settings: s }).decision).toBe('ask');
+    expect(s.requireApprovalForWrite).toBe(false);
+    for (const tool of ['write_file', 'edit_file', 'edit_file_hashline']) {
+      expect(policy.evaluate({ tool, riskLevel: 'write', facts: { paths: ['src/app.ts'] }, settings: s }).decision).toBe('allow');
+    }
+    expect(policy.evaluate({ tool: 'ssh_write_file', riskLevel: 'write', facts: { paths: ['src/app.ts'] }, settings: s }).decision).toBe('ask');
     expect(policy.evaluate({ tool: 'run_command', riskLevel: 'execute', settings: s }).decision).toBe('ask');
     expect(policy.evaluate({ tool: 'x', riskLevel: 'privileged', settings: s }).decision).toBe('deny');
   });
 
-  it('standard 且关闭写入审批时直接放行（用户显式配置）', () => {
-    const s = settingsWith({ mode: 'standard', requireApprovalForWrite: false });
-    expect(policy.evaluate({ tool: 'edit_file', riskLevel: 'write', settings: s }).decision).toBe('allow');
+  it('standard 显式开启写入审批时仍逐次询问', () => {
+    const s = settingsWith({ mode: 'standard', requireApprovalForWrite: true });
+    expect(policy.evaluate({ tool: 'edit_file', riskLevel: 'write', facts: { paths: ['src/app.ts'] }, settings: s }).decision).toBe('ask');
+  });
+
+  it('standard 工具策略可以对默认免询问的文件编辑重新要求审批', () => {
+    const s = settingsWith({ mode: 'standard', toolPolicies: { edit_file: 'ask' } });
+    expect(policy.evaluate({ tool: 'edit_file', riskLevel: 'write', facts: { paths: ['src/app.ts'] }, settings: s }).decision).toBe('ask');
   });
 
   it('trusted：写入放行，执行与高权限仍需审批', () => {
@@ -90,7 +99,7 @@ describe('PolicyEngine 路径与程序规则', () => {
     const s = settingsWith();
     expect(
       policy.evaluate({ tool: 'edit_file', riskLevel: 'write', facts: { paths: ['.gitignore'] }, settings: s }).decision,
-    ).toBe('ask');
+    ).toBe('allow');
   });
 
   it('高危程序无条件拒绝，即使 yolo 模式', () => {

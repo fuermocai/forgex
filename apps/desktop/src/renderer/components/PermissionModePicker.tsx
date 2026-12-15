@@ -4,7 +4,7 @@ import { Icon } from './Icon.js';
 
 const MODES: ReadonlyArray<{ id: PermissionMode; label: string; description: string; risky?: boolean }> = [
   { id: 'readonly', label: '只读', description: '拒绝写文件和执行命令。' },
-  { id: 'standard', label: '标准', description: '写入和命令按项目审批设置处理。' },
+  { id: 'standard', label: '标准', description: '默认自动放行常规工作区文件编辑；命令、LSP 修改和其他写入仍需审批。' },
   { id: 'trusted', label: '受信', description: '写入自动放行；命令仍按审批设置处理。' },
   { id: 'yolo', label: '放开', description: '关闭人工审批并放行工具操作；硬拒绝仍生效，风险最高。', risky: true },
 ];

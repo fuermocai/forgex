@@ -97,7 +97,7 @@ const SecuritySchema = z.object({
   toolPolicies: z.record(z.enum(['allow', 'ask', 'deny'])).default({}),
   workspaceRoots: z.array(z.string().min(1)).min(1).default(['.']),
   writableRoots: z.array(z.string().min(1)).optional(),
-  requireApprovalForWrite: z.boolean().default(true),
+  requireApprovalForWrite: z.boolean().default(false),
   requireApprovalForExecute: z.boolean().default(true),
   commandTimeoutMs: z.number().int().min(1000).max(600_000).default(60_000),
   allowedPrograms: z.array(z.string()).default([]),

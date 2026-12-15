@@ -8,7 +8,7 @@
  *
  * 语义必须与 packages/security/src/policy/policy-engine.ts 的 `evaluateMode` 保持一致：
  *  readonly  只读放行，其余一律 deny
- *  standard  读放行；write / execute 按 requireApprovalFor* 决定 ask 或 allow
+ *  standard  读放行；常规工作区文件编辑默认放行，命令与其他写入仍按配置或规则审批
  *  trusted   除 privileged 外放行；execute 仍按 requireApprovalForExecute 决定
  *  yolo      全部 allow，审批被关闭
  */
@@ -20,7 +20,7 @@ export const PERMISSION_MODES: readonly PermissionMode[] = ['readonly', 'standar
 /** 各模式的一句话解释（`/mode` 列表与 doctor 自检用） */
 export const PERMISSION_MODE_LABELS: Record<PermissionMode, string> = {
   readonly: '只读：只能读，写文件/执行命令一律被策略拒绝',
-  standard: '标准：读放行，写文件与执行命令逐次人工审批',
+  standard: '标准：默认自动放行常规工作区文件编辑；命令、LSP 修改与其他写入仍需审批',
   trusted: '受信：写文件自动放行，执行命令与高危操作仍需审批',
   yolo: '放开：关闭全部审批，全部直接执行（风险自负）',
 };

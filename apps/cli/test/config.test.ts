@@ -31,6 +31,8 @@ describe('loadConfig', () => {
     expect(loaded.config.model.baseUrl).toBe('http://127.0.0.1:8000/v1');
     expect(loaded.config.model.model).toBe('local-model');
     expect(loaded.config.security.mode).toBe('standard');
+    expect(loaded.config.security.requireApprovalForWrite).toBe(false);
+    expect(loaded.config.security.requireApprovalForExecute).toBe(true);
     expect(loaded.config.security.windowsSandboxBackend).toBe('srt');
     expect(loaded.config.security.workspaceRoots).toEqual([resolve(dir)]);
     expect(loaded.config.session.dbPath).toBe(resolve(dir, '.forgex', 'events.jsonl'));
@@ -58,6 +60,15 @@ describe('loadConfig', () => {
       maxConcurrentWorkers: 2,
       maxTotalWorkers: 16,
     });
+  });
+
+  it('preserves an explicit request to approve every file write', async () => {
+    await writeFile(join(dir, 'forgex.config.json'), JSON.stringify({
+      security: { requireApprovalForWrite: true },
+    }), 'utf8');
+
+    const loaded = loadConfig({ cwd: dir, env: {}, skipGlobal: true, skipCredentials: true, logger: silent });
+    expect(loaded.config.security.requireApprovalForWrite).toBe(true);
   });
 
   it('allows selecting WSL Bubblewrap as the Windows sandbox backend', async () => {

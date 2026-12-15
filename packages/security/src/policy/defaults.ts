@@ -2,7 +2,7 @@
  * 安全策略默认值。
  *
  * 设计原则：
- *  - 默认"最保守"：standard 模式下所有命令都需要人工审批，所有写入也需要审批。
+ *  - standard 模式默认允许工作区内的常规代码编辑，命令执行与其他写入工具仍需审批。
  *  - 删除 / 重启 / 分区 / 防火墙 / 服务管理等高风险操作无条件拒绝，配置无法放开，
  *    只能由用户显式修改代码（而不是模型输出）来调整；递归删除的等价写法
  *    （`-r -f`、`-Rf`、`--recursive --force`）由 CommandGuard 在结构层统一拦截。
@@ -132,7 +132,7 @@ export function createDefaultPolicySettings(options: DefaultPolicyOptions): Poli
     deniedArgPatterns: options.deniedArgPatterns ?? [...DEFAULT_DENIED_ARG_PATTERNS],
     envAllowlist: [...DEFAULT_ENV_ALLOWLIST],
     commandTimeoutMs: options.commandTimeoutMs ?? 60_000,
-    requireApprovalForWrite: options.requireApprovalForWrite ?? true,
+    requireApprovalForWrite: options.requireApprovalForWrite ?? false,
     requireApprovalForExecute: options.requireApprovalForExecute ?? true,
     ...(options.auditLogPath ? { auditLogPath: options.auditLogPath } : {}),
     remoteHosts: options.remoteHosts ?? [],

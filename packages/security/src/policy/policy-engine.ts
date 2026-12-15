@@ -54,6 +54,9 @@ const RISK_LABEL: Record<RiskLevel, string> = {
   privileged: '高权限系统操作',
 };
 
+/** 标准模式可默认执行的普通工作区文件编辑工具。 */
+const STANDARD_AUTO_APPROVE_WRITE_TOOLS = new Set(['write_file', 'edit_file', 'edit_file_hashline']);
+
 export class PolicyEngine {
   /**
    * 评估一次工具调用。
@@ -73,7 +76,7 @@ export class PolicyEngine {
       return { decision: 'deny', reason: `工具 ${input.tool} 被项目策略拒绝`, rule: 'tool_policy_deny' };
     }
 
-    const modeDecision = this.evaluateMode(riskLevel, settings);
+    const modeDecision = this.evaluateMode(input.tool, riskLevel, settings);
     if (modeDecision.decision === 'deny') return modeDecision;
     if (toolOverride === 'ask') {
       return { decision: 'ask', reason: `工具 ${input.tool} 按项目策略需要审批`, rule: 'tool_policy_ask' };
@@ -174,7 +177,7 @@ export class PolicyEngine {
   }
 
   /** 权限模式矩阵 */
-  private evaluateMode(riskLevel: RiskLevel, settings: PolicySettings): PolicyEvaluation {
+  private evaluateMode(tool: string, riskLevel: RiskLevel, settings: PolicySettings): PolicyEvaluation {
     const mode: PermissionMode = settings.mode;
     const label = RISK_LABEL[riskLevel];
 
@@ -194,9 +197,13 @@ export class PolicyEngine {
           return { decision: 'allow', reason: '普通模式允许只读操作', rule: 'mode_standard' };
         }
         if (riskLevel === 'write') {
-          return settings.requireApprovalForWrite
-            ? { decision: 'ask', reason: '修改文件需要人工审批', rule: 'mode_standard' }
-            : { decision: 'allow', reason: '普通模式允许修改工作区文件', rule: 'mode_standard' };
+          if (settings.requireApprovalForWrite) {
+            return { decision: 'ask', reason: '文件修改按配置需要人工审批', rule: 'mode_standard' };
+          }
+          if (STANDARD_AUTO_APPROVE_WRITE_TOOLS.has(tool)) {
+            return { decision: 'allow', reason: '标准模式允许修改授权工作区内的代码文件', rule: 'mode_standard' };
+          }
+          return { decision: 'ask', reason: `写入工具 ${tool} 在标准模式下需要人工审批`, rule: 'mode_standard' };
         }
         if (riskLevel === 'execute') {
           return settings.requireApprovalForExecute

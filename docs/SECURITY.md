@@ -22,7 +22,7 @@ ForgeX 的假设是：**模型输出不可信**。模型可能被提示注入、
 | 模式 | read | write | execute | privileged |
 | --- | --- | --- | --- | --- |
 | `readonly` | allow | deny | deny | deny |
-| `standard`（默认） | allow | ask（可配置为 allow） | ask | deny |
+| `standard`（默认） | allow | 常规本地文件编辑 allow，其余 ask | ask | deny |
 | `trusted` | allow | allow | ask | ask |
 | `yolo` | allow | allow | allow | allow |
 
@@ -34,6 +34,8 @@ ForgeX 的假设是：**模型输出不可信**。模型可能被提示注入、
 4. `allowedPrograms` 未命中时降级为 `ask`（不是放行）。
 
 `PRIVILEGED` 工具在 `standard` 下永远拒绝，模型无法通过任何参数改变这一点。
+
+标准模式默认免审批的写入工具只有 `write_file`、`edit_file` 和 `edit_file_hashline`，且仍须通过工作区可写根目录与受保护路径检查。可将 `requireApprovalForWrite` 设为 `true`，恢复这些文件编辑的逐次审批。LSP WorkspaceEdit、远端写入、记忆写入等工具仍按自身策略审批。执行命令默认需要审批，`requireApprovalForExecute: false` 可关闭这项逐次审批，但程序黑名单、命令结构校验和硬拒绝规则仍生效。
 
 ## 3. 审批流程
 

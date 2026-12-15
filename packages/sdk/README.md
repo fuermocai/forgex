@@ -81,7 +81,7 @@ For filesystem tools, resolve paths through `context.workspace.resolve()` and de
 
 - `runtime.sessions` provides workspace-scoped `list`, `get`, `getMessages`, `fork`, `rename`, and `delete`. A session from another workspace cannot be resumed or accessed through this facade.
 - Catch `ForgeXError` for SDK operation failures. `code` and `retryable` are stable machine-readable fields; Agent model/tool outcomes are returned in `ForgeXRunResult`.
-- Permission mode defaults to `standard`; writes and command execution require approval by default. If no approval handler is supplied, approval requests are denied.
+- Permission mode defaults to `standard`; `write_file`, `edit_file`, and `edit_file_hashline` edits inside writable workspace roots are auto-approved. Other writes and command execution require approval by default. Set `requireApprovalForWrite: true` to ask before each ordinary file edit. If no approval handler is supplied, approval requests are denied.
 - Hard policy denials stay active in every permission mode.
 - Session events are kept in memory by default. `sessionPath` enables durable sessions; evidence and separate audit files are opt-in.
 - The SDK is the single-Agent runtime layer. CLI task Harness, TUI, Desktop UI, and CLI-managed subagent worktrees remain application-layer features.
