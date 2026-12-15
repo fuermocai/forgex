@@ -114,6 +114,8 @@ export interface LoopResult {
   /** 本轮最终可展示给用户的文本 */
   text: string;
   reason: TurnEndReason;
+  /** Request was never sent because estimated input + minimum output did not fit. */
+  stopCause?: 'token_admission';
   /** 实际模型请求次数 */
   iterations: number;
   /** 本轮执行的工具调用总数 */
@@ -333,7 +335,7 @@ export class AgentLoop {
       const allowedOutput = remaining === undefined ? undefined : Math.min(this.provider.config.maxOutputTokens, Math.floor(remaining - estimatedPrompt));
       if (allowedOutput !== undefined && allowedOutput < 256) {
         const error = new ForgeError('BUDGET_EXCEEDED', 'token budget insufficient before model request (estimated prompt + minimum output)');
-        return { text: lastText, reason: 'error', iterations, toolCalls: totalToolCalls, toolResults: allToolResults, error: toToolErrorInfo(error) };
+        return { text: lastText, reason: 'error', stopCause:'token_admission', iterations, toolCalls: totalToolCalls, toolResults: allToolResults, error: toToolErrorInfo(error) };
       }
       this.events.emit({
         type: 'model:request',

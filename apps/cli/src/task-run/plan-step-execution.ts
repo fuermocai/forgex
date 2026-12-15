@@ -91,6 +91,18 @@ export function isScopedCodingPlan(plan:TaskPlan,command:VerificationCommand):bo
   return plan.steps.slice(0,-1).every(s=>dependencies.has(s.step_id));
 }
 
+/** Recovery may only advance the last source step, after every earlier
+ * step is complete, into the already-bound final test. No remaining model work. */
+export function canRecoverSourceCheckpoint(plan:TaskPlan,step:TaskStep,command:VerificationCommand):boolean {
+  if(!isScopedCodingPlan(plan,command)||plan.steps.at(-2)?.step_id!==step.step_id||
+    step.verification.type!=='file_changed'||step.status!=='running')return false;
+  const final=plan.steps.at(-1)!;
+  if(!['pending','ready'].includes(final.status)||final.result)return false;
+  return plan.steps.slice(0,-2).every(s=>s.status==='completed'&&s.result?.success===true&&
+    !!s.result.toolResults?.length&&s.result.toolResults.every(t=>LOCAL_TOOLS.has(t.toolName)&&
+      t.ok&&t.executionState==='completed'&&!t.error?.outcomeUnknown));
+}
+
 /** Only runtime-observed bounded metadata, not previous assistant claims or
  * previous file bodies. Read the actual current file before editing it. */
 export function buildScopedStepContext(plan:TaskPlan,step:TaskStep):string {

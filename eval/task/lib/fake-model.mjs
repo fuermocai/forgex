@@ -137,11 +137,13 @@ function agentResponse(turn, index) {
         })),
       },
       finishReason: turn.finishReason ?? 'tool_calls',
+      usage:turn.usage,
     });
   }
   return completion({
     message: { role: 'assistant', content: turn.text ?? '完成。' },
     finishReason: turn.finishReason ?? 'stop',
+    usage:turn.usage,
   });
 }
 
@@ -150,13 +152,13 @@ function toArgs(args) {
   return typeof args === 'string' ? args : JSON.stringify(args);
 }
 
-function completion({ message, finishReason }) {
+function completion({ message, finishReason, usage }) {
   return {
     id: `chatcmpl-eval-${Math.random().toString(36).slice(2, 10)}`,
     object: 'chat.completion',
     created: Math.floor(Date.now() / 1000),
     model: 'forgex-eval-fake',
     choices: [{ index: 0, message, finish_reason: finishReason }],
-    usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+    usage: usage ?? { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
   };
 }

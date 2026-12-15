@@ -1,4 +1,6 @@
 import type { LoopResult } from '../agent/agent-loop.js';
+import type { ExecutionResult, TaskStep } from './types.js';
+import { verifyStep } from './task-verifier.js';
 
 const localTools=new Set(['read_file','list_directory','grep_search','edit_file','edit_file_hashline','write_file','git_status','git_diff']);
 const edits=new Set(['edit_file','edit_file_hashline','write_file']);
@@ -33,4 +35,30 @@ export function hasSafeLocalEditEvidence(result:LoopResult):boolean {
     }
   }
   return changed;
+}
+
+/** This is only a file-change checkpoint, NOT proof of semantic correctness.
+ * Caller must ensure the remaining plan is a configured deterministic test and
+ * the real task ledger is healthy. Never recover actual overspend/cancellation. */
+export function recoverAdmissionStoppedFileStep(step:TaskStep,loop:LoopResult,attempt:ExecutionResult):ExecutionResult|undefined {
+  if(step.verification.type!=='file_changed'||!step.verification.target||
+    loop.reason!=='error'||loop.stopCause!=='token_admission'||loop.error?.code!=='BUDGET_EXCEEDED'||
+    attempt.success||attempt.cancelled||!safeStopForVerification(loop))return undefined;
+  const normalize=(p:string)=>{
+    const normalized=p.replace(/\\/g,'/').replace(/^\.\//,'').replace(/\/$/,'');
+    return process.platform==='win32'?normalized.toLowerCase():normalized;
+  };
+  const target=normalize(step.verification.target);
+  // All successful edit operations in this attempt must refer to the exact
+  // verification target; an unobserved or unrelated write cannot qualify.
+  for(const {toolName,result} of loop.toolResults??[]){
+    if(!result.ok||!edits.has(toolName))continue;
+    const d=result.data;
+    if(!d||typeof d!=='object'||Array.isArray(d)||typeof d.path!=='string'||normalize(d.path)!==target)return undefined;
+  }
+  const {failureReason: _failure, safeStopForVerification: _safeStop,...rest}=attempt;
+  const candidate:ExecutionResult={...rest,success:true,verificationPassed:true,retryable:false,
+    terminationReason:'token_admission',evidenceRecovered:true,
+    summary:'Model request admission stopped; verified target-file change checkpoint. Configured tests are still required.'};
+  return verifyStep(step,candidate).passed?candidate:undefined;
 }

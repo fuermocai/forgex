@@ -130,6 +130,9 @@ export interface ExecutionResult {
   /** The step execution mechanism, not a claim of successful verification. */
   executionMode?: 'agent' | 'deterministic';
   isolatedHistory?: boolean;
+  /** Preserve the loop termination separately from the step's verified outcome. */
+  terminationReason?: 'token_admission';
+  evidenceRecovered?: boolean;
   /** 执行是否成功（不一定等于 status=completed——允许完成但验证失败） */
   success: boolean;
   /** 工具调用次数 */

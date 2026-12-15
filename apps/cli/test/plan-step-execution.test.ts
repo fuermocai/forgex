@@ -1,7 +1,7 @@
 import { describe,it,expect,vi } from 'vitest';
 import { createStep,PlanManager,BudgetLedger } from '@forgex/core';
 import type { ToolResult } from '@forgex/shared';
-import { configuredTest,configuredTestDescription,isScopedCodingPlan,isLocalCodingPlan,compileCodingPlan,executeConfiguredTestStep,buildScopedStepContext } from '../src/task-run/plan-step-execution.js';
+import { configuredTest,configuredTestDescription,isScopedCodingPlan,isLocalCodingPlan,compileCodingPlan,executeConfiguredTestStep,canRecoverSourceCheckpoint,buildScopedStepContext } from '../src/task-run/plan-step-execution.js';
 const command={name:'tests',program:'node',args:['test.js']};
 const limits={maxDurationMs:60000,maxTokens:10,maxToolCalls:2,maxIterations:10,maxConcurrentWorkers:1,maxTotalWorkers:1};
 function fixture(){
@@ -70,6 +70,17 @@ describe('configured plan test',()=>{
     plan.steps[0]!.required_tools.push('run_command');
     expect(compileCodingPlan(plan.steps,command,'Run node test.js')).toMatchObject({reason:'nonlocal_plan',isolation:false});
     expect(plan.steps).toHaveLength(2);
+  });
+  it('allows a file checkpoint only immediately before an approved bound terminal test',()=>{
+    const {plan,step:terminal}=fixture();
+    const source=plan.steps[0]!;
+    source.status='running';
+    expect(canRecoverSourceCheckpoint(plan,source,command)).toBe(true);
+    terminal.description='Run unrelated command';
+    expect(canRecoverSourceCheckpoint(plan,source,command)).toBe(false);
+    terminal.description=configuredTestDescription(command);
+    source.verification={type:'auto'};
+    expect(canRecoverSourceCheckpoint(plan,source,command)).toBe(false);
   });
   it('handoff contains original goal and bounded observed file evidence, not raw content',()=>{
     const {plan,step}=fixture();

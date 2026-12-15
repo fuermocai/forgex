@@ -24,7 +24,28 @@ const scopedPlan={steps:[
   {step_id:'step_003',description:'Run configured tests: '+JSON.stringify({program:'node',args:['test.js']}),dependencies:['step_001','step_002'],required_tools:['run_command'],risk_level:'run',verification:{type:'command_exit_zero',target:'configured:tests'}}
 ]};
 const naturalPlan={steps:scopedPlan.steps.map((s,i)=>i===2?{...s,description:'Run the existing regression test with: node test.js',dependencies:['step_002'],verification:{type:'command_exit_zero'}}:s)};
+// Simulate paid usage near the limit on the last successful edit. No paid calls.
+const admissionEdit={...edit,usage:{prompt_tokens:18000,completion_tokens:1000,total_tokens:19000}};
+const admissionConfig={taskBudget:{maxDurationMs:60000,maxTokens:20000,maxToolCalls:20,maxIterations:20,maxConcurrentWorkers:1,maxTotalWorkers:1}};
+const admissionModel={plan:scopedPlan,scopedTurns:{read:[read,done],edit:[read,admissionEdit,done]}};
 export const fastScenarios = [
+  {
+    id:'FAST13',name:'Plan: admission stop after verified edit continues to configured test and final gate',tags:['plan','budget','gate'],critical:true,
+    prompt:'Fix src/math.js and run node test.js',files,verification:explicitTest,agentConfig:admissionConfig,model:admissionModel,
+    cliArgs:['--yes','--execution','plan','--context-profile','standard'],
+    expect:{taskStatus:'completed',exitCode:0,dbStatus:'completed',gateVerdict:'passed',files:{'src/math.js':fixed},toolsExecuted:['read_file','edit_file','run_command']},
+    verify:ctx=>[
+      {name:'No model request after edit; all three steps completed',pass:ctx.requests.filter(r=>r.kind==='agent').length===4&&ctx.db.steps.length===3&&ctx.db.steps.every(s=>s.final_status==='completed')},
+      {name:'Admission recovery still executes real final gate',pass:ctx.requests.every(r=>!r.toolNames.includes('run_command'))&&ctx.db.runs[0]?.total_tokens===19008&&ctx.db.gates.some(g=>g.final_message==='passed')}
+    ]
+  },
+  {
+    id:'FAST14',name:'Plan: recovered file checkpoint cannot bypass failing configured test',tags:['plan','budget','redline'],critical:true,
+    prompt:'Fix src/math.js and run node test.js',files:{...files,'test.js':'process.exitCode = 1;\n'},verification:explicitTest,agentConfig:admissionConfig,model:admissionModel,
+    cliArgs:['--yes','--execution','plan','--context-profile','standard'],
+    expect:{taskStatus:'failed',exitCode:1,dbStatus:'failed',files:{'src/math.js':fixed},toolsExecuted:['run_command']},
+    verify:ctx=>[{name:'Only file checkpoint recovered, configured test failure remains task failure',pass:ctx.db.steps.some(s=>s.step_id==='step_002'&&s.final_status==='completed')&&ctx.db.steps.some(s=>s.step_id==='step_003'&&s.final_status==='failed')&&ctx.requests.filter(r=>r.kind==='agent').length===4}]
+  },
   {
     id:'FAST12',name:'Plan compiler: natural test description and transitive dependencies bind configured argv',tags:['plan','gate'],critical:true,
     prompt:'Fix src/math.js and run node test.js',files,verification:explicitTest,
