@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseCodex, loadApiModel, apiChildEnv, forgeDiagnostics, forgeUsage } from './adapters.mjs';
+import { parseCodex, loadApiModel, apiChildEnv, forgeDiagnostics, forgeUsage, forgeStartupDiagnostic } from './adapters.mjs';
 import { localEnv, runProcess, processFailure } from './process.mjs';
 import { runCase } from './runner.mjs';
 import { summarize, writeReport } from './report.mjs';
@@ -68,6 +68,15 @@ test('model usage splits are only exposed for fully reconciled traces',()=>{
   assert.equal(r.modelUsageComplete,true);assert.equal(r.usage.inputTokens,100);assert.equal(r.usage.outputTokens,10);assert.equal(r.usage.cachedInputTokens,null);
   assert.equal(forgeUsage({...run,model_calls:3}).usage.inputTokens,null);
   assert.equal(forgeUsage({...run,total_tokens:120}).modelUsageComplete,false);
+});
+test('startup diagnostics classify CLI errors without copying raw stderr',()=>{
+  const r={code:2,stderr:'未知参数: --execution\nsecret-key',stdout:''};
+  assert.match(forgeStartupDiagnostic(r,false),/force/);
+  assert.ok(!forgeStartupDiagnostic(r,false).includes('secret-key'));
+  assert.equal(forgeStartupDiagnostic(r,true),null);
+  assert.equal(forgeStartupDiagnostic({...r,code:0},false),null);
+  assert.match(forgeStartupDiagnostic({code:1,stderr:'[错误] [CONFIG_INVALID] secret'},false),/CONFIG_INVALID/);
+  assert.ok(!forgeStartupDiagnostic({code:1,stderr:'some private output'},false).includes('private'));
 });
 test('process runner observes actual exits and timeout',async()=>{
   const r=await runProcess(process.execPath,['-e','process.stdout.write("ok")'],{timeoutMs:10000});

@@ -120,11 +120,25 @@ export function forgeUsage(run) {
   return {usage:total===null?null:{totalTokens:total,inputTokens:complete?sum('inputTokens'):null,outputTokens:complete?sum('outputTokens'):null,cachedInputTokens:complete&&calls.every(x=>x.cachedInputTokens!==null)?sum('cachedInputTokens'):null},modelUsageTrace:calls,modelUsageComplete:complete};
 }
 
+// Only surface known CLI initialization errors. Never preserve raw stderr/transcripts.
+export function forgeStartupDiagnostic(result, hasRun) {
+  if (hasRun || result.code === 0) return null;
+  const stderr = result.stderr ?? '';
+  if (/未知参数[^\r\n]*--execution\b/.test(stderr)) return 'Built CLI does not recognize --execution. Rebuild with pnpm exec tsc -b tsconfig.build.json --force.';
+  if (/参数缺少取值[^\r\n]*--execution\b/.test(stderr)) return 'Built CLI reports a missing --execution argument.';
+  if (/ERR_MODULE_NOT_FOUND|Cannot find module|Cannot find package/i.test(stderr)) return 'Built CLI could not load a module. Run pnpm install --frozen-lockfile and force rebuild.';
+  if (/\[CONFIG_INVALID\]/.test(stderr)) return 'CLI configuration validation failed (CONFIG_INVALID); check configuration locally.';
+  if (/未知参数|参数缺少取值|未知命令/.test(stderr)) return 'CLI argument validation failed; inspect built CLI help.';
+  return 'CLI exited before recording a task (exit '+String(result.code)+'); inspect local build and configuration.';
+}
+
 export async function createAdapters(options, repo) {
   const env=localEnv();
   const adapters={};
   if(options.agents.includes('forgex')){
     if(!existsSync(CLI_ENTRY))throw Error('ForgeX CLI not built. Run pnpm build first.');
+    const help=await runProcess(process.execPath,[CLI_ENTRY,'--help'],{cwd:repo,env,timeoutMs:15000});
+    if(help.code!==0||!help.stdout.includes('--execution plan|fast'))throw Error('Built ForgeX CLI does not advertise --execution plan|fast. Run pnpm exec tsc -b tsconfig.build.json --force, then retry. No model requests were made.');
     const api = options.auth === 'api-key' ? loadApiModel(options) : null;
     const model = api?.model ?? loadForgeModel(options.forgexConfig,options.model);
     if (!api) {
@@ -146,7 +160,8 @@ export async function createAdapters(options, repo) {
         try{database=readDatabase(db);run=database.runs.find(x=>x.run_id===j?.runId)??database.runs[0]}catch{}
         const status=j?.taskStatus??run?.status??'unknown';
         const diagnostics=forgeDiagnostics(database,run,j,api?.key,options.maxTokens??150000);
-        return {exitCode:r.code,durationMs:r.durationMs,failure:status==='invalid_plan'?'invalid_plan':diagnostics.budgetExceeded?'budget_exceeded':processFailure(r),status,...diagnostics,
+        const startupDiagnostic=forgeStartupDiagnostic(r,Boolean(run||j?.runId));
+        return {exitCode:r.code,durationMs:r.durationMs,failure:status==='invalid_plan'?'invalid_plan':diagnostics.budgetExceeded?'budget_exceeded':startupDiagnostic&&processFailure(r)==='agent_exit_nonzero'?'cli_startup_failed':processFailure(r),status,...diagnostics,diagnostic:diagnostics.diagnostic??startupDiagnostic,
           ...forgeUsage(run),
           toolCalls:Number.isFinite(run?.tool_calls)?run.tool_calls:null,toolCallsDefinition:'ForgeX persisted task tool calls'};
       }
