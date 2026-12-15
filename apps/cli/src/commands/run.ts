@@ -57,6 +57,7 @@ import { modelSetupHint } from '../config/setup-hint.js';
 import { createRuntime, type CreateRuntimeOptions, type ForgeRuntime } from '../runtime/create-runtime.js';
 import { createChatGptAccessTokenProvider } from '../runtime/chatgpt-auth.js';
 import { TaskPlanGenerator, TaskPlanGeneratorError } from '../task-run/task-plan-generator.js';
+import { createFastStep, resolveExecutionPath } from '../task-run/execution-router.js';
 import { getWorkflow } from '../task-run/workflow-catalog.js';
 import { deriveWorkflowPlan, preflightWorkflow, toRunnerDefinition } from '../task-run/workflow-plan.js';
 import { WorkflowNodeExecutor } from '../task-run/workflow-node-executor.js';
@@ -124,6 +125,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
   const useWorktree = flagBool(args.flags, 'worktree');
   const workflowId = flagString(args.flags, 'workflow');
   const useRequirements = flagBool(args.flags, 'requirements');
+  const executionPath = resolveExecutionPath(flagString(args.flags, 'execution'), Boolean(resumeRunId || planOnly || workflowId || useRequirements));
   const workflow = workflowId ? getWorkflow(workflowId) : undefined;
   if (workflowId && !workflow) {
     throw new ForgeError('CONFIG_INVALID', `没有找到工作流 ${workflowId}；运行 forgex workflows 查看可用项`);
@@ -175,6 +177,12 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
   const taskStartedAt = Date.now();
   let priorDurationMs = 0;
   let taskMetrics = { toolCalls: 0, modelCalls: 0, totalTokens: 0 };
+  // Numeric response telemetry only; not a transcript. Bounded and scoped to this invocation.
+  const modelUsageTrace: Array<{ phase: string; promptTokens: number; completionTokens: number; totalTokens: number; cachedPromptTokens?: number; cacheCreationPromptTokens?: number; durationMs: number }> = [];
+  let stopModelUsage: (() => void) | undefined;
+  const recordUsage = (phase: string, usage: Omit<(typeof modelUsageTrace)[number], 'phase'>): void => {
+    if (modelUsageTrace.length < 1000) modelUsageTrace.push({ phase, ...usage });
+  };
   let requirementReport: RequirementReport | undefined;
   let requirementTraceId: string | undefined;
   const updateRequirementTrace = (status: 'in-progress' | 'implemented' | 'abandoned'): void => {
@@ -346,6 +354,9 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
         },
       });
       emitText(stderr, json, `\n🧭 工作流 ${workflow.id}：${plan.steps.length} 个节点将按依赖顺序执行\n`);
+    } else if (executionPath === 'fast') {
+      plan = planManager.createPlan({ user_request: prompt, steps: [createFastStep(prompt)], metadata: { execution_path: 'fast', generated_at: new Date().toISOString() } });
+      emitText(stderr, json, '⚡ Fast Path：单步执行，保留工具策略和质量门禁\n');
     } else {
       emitText(stderr, json, '🔎 正在让模型拆解任务...\n');
       // [P1 加固] 用 provider 直连模型生成计划，完全绕开 AgentLoop 和 ToolDispatcher
@@ -359,9 +370,10 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
       try {
         const { plan: generatedPlan, adjustments } = await generator.generate(prompt, {
           signal: abort.signal,
-          onResponse: ({ totalTokens }) => {
+          onResponse: ({ totalTokens, usage, durationMs }) => {
             taskMetrics.modelCalls += 1;
             taskMetrics.totalTokens += totalTokens;
+            recordUsage('planner', { ...usage, durationMs });
           },
         });
         if (abort.signal.aborted) throw abort.signal.reason;
@@ -548,6 +560,9 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
       ownsRuntime = true;
     }
     stopFileChanges = watchTaskFileChanges(runtime.agent.events, json, options.onFileChanges);
+    stopModelUsage = runtime.agent.events.on(event => {
+      if (event.type === 'model:response' && event.usage && event.durationMs !== undefined) recordUsage('agent', { ...event.usage, durationMs: event.durationMs });
+    });
     store.updateRun(runId, { session_id: runtime.agent.sessionId });
 
     // 工作流的第二次预检：工具是条件注册的，只有运行时建好才知道实际注册了哪些。
@@ -934,6 +949,10 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
     throw err;
   } finally {
     stopFileChanges?.();
+    stopModelUsage?.();
+    if (runId && modelUsageTrace.length > 0) {
+      try { store.updateRun(runId, { model_usage_trace: modelUsageTrace }); } catch { /* telemetry must not affect task state */ }
+    }
     // [P4] 如果 aborted 但 finally 还没走到 updateRun（比如计划生成前就 SIGINT），
     //      或者执行中途 SIGINT 但 StepExecutor 还没来得及写入 aborted 状态
     if (aborted && runId) {

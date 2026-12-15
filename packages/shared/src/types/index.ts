@@ -155,6 +155,8 @@ export interface TaskBudgetLimits {
 export interface TaskBudgetController {
   readonly exceededReason?: string;
   createChild(limits?: Partial<TaskBudgetLimits>): TaskBudgetController;
+  /** Estimated admission headroom; does not reserve concurrent requests. */
+  remainingTokens?(): number;
   recordTokens(count: number): boolean;
   recordToolCalls(count: number): boolean;
   recordIteration(count?: number): boolean;
@@ -411,7 +413,7 @@ export type AgentEvent =
   | { type: 'input:queue'; items: Array<{ id: string; mode: 'steer' | 'followup'; text: string }>; ts: number }
   | { type: 'context:compacted'; summary: string; sourceMessages: number; ts: number }
   | { type: 'model:request'; attempt: number; messageCount: number; estimatedTokens: number; ts: number }
-  | { type: 'model:response'; modelId: string; modelName: string; role?: string; fallbackReason?: string; ts: number }
+  | { type: 'model:response'; modelId: string; modelName: string; role?: string; fallbackReason?: string; usage?: { promptTokens: number; completionTokens: number; totalTokens: number; cachedPromptTokens?: number; cacheCreationPromptTokens?: number }; durationMs?: number; ts: number }
   | { type: 'worker:state'; parentSessionId: string; workerId: string; name: string; status: 'queued' | 'starting' | 'running' | 'cancelling' | 'completed' | 'failed' | 'cancelled'; attempt: number; progress: string; ts: number }
   | { type: 'worker:progress'; parentSessionId: string; workerId: string; progress: string; usage?: WorkerUsage; ts: number }
   | { type: 'advisor:review'; stage: 'plan' | 'tools' | 'results' | 'final'; verdict: 'allow' | 'warn' | 'block'; reason: string; ts: number }

@@ -32,6 +32,18 @@ describe('BudgetLedger', () => {
     expect(parent.recordTokens(20)).toBe(true);
   });
 
+  it('reports shared and local admission headroom without consuming it', () => {
+    const parent = new BudgetLedger(limits);
+    const child = parent.createChild({ maxTokens: 60 });
+    expect(child.remainingTokens()).toBe(60);
+    expect(parent.remainingTokens()).toBe(100);
+    expect(child.recordTokens(25)).toBe(true);
+    expect(child.remainingTokens()).toBe(35);
+    expect(parent.remainingTokens()).toBe(75);
+    expect(parent.recordTokens(50)).toBe(true);
+    expect(child.remainingTokens()).toBe(25);
+  });
+
   it('starts a child duration budget when the child is created', () => {
     const parent = new BudgetLedger(limits);
     const child = parent.createChild({ maxDurationMs: 0 });

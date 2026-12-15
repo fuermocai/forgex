@@ -79,6 +79,11 @@ export class BudgetLedger implements TaskBudgetController {
     return this.localExceededReason ?? this.shared.exceededReason;
   }
 
+  remainingTokens(): number {
+    if (this.exceededReason) return 0;
+    return Math.max(0, Math.min(this.limits.maxTokens - this.localUsage.tokensUsed, this.shared.limits.maxTokens - this.shared.usage.tokensUsed));
+  }
+
   recordTokens(count: number): boolean {
     return this.record('tokensUsed', count, this.limits.maxTokens, 'token');
   }

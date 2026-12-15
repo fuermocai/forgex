@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseCodex, loadApiModel, apiChildEnv, forgeDiagnostics } from './adapters.mjs';
+import { parseCodex, loadApiModel, apiChildEnv, forgeDiagnostics, forgeUsage } from './adapters.mjs';
 import { localEnv, runProcess, processFailure } from './process.mjs';
 import { runCase } from './runner.mjs';
 import { summarize, writeReport } from './report.mjs';
@@ -61,6 +61,13 @@ test('execution trace preserves failed tool metadata without raw result bodies',
   assert.ok(!JSON.stringify(d).includes('fake-secret'));
   assert.ok(!JSON.stringify(d).includes('private body'));
   assert.ok(!JSON.stringify(d).includes('private.txt'));
+});
+test('model usage splits are only exposed for fully reconciled traces',()=>{
+  const run={metrics_source:'recorded',total_tokens:110,model_calls:2,model_usage_trace:[{phase:'planner',promptTokens:20,completionTokens:5,totalTokens:25},{phase:'agent',promptTokens:80,completionTokens:5,totalTokens:85,cachedPromptTokens:40}]};
+  const r=forgeUsage(run);
+  assert.equal(r.modelUsageComplete,true);assert.equal(r.usage.inputTokens,100);assert.equal(r.usage.outputTokens,10);assert.equal(r.usage.cachedInputTokens,null);
+  assert.equal(forgeUsage({...run,model_calls:3}).usage.inputTokens,null);
+  assert.equal(forgeUsage({...run,total_tokens:120}).modelUsageComplete,false);
 });
 test('process runner observes actual exits and timeout',async()=>{
   const r=await runProcess(process.execPath,['-e','process.stdout.write("ok")'],{timeoutMs:10000});

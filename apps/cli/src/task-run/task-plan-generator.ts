@@ -62,7 +62,7 @@ export interface GeneratePlanOptions {
   signal?: AbortSignal;
   workflowGuidance?: string;
   /** Capture usage before parsing/validating so rejected plans are still accounted for. */
-  onResponse?: (info: { totalTokens: number; finishReason: string; contentLength: number }) => void;
+  onResponse?: (info: { totalTokens: number; finishReason: string; contentLength: number; usage: import('@forgex/models').TokenUsage; durationMs: number }) => void;
 }
 
 export interface GeneratePlanResult {
@@ -92,6 +92,7 @@ export class TaskPlanGenerator {
     // [1] 直连模型生成计划 —— 完全绕开 AgentLoop 和 ToolDispatcher
     //     关键：**不传 tools 字段**，模型没有任何工具定义，不可能发起 tool_calls
     const systemPrompt = '你是纯 JSON 输出器。只输出符合用户指定结构的 JSON，绝对不要输出任何解释、注释、代码块标记或自然语言。';
+    const requestStarted = Date.now();
     const response = await this.provider.chat({
       messages: [
         { role: 'system', content: systemPrompt },
@@ -106,7 +107,7 @@ export class TaskPlanGenerator {
       ...(options.signal ? { signal: options.signal } : {}),
     });
 
-    options.onResponse?.({ totalTokens: response.usage.totalTokens, finishReason: response.finishReason, contentLength: (response.message.content ?? '').length });
+    options.onResponse?.({ totalTokens: response.usage.totalTokens, finishReason: response.finishReason, contentLength: (response.message.content ?? '').length, usage: response.usage, durationMs: Date.now() - requestStarted });
 
     // 防御性检查：理论上不传 tools 就不会有 tool_calls，但如果模型厂商做了奇怪实现，
     // 这行能提前发现并报错，不让计划生成阶段偷偷执行任何操作

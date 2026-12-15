@@ -14,6 +14,7 @@
 import {
   describeError,
   estimateMessagesTokens,
+  estimateTokens,
   isAbortError,
   stringifyJson,
   ForgeError,
@@ -311,6 +312,14 @@ export class AgentLoop {
         return { text: lastText, reason: 'error', iterations, toolCalls: totalToolCalls, toolResults: allToolResults, error: toToolErrorInfo(error) };
       }
 
+      // Approximate admission check including tool schemas and a safety margin. Provider accounting remains authoritative.
+      const estimatedPrompt = Math.ceil((estimateMessagesTokens(requestMessages) + estimateTokens(JSON.stringify(toolSpecs))) * 1.15);
+      const remaining = options.budgetLedger?.remainingTokens?.();
+      const allowedOutput = remaining === undefined ? undefined : Math.min(this.provider.config.maxOutputTokens, Math.floor(remaining - estimatedPrompt));
+      if (allowedOutput !== undefined && allowedOutput < 256) {
+        const error = new ForgeError('BUDGET_EXCEEDED', 'token budget insufficient before model request (estimated prompt + minimum output)');
+        return { text: lastText, reason: 'error', iterations, toolCalls: totalToolCalls, toolResults: allToolResults, error: toToolErrorInfo(error) };
+      }
       this.events.emit({
         type: 'model:request',
         attempt: 1,
@@ -333,7 +342,7 @@ export class AgentLoop {
       );
       try {
         response = await this.provider.chat(
-          { messages: requestMessages, tools: toolSpecs, signal },
+          { messages: requestMessages, tools: toolSpecs, signal, ...(allowedOutput !== undefined && allowedOutput < this.provider.config.maxOutputTokens ? { maxOutputTokens: allowedOutput } : {}) },
           {
             onDelta: (text) => {
               if (bufferDeltas) streamedDeltas.push(text);
@@ -374,12 +383,12 @@ export class AgentLoop {
         cacheCreationPromptTokens: response.usage.cacheCreationPromptTokens,
       });
       this.onModelUsage?.(response.usage.totalTokens);
+      this.recordModelResponse(response, responseMs);
       if (options.budgetLedger && !options.budgetLedger.recordTokens(response.usage.totalTokens)) {
         const error = new ForgeError('BUDGET_EXCEEDED', options.budgetLedger.exceededReason ?? '任务 Token 预算耗尽');
         return { text: lastText, reason: 'error', iterations, toolCalls: totalToolCalls, toolResults: allToolResults, error: toToolErrorInfo(error) };
       }
       progress.addTokens(response.usage.totalTokens);
-      this.recordModelResponse(response);
 
       const content = response.message.content ?? '';
       if (content.length > 0) lastText = content;
@@ -687,12 +696,14 @@ export class AgentLoop {
     }
   }
 
-  private recordModelResponse(response: ChatResponse): void {
+  private recordModelResponse(response: ChatResponse, durationMs: number): void {
     this.onModelResponse?.(response);
     const event = {
       type: 'model:response' as const,
       modelId: response.modelId ?? this.provider.currentModelId ?? this.provider.config.model,
       modelName: response.modelName ?? this.provider.config.model,
+      usage: response.usage,
+      durationMs,
       ...(this.provider.currentModelRole ? { role: this.provider.currentModelRole } : {}),
       ...(response.fallbackReason ? { fallbackReason: response.fallbackReason } : {}),
       ts: Date.now(),

@@ -55,6 +55,12 @@ DeepSeek 官方 Chat Completions 端点（api.deepseek.com）在此 Benchmark �
 
 API Key 模式默认只运行 ForgeX；不能与 Codex 混跑或回退至订阅授权。默认每题最大任务预算 150000 Token，建议首轮用 --max-tokens 50000；该预算是 Agent 内部累计用量检查，不是供应商账单的硬上限。--context-window / --max-output-tokens 可调整模型上下文/输出上限。API 模式启动独立临时 HOME，避免全局凭据覆盖；独立验收进程不继承 Key。Agent 进程本身必须持有 Key，所以仍请使用低权限可丢弃环境、限额 Key，不能把 trusted 工作区当作安全沙箱。
 
+## A/B 比较轻量执行与完整规划
+
+数据集仍为 forgex-source-v2，默认 --execution plan 保留原始流程。--execution fast 显式选择单步 Coding Agent Loop，复用任务存储、审批、工具策略、步骤验证与 Quality Gate；不支持与 --resume / --workflow / --requirements / --plan 一起启用。不会自动从完整规划切换，也不会在失败后自动重复消耗额度。
+
+使用相同模型、预算、数据集分别运行 --execution plan 和 --execution fast，结果报告带执行模式。新增逐次模型响应数值统计 modelUsageTrace；只有可与任务总量及调用次数对账时才汇总输入/输出/缓存 Token，无法对账记 null。预算检查在主 Agent 请求前估算输入（含工具 schema）并按剩余空间限制输出；不是并发预留或供应商账单硬限制。
+
 ## 数据集与判分
 
 forgex-source-v2 保留原始固定源码及独立验收条件，给两种 Agent 同样的显式目标文件路径和公开测试命令，不提供修复答案。与 v1 成绩区分。新增 stepTrace（每步工具白名单、验证类型、最近工具的成功/截断/错误码/有限错误说明），不保存原始工具输出。

@@ -106,6 +106,20 @@ export function forgeDiagnostics(database, run, json, key, limit) {
   return {diagnostic,stepFailures:failures,stepTrace,gateVerdict:clean(gateVerdict),modelCalls:Number.isFinite(run?.model_calls)?run.model_calls:null,budgetOverrunTokens,budgetExceeded};
 }
 
+export function forgeUsage(run) {
+  const total=run?.metrics_source!=='unknown'&&Number.isFinite(run?.total_tokens)?run.total_tokens:null;
+  const trace=Array.isArray(run?.model_usage_trace)?run.model_usage_trace:[];
+  const calls=trace.filter(x=>Number.isFinite(x.promptTokens)&&Number.isFinite(x.completionTokens)&&Number.isFinite(x.totalTokens)).map(x=>({
+    phase:x.phase==='planner'?'planner':'agent',inputTokens:x.promptTokens,outputTokens:x.completionTokens,totalTokens:x.totalTokens,
+    cachedInputTokens:Number.isFinite(x.cachedPromptTokens)?x.cachedPromptTokens:null,
+    cacheCreationInputTokens:Number.isFinite(x.cacheCreationPromptTokens)?x.cacheCreationPromptTokens:null,
+    durationMs:Number.isFinite(x.durationMs)?x.durationMs:null
+  }));
+  const sum=key=>calls.reduce((acc,x)=>acc+x[key],0);
+  const complete=calls.length>0&&calls.length===run?.model_calls&&sum('totalTokens')===total;
+  return {usage:total===null?null:{totalTokens:total,inputTokens:complete?sum('inputTokens'):null,outputTokens:complete?sum('outputTokens'):null,cachedInputTokens:complete&&calls.every(x=>x.cachedInputTokens!==null)?sum('cachedInputTokens'):null},modelUsageTrace:calls,modelUsageComplete:complete};
+}
+
 export async function createAdapters(options, repo) {
   const env=localEnv();
   const adapters={};
@@ -118,7 +132,7 @@ export async function createAdapters(options, repo) {
       if(status.code!==0||!status.stdout.includes('ChatGPT 计划用量：已连接'))throw Error('ForgeX ChatGPT plan is not authorized. Run node apps/cli/dist/main.js auth login.');
     }
     adapters.forgex={
-      model:model.model, auth:api?'API key':'ChatGPT plan', thinking:model.deepseekThinking??'provider_default', sandbox:'trusted; no OS command sandbox guarantee', version:'source build',
+      model:model.model, execution:options.execution??'plan', auth:api?'API key':'ChatGPT plan', thinking:model.deepseekThinking??'provider_default', sandbox:'trusted; no OS command sandbox guarantee', version:'source build',
       async run(task,ws,art,signal){
         const db=join(art,'events.jsonl'), cfg=join(art,'config.json');
         writeFileSync(cfg,JSON.stringify({
@@ -127,13 +141,13 @@ export async function createAdapters(options, repo) {
           agent:{maxIterations:24,maxConcurrency:2,subagentMaxConcurrency:1,taskBudget:{maxDurationMs:options.timeoutMs,maxTokens:options.maxTokens??150000,maxToolCalls:100,maxIterations:48,maxConcurrentWorkers:1,maxTotalWorkers:2}},
           verification:{auto:false,commands:[{name:'tests',program:'node',args:['--experimental-strip-types','public-test.mjs']}]}
         }),{mode:0o600});
-        const r=await runProcess(process.execPath,[CLI_ENTRY,'run',task.prompt,'--json','--yes','--config',cfg],{cwd:ws,env:api?apiChildEnv(art,api.key):env,timeoutMs:options.timeoutMs,signal});
+        const r=await runProcess(process.execPath,[CLI_ENTRY,'run',task.prompt,'--json','--yes','--config',cfg,'--execution',options.execution??'plan'],{cwd:ws,env:api?apiChildEnv(art,api.key):env,timeoutMs:options.timeoutMs,signal});
         const j=parseJsonOutput(r.stdout);let run,database;
         try{database=readDatabase(db);run=database.runs.find(x=>x.run_id===j?.runId)??database.runs[0]}catch{}
         const status=j?.taskStatus??run?.status??'unknown';
         const diagnostics=forgeDiagnostics(database,run,j,api?.key,options.maxTokens??150000);
         return {exitCode:r.code,durationMs:r.durationMs,failure:status==='invalid_plan'?'invalid_plan':diagnostics.budgetExceeded?'budget_exceeded':processFailure(r),status,...diagnostics,
-          usage:run?.metrics_source!=='unknown'&&Number.isFinite(run?.total_tokens)?{totalTokens:run.total_tokens,inputTokens:null,outputTokens:null,cachedInputTokens:null}:null,
+          ...forgeUsage(run),
           toolCalls:Number.isFinite(run?.tool_calls)?run.tool_calls:null,toolCallsDefinition:'ForgeX persisted task tool calls'};
       }
     };
