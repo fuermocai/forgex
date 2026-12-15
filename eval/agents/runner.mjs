@@ -1,0 +1,77 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, realpathSync, mkdirSync, writeFileSync, readFileSync, rmSync, lstatSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { sourceFiles, testProgram } from './datasets.mjs';
+import { runProcess, localEnv } from './process.mjs';
+
+function scratch(prefix){return realpathSync.native(mkdtempSync(join(tmpdir(),prefix)));}
+function git(ws,args){execFileSync('git',['-C',ws,...args],{stdio:'ignore',windowsHide:true,env:localEnv()});}
+function write(ws,path,text){const dest=join(ws,path);mkdirSync(dirname(dest),{recursive:true});writeFileSync(dest,text);}
+function fixture(repo,task){
+  const files=sourceFiles(repo,task);
+  files['package.json']=JSON.stringify({name:'forgex-bench-fixture',private:true,type:'module',scripts:{test:'node --experimental-strip-types public-test.mjs'}},null,2)+'\n';
+  files['public-test.mjs']=testProgram(task,'public');
+  return files;
+}
+function prepare(files){
+  const ws=scratch('forgex-bench-ws-');
+  try{
+    for(const [path,text] of Object.entries(files))write(ws,path,text);
+    git(ws,['init','-q']);git(ws,['add','--all']);git(ws,['-c','user.name=Benchmark','-c','user.email=benchmark@example.invalid','-c','commit.gpgsign=false','-c','core.hooksPath=/dev/null','commit','-qm','benchmark baseline']);
+    return ws;
+  }catch(e){rmSync(ws,{recursive:true,force:true});throw e;}
+}
+function cleanup(path){if(path)try{rmSync(path,{recursive:true,force:true,maxRetries:3,retryDelay:100})}catch{}}
+function readRegular(ws,path){
+  const parts=path.split('/');let current=ws;
+  for(let i=0;i<parts.length;i++){
+    current=join(current,parts[i]);
+    const stat=lstatSync(current);
+    if(stat.isSymbolicLink()||(i<parts.length-1?!stat.isDirectory():!stat.isFile()))throw Error('invalid candidate path');
+    if(i===parts.length-1&&stat.size>1024*1024)throw Error('candidate too large');
+  }
+  return readFileSync(current,'utf8');
+}
+async function grade(task,ws,art,signal){
+  const hidden=join(art,'hidden-test.mjs');
+  writeFileSync(hidden,testProgram(task,'hidden'));
+  // The verifier is launched separately, without model credentials in env.
+  const env=localEnv();
+  for(const k of Object.keys(env))if(/^(HOME|USERPROFILE|HOMEDRIVE|HOMEPATH|APPDATA|LOCALAPPDATA|XDG_.*|CODEX_HOME)$/i.test(k))delete env[k];
+  Object.assign(env,{HOME:art,USERPROFILE:art,TMP:art,TEMP:art,TMPDIR:art});
+  const r=await runProcess(process.execPath,['--experimental-strip-types',hidden],{cwd:ws,env,timeoutMs:15000,signal});
+  return {passed:r.code===0&&r.stdout.includes('BENCH_PASS'),code:r.code,assertionFailure:r.code===1&&r.stderr.includes('BENCH_ASSERTION'),timedOut:r.timedOut,runtimeError:r.code!==0&&!r.stderr.includes('BENCH_ASSERTION')};
+}
+
+export async function checkBaseline(repo,task,signal){
+  const files=fixture(repo,task);let ws,art;
+  try{ws=prepare(files);art=scratch('forgex-bench-verify-');const r=await grade(task,ws,art,signal);
+    if(!r.assertionFailure||r.passed)throw Error(task.id+' baseline must fail an assertion, not fail to import or already pass.');
+    return files;
+  }finally{cleanup(ws);cleanup(art);}
+}
+
+export async function runCase(task,files,adapter,agent,repeat,signal){
+  let ws,art;
+  try{
+    ws=prepare(files);art=scratch('forgex-bench-art-');
+    const result=await adapter.run(task,ws,art,signal);
+    let integrity=true,changed=false;
+    try{
+      for(const [path,text] of Object.entries(files)){
+        const actual=readRegular(ws,path);
+        if(path===task.target)changed=actual!==text;
+        else if(actual!==text)integrity=false;
+      }
+    }catch{integrity=false;}
+    const verification=integrity&&!signal.aborted?await grade(task,ws,art,signal):{passed:false,skipped:true};
+    const solved=integrity&&changed&&verification.passed;
+    return {caseId:task.id,name:task.name,agent,repeat,...result,solved,integrity,changed,verification,
+      falseCompleted:agent==='forgex'&&result.status==='completed'&&!solved,
+      finishedUnsolved:agent==='codex'&&result.status==='turn_completed'&&!solved,
+      failure:result.failure??(!integrity?'fixture_tampering':!changed?'no_source_change':!solved?'acceptance_failed':null)};
+  }catch{
+    return {caseId:task.id,name:task.name,agent,repeat,solved:false,status:'runner_error',failure:'runner_error',durationMs:null,usage:null,toolCalls:null,falseCompleted:false,finishedUnsolved:false};
+  }finally{cleanup(ws);cleanup(art);}
+}

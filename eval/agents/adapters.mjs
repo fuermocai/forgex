@@ -1,0 +1,85 @@
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { parseJsonOutput, readDatabase, CLI_ENTRY } from '../task/lib/harness.mjs';
+import { codexCommand, localEnv, runProcess, processFailure } from './process.mjs';
+
+export function loadForgeModel(path, override) {
+  const configPath=resolve(path ?? join(homedir(),'.forgex','config.json'));
+  if(!existsSync(configPath))throw Error('ForgeX config missing. Run node apps/cli/dist/main.js auth login first.');
+  const raw=JSON.parse(readFileSync(configPath,'utf8'));
+  const entry=raw.models?.find(m=>m.id===raw.modelRoles?.default);
+  const model=entry?.protocol==='openai-responses'?entry:raw.model;
+  if(model?.protocol!=='openai-responses')throw Error('ForgeX benchmark requires a ChatGPT-plan model. Run auth login or pass --forgex-config.');
+  const slug=override??model.model;
+  if(typeof slug!=='string'||!slug.trim())throw Error('Missing ForgeX model slug.');
+  // Never copy API keys, headers, token stores, arbitrary user tools or security policy.
+  return {protocol:'openai-responses',baseUrl:'https://api.openai.com/v1',model:slug,contextWindow:model.contextWindow??128000,maxOutputTokens:model.maxOutputTokens??16384,stream:true,maxRetries:0,timeoutMs:120000};
+}
+
+export function parseCodex(stdout) {
+  const items=new Set(); let usage=null, completed=false, failed=false;
+  for(const line of stdout.split(/\r?\n/)){
+    let e;try{e=JSON.parse(line)}catch{continue}
+    if(e.type==='turn.completed'){
+      completed=true;
+      const u=e.usage;
+      if(Number.isFinite(u?.input_tokens)&&Number.isFinite(u?.output_tokens)){
+        usage??={inputTokens:0,outputTokens:0,cachedInputTokens:0,totalTokens:0};
+        usage.inputTokens+=u.input_tokens;usage.outputTokens+=u.output_tokens;
+        usage.totalTokens+=u.input_tokens+u.output_tokens;
+        if(Number.isFinite(u.cached_input_tokens)&&usage.cachedInputTokens!==null)usage.cachedInputTokens+=u.cached_input_tokens;
+        else usage.cachedInputTokens=null;
+      }
+    }
+    if(e.type==='turn.failed'||e.type==='error')failed=true;
+    if(e.type==='item.completed'&&['command_execution','file_change','mcp_tool_call','web_search','collab_tool_call'].includes(e.item?.type)&&typeof e.item.id==='string')items.add(e.item.id);
+  }
+  return {status:completed&&!failed?'turn_completed':failed?'turn_failed':'unknown',usage,toolCalls:items.size,toolCallsDefinition:'completed Codex tool-like items'};
+}
+
+export async function createAdapters(options, repo) {
+  const env=localEnv();
+  const adapters={};
+  if(options.agents.includes('forgex')){
+    if(!existsSync(CLI_ENTRY))throw Error('ForgeX CLI not built. Run pnpm build first.');
+    const model=loadForgeModel(options.forgexConfig,options.model);
+    const status=await runProcess(process.execPath,[CLI_ENTRY,'auth','status'],{cwd:repo,env,timeoutMs:15000});
+    if(status.code!==0||!status.stdout.includes('ChatGPT 计划用量：已连接'))throw Error('ForgeX ChatGPT plan is not authorized. Run node apps/cli/dist/main.js auth login.');
+    adapters.forgex={
+      model:model.model, auth:'ChatGPT plan', sandbox:'trusted; no OS command sandbox guarantee', version:'source build',
+      async run(task,ws,art,signal){
+        const db=join(art,'events.jsonl'), cfg=join(art,'config.json');
+        writeFileSync(cfg,JSON.stringify({
+          model,security:{mode:'trusted',workspaceRoots:[ws],writableRoots:[ws],remoteHosts:[],requireApprovalForWrite:false,requireApprovalForExecute:false,commandTimeoutMs:60000,auditLogPath:join(art,'audit.jsonl')},
+          memory:{enabled:false,autoRecall:false,autoSave:false},session:{dbPath:db},
+          agent:{maxIterations:24,maxConcurrency:2,subagentMaxConcurrency:1,taskBudget:{maxDurationMs:options.timeoutMs,maxTokens:150000,maxToolCalls:100,maxIterations:48,maxConcurrentWorkers:1,maxTotalWorkers:2}},
+          verification:{auto:false,commands:[{name:'tests',program:'node',args:['--experimental-strip-types','public-test.mjs']}]}
+        }),{mode:0o600});
+        const r=await runProcess(process.execPath,[CLI_ENTRY,'run',task.prompt,'--json','--yes','--config',cfg],{cwd:ws,env,timeoutMs:options.timeoutMs,signal});
+        const j=parseJsonOutput(r.stdout);let run;
+        try{run=readDatabase(db).runs.find(x=>x.run_id===j?.runId)??readDatabase(db).runs[0]}catch{}
+        return {exitCode:r.code,durationMs:r.durationMs,failure:processFailure(r),status:j?.taskStatus??run?.status??'unknown',
+          usage:Number.isFinite(run?.total_tokens)?{totalTokens:run.total_tokens,inputTokens:null,outputTokens:null,cachedInputTokens:null}:null,
+          toolCalls:Number.isFinite(run?.tool_calls)?run.tool_calls:null,toolCallsDefinition:'ForgeX persisted task tool calls'};
+      }
+    };
+  }
+  if(options.agents.includes('codex')){
+    const command=codexCommand();
+    const status=await runProcess(command,['login','status'],{cwd:repo,env,timeoutMs:15000});
+    if(status.code!==0||!/logged in using chatgpt|signed in with chatgpt|chatgpt account/i.test(status.stdout+'\n'+status.stderr))throw Error('Codex ChatGPT login not confirmed. Run codex login and codex login status; API-key mode is not used by this benchmark.');
+    const version=await runProcess(command,['--version'],{cwd:repo,env,timeoutMs:15000});
+    const model=options.codexModel??options.model??null;
+    adapters.codex={
+      model:model??'configured Codex default (not inferred)',auth:'ChatGPT plan',sandbox:'workspace-write',version:version.code===0?version.stdout.trim().slice(0,100):'unknown',
+      async run(task,ws,art,signal){
+        const args=['-a','never','exec','--json','--sandbox','workspace-write',...(model?['--model',model]:[]),'-'];
+        const r=await runProcess(command,args,{cwd:ws,env,timeoutMs:options.timeoutMs,input:task.prompt,signal});
+        const parsed=parseCodex(r.stdout);
+        return {exitCode:r.code,durationMs:r.durationMs,failure:processFailure(r),...parsed};
+      }
+    };
+  }
+  return adapters;
+}

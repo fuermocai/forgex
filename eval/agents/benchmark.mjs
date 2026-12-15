@@ -1,0 +1,79 @@
+#!/usr/bin/env node
+import { resolve, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { cases, DATASET_VERSION, BASE_COMMIT } from './datasets.mjs';
+import { checkBaseline, runCase } from './runner.mjs';
+import { createAdapters } from './adapters.mjs';
+import { writeReport } from './report.mjs';
+
+const repo=fileURLToPath(new URL('../../',import.meta.url));
+const help='pnpm eval:benchmark [--list | --dry-run | --live] [--agents forgex,codex] [--only FX01,FX02] [--repeat 1..5] [--concurrency 1..2] [--timeout-minutes 1..20] [--model common-slug] [--codex-model slug] [--forgex-config path] [--out directory]';
+function options(argv){
+  const out={agents:['forgex','codex'],repeat:1,concurrency:1,timeoutMs:480000};
+  const flags=new Set(['--list','--dry-run','--live','--help']);
+  const values={'--agents':'agents','--only':'only','--repeat':'repeat','--concurrency':'concurrency','--timeout-minutes':'timeoutMinutes','--model':'model','--codex-model':'codexModel','--forgex-config':'forgexConfig','--out':'out'};
+  const seen=new Set();
+  for(let i=0;i<argv.length;i++){
+    const flag=argv[i];if(flag==='--')continue;
+    if(seen.has(flag))throw Error('Duplicate option: '+flag);seen.add(flag);
+    if(flags.has(flag)){out[flag.slice(2)]=true;continue;}
+    if(!values[flag]||!argv[i+1]||argv[i+1].startsWith('--'))throw Error('Unknown or incomplete option: '+flag);
+    out[values[flag]]=argv[++i];
+  }
+  for(const key of ['agents','only'])if(typeof out[key]==='string')out[key]=[...new Set(out[key].split(',').map(x=>x.trim()).filter(Boolean))];
+  if(!out.agents.length||out.agents.some(x=>!['forgex','codex'].includes(x)))throw Error('Supported agents: forgex,codex');
+  for(const [key,min,max] of [['repeat',1,5],['concurrency',1,2],['timeoutMinutes',1,20]]){
+    if(out[key]===undefined)continue;const n=Number(out[key]);if(!Number.isInteger(n)||n<min||n>max)throw Error(key+' must be '+min+'..'+max);out[key]=n;
+  }
+  if(out.timeoutMinutes)out.timeoutMs=out.timeoutMinutes*60000;
+  if(out.only?.some(id=>!cases.some(c=>c.id===id))||out.only?.length===0)throw Error('Unknown case ID; use --list.');
+  if([out.list,out['dry-run'],out.live].filter(Boolean).length>1)throw Error('Choose one of --list, --dry-run, --live.');
+  return out;
+}
+async function main(){
+  const opt=options(process.argv.slice(2));
+  if(opt.help){console.log(help);return;}
+  const tasks=cases.filter(x=>!opt.only||opt.only.includes(x.id));
+  if(opt.list){for(const c of tasks)console.log(c.id+'  '+c.difficulty+'  '+c.name);return;}
+  if(!opt.live&&!opt['dry-run']){console.error(help+'\nLive calls are opt-in. Use --dry-run first, then --live.');process.exitCode=2;return;}
+  const controller=new AbortController();
+  process.once('SIGINT',()=>controller.abort());process.once('SIGTERM',()=>controller.abort());
+  const fixtures=new Map();
+  for(const c of tasks){if(controller.signal.aborted)break;fixtures.set(c.id,await checkBaseline(repo,c,controller.signal));console.log('Baseline verified: '+c.id);}
+  if(controller.signal.aborted){process.exitCode=130;return;}
+  if(opt['dry-run']){console.log('Dry run passed: '+tasks.length+' real-source baselines fail the independent acceptance tests as expected. No model calls.');return;}
+  const adapters=await createAdapters(opt,repo);
+  const plannedRuns=tasks.length*opt.repeat*opt.agents.length;
+  const out=resolve(opt.out??join(repo,'eval','results','agent-benchmark',new Date().toISOString().replace(/[:.]/g,'-')));
+  if(existsSync(join(out,'report.json')))throw Error('Output directory already has a report; choose another --out.');
+  let codeCommit='unknown';try{codeCommit=execFileSync('git',['-C',repo,'rev-parse','HEAD'],{encoding:'utf8'}).trim()}catch{}
+  const metadata={dataset:DATASET_VERSION,commit:BASE_COMMIT,runnerCommit:codeCommit,platform:process.platform,node:process.version,startedAt:new Date().toISOString(),plannedRuns,repeat:opt.repeat,concurrency:opt.concurrency,timeoutMs:opt.timeoutMs,caseIds:tasks.map(t=>t.id),agents:Object.fromEntries(Object.entries(adapters).map(([k,v])=>[k,{model:v.model,auth:v.auth,sandbox:v.sandbox,version:v.version}])),status:'running'};
+  const rows=[];writeReport(out,metadata,rows,opt.agents);
+  let stopReason=null;
+  // Never run two ForgeX OAuth sessions concurrently. With concurrency=2, run
+  // one of each agent for the same case; default is fully sequential.
+  for(const task of tasks){
+    for(let repeat=1;repeat<=opt.repeat;repeat++){
+      if(controller.signal.aborted||stopReason)break;
+      const jobs=opt.agents.map(agent=>async()=>{
+        console.log('Running '+agent+' '+task.id+' #'+repeat);
+        const row=await runCase(task,fixtures.get(task.id),adapters[agent],agent,repeat,controller.signal);
+        rows.push(row);
+        console.log(agent+' '+task.id+': '+(row.solved?'SOLVED':'NOT SOLVED')+' ('+row.status+')');
+        if(['usage_limit','auth_failed','spawn_failed'].includes(row.failure))stopReason=row.failure;
+        writeReport(out,metadata,rows,opt.agents);
+      });
+      if(opt.concurrency===2)await Promise.all(jobs.map(job=>job()));
+      else for(const job of jobs){if(stopReason||controller.signal.aborted)break;await job();}
+    }
+    if(controller.signal.aborted||stopReason)break;
+  }
+  metadata.status=controller.signal.aborted?'aborted':stopReason?'stopped_'+stopReason:'completed';
+  metadata.finishedAt=new Date().toISOString();
+  const report=writeReport(out,metadata,rows,opt.agents);
+  console.table(report.summary);console.log('Reports: '+out);
+  process.exitCode=controller.signal.aborted?130:stopReason||rows.length!==plannedRuns||rows.some(r=>!r.solved)?1:0;
+}
+main().catch(e=>{console.error(e instanceof Error?e.message:'Benchmark failed');process.exitCode=2;});
