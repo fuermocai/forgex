@@ -267,6 +267,23 @@ describe('StepExecutor 状态机合规性', () => {
 /* ==================================================================== */
 
 describe('StepExecutor P3 — allowedTools 强制约束', () => {
+  it('forwards plan verification ownership without granting model command access', async () => {
+    const mgr = new PlanManager();
+    const step = createStep({task_id:'t',description:'edit',required_tools:['read_file','edit_file'],risk_level:'modify'});
+    const plan = mgr.createPlan({user_request:'test',steps:[step]});
+    mgr.updateStepStatus(plan.plan_id,step.step_id,'ready');
+    const observed: unknown[] = [];
+    const executor = new StepExecutor({
+      planManager: mgr,
+      deterministicVerification: (p,s) => p.plan_id === plan.plan_id && s.step_id === step.step_id,
+      agent: {run: async (_prompt, opts) => {
+        observed.push([opts?.runtimeOwnsVerification, opts?.allowedTools?.has('run_command')]);
+        return okResult('done');
+      }},
+    });
+    await executor.executeStep(plan.plan_id, step.step_id);
+    expect(observed).toEqual([['plan',false]]);
+  });
   it('step.required_tools=["read_file"] → agent.run 收到 allowedTools Set 仅含 read_file', async () => {
     const mgr = new PlanManager();
     const step = createStep({

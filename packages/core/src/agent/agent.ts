@@ -114,7 +114,7 @@ export interface AgentRunOptions {
   projectSourceHistory?: boolean;
   initialSource?: {path:string;expectedHash:string};
   runtimeCheckpoint?: CodingVerificationCommand & {target:string};
-  runtimeOwnsVerification?: boolean;
+  runtimeOwnsVerification?: boolean | 'plan';
   contextProfile?: 'standard' | 'compact';
   verificationCommands?: readonly CodingVerificationCommand[];
   signal?: AbortSignal;
@@ -397,7 +397,7 @@ export class Agent {
             ...(options.initialSource?{initialSource:options.initialSource}:{}),
             ...(options.runtimeCheckpoint?{runtimeCheckpoint:options.runtimeCheckpoint}:{}),
             ...(options.verificationCommands ? { verificationCommands: options.verificationCommands } : {}),
-            ...(options.runtimeOwnsVerification ? { runtimeOwnsVerification:true } : {}),
+            ...(options.runtimeOwnsVerification ? { runtimeOwnsVerification:options.runtimeOwnsVerification } : {}),
             allowedTools: options.allowedTools ?? this.defaultAllowedTools,
             ...(options.allowedWritePaths?{allowedWritePaths:options.allowedWritePaths}:{}),
           });

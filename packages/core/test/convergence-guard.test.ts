@@ -11,6 +11,22 @@ const testResult=(exitCode=0)=>result({program:'node',args:['test.js'],cwd:'.',e
 const write=(hash:string)=>result({path:'a.ts',contentHash:hash.repeat(64),changed:true});
 
 describe('compact convergence guard',()=>{
+  it('reserves a closing turn once when a plan owns the test', () => {
+    for (const checkpoint of [false,true]) {
+      const guard = new ConvergenceGuard(commands,'plan',checkpoint);
+      expect(guard.checkWrites([edit],23911,21095)).toBeUndefined();
+      expect(guard.checkWrites([edit],22000,21095)).toMatchObject({reason:'verification_budget',reservedTokens:22119});
+    }
+    expect(new ConvergenceGuard(commands).checkWrites([edit],23911,21095)?.reservedTokens).toBe(43214);
+  });
+
+  it('invalidates projected checkpoint instructions after an attempted write', () => {
+    const guard = new ConvergenceGuard(commands,'plan',true);
+    guard.observeRuntimeTest('first',testResult());
+    guard.observe([edit],[]);
+    const msg: ChatMessage = {role:'tool',tool_call_id:'first',content:'{"ok":true}'};
+    expect(guard.project([msg])[0]?.content).toContain('invalidated');
+  });
   it('reserves approximate budget before write but does not block read/test',()=>{
     const g=new ConvergenceGuard(commands);
     expect(g.checkWrites([edit],5000,4000)?.reason).toBe('verification_budget');

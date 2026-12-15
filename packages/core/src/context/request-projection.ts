@@ -82,12 +82,23 @@ interface ReadSnapshot {
  * snapshot, and any later uncovered ranges. Earlier identical snapshots
  * or intermediate versions covered by a later full read become references.
  * Results within the same assistant tool batch have no proven read order. */
-export function projectSourceHistory(messages:readonly ChatMessage[],hashlineAvailable:boolean):ChatMessage[] {
+export function projectSourceHistory(
+  messages: readonly ChatMessage[],
+  hashlineAvailable: boolean,
+  handoff?: {original: string; injected: string; path: string},
+): ChatMessage[] {
+  const readOnlyBatches = new Set<number>();
+  let lastWrite = -1;
   const snapshots:ReadSnapshot[]=[];
   let batch=0;
   for(let index=0;index<messages.length;index++){
     const message=messages[index]!;
-    if(message.role==='assistant')batch++;
+    if (message.role === 'assistant') {
+      batch++;
+      const calls = message.tool_calls ?? [];
+      if (calls.length && calls.every(call => call.function.name === 'read_file')) readOnlyBatches.add(batch);
+      if (calls.some(call => ['edit_file','edit_file_hashline','write_file'].includes(call.function.name))) lastWrite = index;
+    }
     if(message.role!=='tool'||message.name!=='read_file'||!message.content||!message.tool_call_id)continue;
     let payload:RecordValue|undefined;
     try{payload=object(JSON.parse(message.content));}catch{continue;}
@@ -113,7 +124,12 @@ export function projectSourceHistory(messages:readonly ChatMessage[],hashlineAva
     const baseline=list.find(s=>s.full);
     for(let i=0;i<list.length;i++){
       const old=list[i]!;
-      const later=list.slice(i+1).filter(s=>s.batch>old.batch);
+      // Within one read-only batch, coalesce only byte-identical complete
+      // observations with identical anchors. This assumes no execution order.
+      const later=list.slice(i+1).filter(s=>s.batch>old.batch ||
+        (readOnlyBatches.has(old.batch) && old.full && s.full &&
+          old.text === s.text && old.data.contentHash === s.data.contentHash &&
+          JSON.stringify(old.data.lineHashes) === JSON.stringify(s.data.lineHashes)));
       // Only refer to a later visible full snapshot, or identical exact
       // ranges. Keep differing partial reads, and never infer unread lines.
       const successor=later.filter(s=>s.full||
@@ -143,18 +159,50 @@ export function projectSourceHistory(messages:readonly ChatMessage[],hashlineAva
     const target=typeof ref?.toolCallId==='string'?snapshotById.get(ref.toolCallId):undefined;
     if(target&&replacements.has(target.index))replacements.delete(index);
   }
-  const projected=messages.map((m,i)=>replacements.has(i)?{...m,content:JSON.stringify(replacements.get(i))}:m);
+  const retained = snapshots.filter(s => s.full && !replacements.has(s.index));
+  const projected = messages.map((message, index) => {
+    const replacement = replacements.get(index);
+    if (replacement) return {...message, content: JSON.stringify(replacement)};
+    // Match only the exact runtime-owned injection, never parse a marker
+    // supplied by a user or repository. Restore it if compaction drops the read.
+    if (handoff && message.role === 'user' && message.content === handoff.injected) {
+      const read = retained.find(s => s.path === handoff.path && s.index > index);
+      if (read) return {...message, content: handoff.original};
+    }
+    if (message.role !== 'assistant' || !message.tool_calls?.length) return message;
+    const calls = message.tool_calls.map(call => {
+      if (call.function.name !== 'edit_file' || call.function.arguments.length < 512) return call;
+      const resultIndex = messages.findIndex(m => m.role === 'tool' && m.name === 'edit_file' && m.tool_call_id === call.id);
+      if (resultIndex <= index) return call;
+      try {
+        const result = object(JSON.parse(messages[resultIndex]!.content ?? ''));
+        const data = object(result?.data);
+        if (result?.ok !== true || result.truncated || !data || data.changed !== true) return call;
+        const read = retained.find(s => s.index > resultIndex && s.path === data.path && s.data.contentHash === data.contentHash);
+        if (!read) return call;
+        const summary = JSON.stringify({path: read.path, historicalEdit: 'Applied. Full resulting source in read_file ' + read.callId});
+        if (summary.length >= call.function.arguments.length) return call;
+        return {...call, function: {...call.function, arguments: summary}};
+      } catch {
+        return call;
+      }
+    });
+    return {...message, tool_calls: calls};
+  });
   // Do not use older-reference deduplication here; latest read bodies and
   // explicit anchors must stay visible. Apply only existing diff projection
   // and remove irrelevant hashes when hashline is unavailable.
-  return projected.map(message=>{
+  return projected.map((message,index)=>{
     if(message.name==='read_file'){
-      if(hashlineAvailable||!message.content)return message;
+      if((hashlineAvailable && index > lastWrite)||!message.content)return message;
       let payload:RecordValue|undefined;
       try{payload=object(JSON.parse(message.content));}catch{return message;}
       const data=object(payload?.data);
-      if(!payload||payload.ok!==true||!data||!Array.isArray(data.lineHashes))return message;
+      if(!payload||payload.ok!==true||!data)return message;
       const next={...data};delete next.lineHashes;
+      if (index < lastWrite && typeof next.content === 'string') {
+        next.sourceHistoryNote = 'Pre-write observation. Do not reuse anchors or assume unchanged content.';
+      }
       return {...message,content:JSON.stringify({...payload,data:next})};
     }
     return projectCodingMessages([message],hashlineAvailable)[0]!;

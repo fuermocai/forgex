@@ -29,13 +29,14 @@ import type { ExecutionResult, TaskPlan, TaskStep } from './types.js';
 export interface StepExecutorOptions {
   planManager: PlanManager;
   /** Agent 实例——用于执行单个步骤（可选，不传时 StepExecutor 只做状态推进测试用） */
-  agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: TaskBudgetController; contextProfile?: 'standard' | 'compact'; verificationCommands?: readonly CodingVerificationCommand[]; runtimeOwnsVerification?: boolean; isolateHistory?: boolean; projectSourceHistory?: boolean; initialSource?:{path:string;expectedHash:string}; runtimeCheckpoint?:CodingVerificationCommand & {target:string} }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
+  agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: TaskBudgetController; contextProfile?: 'standard' | 'compact'; verificationCommands?: readonly CodingVerificationCommand[]; runtimeOwnsVerification?: boolean | 'plan'; isolateHistory?: boolean; projectSourceHistory?: boolean; initialSource?:{path:string;expectedHash:string}; runtimeCheckpoint?:CodingVerificationCommand & {target:string} }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
   /** Optional deterministic execution, selected by the caller from trusted configuration. */
   executeDeterministic?: (plan:TaskPlan,step:TaskStep)=>Promise<ExecutionResult|undefined>;
   isolateHistory?: (plan:TaskPlan,step:TaskStep)=>boolean;
   /** Model-only source history projection for a scoped local coding step. */
   projectSourceHistory?: (plan:TaskPlan,step:TaskStep)=>boolean;
   budgetLedger?: TaskBudgetController;
+  deterministicVerification?: (plan: TaskPlan, step: TaskStep) => boolean;
   stepAdmission?: (plan:TaskPlan,step:TaskStep)=>{ledger:TaskBudgetController;reserve:number}|undefined;
   initialSource?: (plan:TaskPlan,step:TaskStep)=>{path:string;expectedHash:string}|undefined;
   runtimeCheckpoint?: (plan:TaskPlan,step:TaskStep)=>(CodingVerificationCommand & {target:string})|undefined;
@@ -68,11 +69,12 @@ export interface StepExecResult {
 }
 
 export class StepExecutor {
-  private readonly agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: TaskBudgetController; contextProfile?: 'standard' | 'compact'; verificationCommands?: readonly CodingVerificationCommand[]; runtimeOwnsVerification?: boolean; isolateHistory?: boolean; projectSourceHistory?: boolean; initialSource?:{path:string;expectedHash:string}; runtimeCheckpoint?:CodingVerificationCommand & {target:string} }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
+  private readonly agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: TaskBudgetController; contextProfile?: 'standard' | 'compact'; verificationCommands?: readonly CodingVerificationCommand[]; runtimeOwnsVerification?: boolean | 'plan'; isolateHistory?: boolean; projectSourceHistory?: boolean; initialSource?:{path:string;expectedHash:string}; runtimeCheckpoint?:CodingVerificationCommand & {target:string} }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
   private readonly executeDeterministic?: StepExecutorOptions['executeDeterministic'];
   private readonly isolateHistory?: StepExecutorOptions['isolateHistory'];
   private readonly projectSourceHistory?: StepExecutorOptions['projectSourceHistory'];
   private readonly budgetLedger?: TaskBudgetController;
+  private readonly deterministicVerification?: StepExecutorOptions['deterministicVerification'];
   private readonly stepAdmission?:StepExecutorOptions['stepAdmission'];
   private readonly initialSource?:StepExecutorOptions['initialSource'];
   private readonly runtimeCheckpoint?:StepExecutorOptions['runtimeCheckpoint'];
@@ -90,6 +92,7 @@ export class StepExecutor {
     this.isolateHistory=options.isolateHistory;
     this.projectSourceHistory=options.projectSourceHistory;
     this.budgetLedger = options.budgetLedger;
+    this.deterministicVerification = options.deterministicVerification;
     this.stepAdmission=options.stepAdmission;
     this.initialSource=options.initialSource;
     this.runtimeCheckpoint=options.runtimeCheckpoint;
@@ -317,7 +320,7 @@ export class StepExecutor {
       const stepBudget=admission?.ledger??this.budgetLedger;
       const initialSource=this.initialSource?.(plan,step);
       const runtimeCheckpoint=this.runtimeCheckpoint?.(plan,step);
-      const result = await this.agent.run(prompt, { signal: this.signal, allowedTools, ...(initialSource?{initialSource}:{}), ...(runtimeCheckpoint?{runtimeCheckpoint}:{}), ...(this.isolateHistory?.(plan,step) ? {isolateHistory:true} : {}), ...(this.projectSourceHistory?.(plan,step) ? {projectSourceHistory:true} : {}), ...(profile ? { contextProfile: profile } : {}), ...(plan.metadata?.execution_path === 'repair' ? { runtimeOwnsVerification:true } : {}), ...(this.verificationCommands ? { verificationCommands: this.verificationCommands } : {}), ...(stepBudget ? { budgetLedger: stepBudget } : {}) });
+      const result = await this.agent.run(prompt, { signal: this.signal, allowedTools, ...(initialSource?{initialSource}:{}), ...(runtimeCheckpoint?{runtimeCheckpoint}:{}), ...(this.isolateHistory?.(plan,step) ? {isolateHistory:true} : {}), ...(this.projectSourceHistory?.(plan,step) ? {projectSourceHistory:true} : {}), ...(profile ? { contextProfile: profile } : {}), ...(plan.metadata?.execution_path === 'repair' ? { runtimeOwnsVerification:true } : this.deterministicVerification?.(plan,step) ? { runtimeOwnsVerification:'plan' } : {}), ...(this.verificationCommands ? { verificationCommands: this.verificationCommands } : {}), ...(stepBudget ? { budgetLedger: stepBudget } : {}) });
       const toolCalls = result.toolCalls;
       const durationMs = result.metrics?.totalMs ?? Date.now() - startedAt;
       const modelCallCount = result.metrics?.modelCalls;

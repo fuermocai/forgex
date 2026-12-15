@@ -63,6 +63,49 @@ describe('scoped source version projection',()=>{
     const p=JSON.parse(m.content!);p.data.contentHash='a'.repeat(64);
     return {...m,content:JSON.stringify(p)};
   };
+  const call = (id:string, name:string, args = '{}') => ({
+    type:'function' as const, id, function:{name,arguments:args},
+  });
+  it('drops only the injected suffix with a visible full replacement', () => {
+    const original = 'task with user-supplied source';
+    const injected = original + 'x'.repeat(4000);
+    const handoff = {original,injected,path:'src/a.ts'};
+    const user: ChatMessage = {role:'user',content:injected};
+    const input = [user,assistant,full('a','one\ntwo')];
+    const projected = projectSourceHistory(input,true,handoff);
+    expect(projected[0]?.content).toBe(original);
+    expect(measureRequest(projected,[],input).projectedSavings).toBeGreaterThan(0);
+    expect(projectSourceHistory([user],true,handoff)[0]?.content).toBe(injected);
+    expect(projectSourceHistory([user,assistant,read('p','one\ntwo',true)],true,handoff)[0]).toEqual(user);
+    expect(user.content).toBe(injected);
+  });
+  it('shares identical complete read-only batch bodies without inferring write order', () => {
+    const batch = {...assistant,tool_calls:[call('a','read_file'),call('b','read_file')]};
+    const a = full('a','one\ntwo');
+    const b = full('b','one\ntwo');
+    const output = projectSourceHistory([batch,a,b],true);
+    expect(data(output[1]!).supersededSource.toolCallId).toBe('b');
+    expect(data(output[2]!).lineHashes).toEqual(data(b).lineHashes);
+    expect(data(projectSourceHistory([batch,a,full('b','one\nnew')],true)[1]!).content).toBe('one\ntwo');
+    batch.tool_calls.push(call('c','edit_file'));
+    expect(data(projectSourceHistory([batch,a,b],true)[1]!).content).toBe('one\ntwo');
+  });
+  it('projects successful large edit arguments only with matching post-write evidence', () => {
+    const args = JSON.stringify({path:'src/a.ts',oldText:'x'.repeat(2000),newText:'one'});
+    const edit = {...assistant,tool_calls:[call('e','edit_file',args)]};
+    const result: ChatMessage = {role:'tool',name:'edit_file',tool_call_id:'e',
+      content:JSON.stringify({ok:true,data:{path:'src/a.ts',changed:true,contentHash:'a'.repeat(64)}})};
+    const input = [assistant,full('before','old\ntwo'),edit,result,assistant,full('after','one\ntwo')];
+    const output = projectSourceHistory(input,true);
+    expect(data(output[1]!).lineHashes).toBeUndefined();
+    expect(output[2]?.tool_calls?.[0]?.function.arguments).toContain('read_file after');
+    expect(output[2]?.tool_calls?.[0]?.id).toBe('e');
+    expect(output[3]?.tool_call_id).toBe('e');
+    expect(edit.tool_calls[0]?.function.arguments).toBe(args);
+    expect(projectSourceHistory(input.slice(0,4),true)[2]).toEqual(edit);
+    result.content = result.content!.replace('a'.repeat(64),'b'.repeat(64));
+    expect(projectSourceHistory(input,true)[2]).toEqual(edit);
+  });
   it('retains original distinct baseline and latest read with anchors; omits middle versions',()=>{
     const a=full('a','first\nsecond'),b=full('b','first\nthird'),z=full('z','last\nthird');
     const input=[assistant,a,assistant,b,assistant,z];

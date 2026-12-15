@@ -665,6 +665,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
       }:{}),
       ...(tunedPlan&&explicitPlanTest?{
         stepAdmission:(p,s)=>{const reserve=scopedAdmissionReserve(p,s,budgetLedger.remainingTokens());return {ledger:reserve?budgetLedger.reserveAdmissionTokens(reserve):budgetLedger,reserve};},
+        deterministicVerification: (p,s) => isScopedCodingPlan(p,explicitPlanTest) && isLocalSourceStep(s),
         initialSource:scopedInitialSource,
         runtimeCheckpoint:(p,s)=>canCheckpointSource(p,s,explicitPlanTest)?{program:explicitPlanTest.program,args:explicitPlanTest.args,target:s.verification.target!}:undefined,
       }:{}),
