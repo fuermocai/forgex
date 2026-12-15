@@ -101,6 +101,7 @@ export interface LoopRunOptions {
   budgetLedger?: TaskBudgetController;
   contextProfile?: 'standard' | 'compact';
   verificationCommands?: readonly CodingVerificationCommand[];
+  runtimeOwnsVerification?: boolean;
   /**
    * 本轮运行的严格工具白名单（v0.5.0 P3 加固）。
    * ToolDispatcher.execute 收到不在白名单里的工具名会事前拒绝。
@@ -225,7 +226,7 @@ export class AgentLoop {
     const compact = options.contextProfile === 'compact';
     const hashlineAvailable = toolSpecs.some(spec => spec.function.name === 'edit_file_hashline');
     let promptFactor = 1.15;
-    const convergence = compact ? new ConvergenceGuard(options.verificationCommands) : undefined;
+    const convergence = compact ? new ConvergenceGuard(options.verificationCommands,options.runtimeOwnsVerification===true) : undefined;
     const projectMessages = convergence ? (messages: readonly ChatMessage[]) => convergence.project(projectCodingMessages(messages, hashlineAvailable)) : undefined;
 
     for (let iteration = 1; ; iteration += 1) {

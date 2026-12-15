@@ -22,14 +22,14 @@ import type { LoopResult } from '../agent/agent-loop.js';
 import type { JsonValue, RunMetrics } from '@forgex/shared';
 import type { PlanManager } from './plan-manager.js';
 import type { TaskBudgetController, CodingVerificationCommand } from '@forgex/shared';
-import { verifyStep } from './task-verifier.js';
+import { verifyStep, isSuccessfulToolEvidence } from './task-verifier.js';
 import { safeStopForVerification } from './safe-stop.js';
 import type { ExecutionResult, TaskPlan, TaskStep } from './types.js';
 
 export interface StepExecutorOptions {
   planManager: PlanManager;
   /** Agent 实例——用于执行单个步骤（可选，不传时 StepExecutor 只做状态推进测试用） */
-  agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: TaskBudgetController; contextProfile?: 'standard' | 'compact'; verificationCommands?: readonly CodingVerificationCommand[] }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
+  agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: TaskBudgetController; contextProfile?: 'standard' | 'compact'; verificationCommands?: readonly CodingVerificationCommand[]; runtimeOwnsVerification?: boolean }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
   budgetLedger?: TaskBudgetController;
   contextProfile?: 'standard' | 'compact';
   verificationCommands?: readonly CodingVerificationCommand[];
@@ -60,7 +60,7 @@ export interface StepExecResult {
 }
 
 export class StepExecutor {
-  private readonly agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: TaskBudgetController; contextProfile?: 'standard' | 'compact'; verificationCommands?: readonly CodingVerificationCommand[] }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
+  private readonly agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: TaskBudgetController; contextProfile?: 'standard' | 'compact'; verificationCommands?: readonly CodingVerificationCommand[]; runtimeOwnsVerification?: boolean }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
   private readonly budgetLedger?: TaskBudgetController;
   private readonly contextProfile?: 'standard' | 'compact';
   private readonly verificationCommands?: readonly CodingVerificationCommand[];
@@ -263,7 +263,7 @@ export class StepExecutor {
           : step.verification.type === 'command_exit_zero'
             ? '验收要求: 本步骤最后一次 run_command 必须真实退出且退出码为 0、结果未截断，不要用后台启动代替完成。\n'
             : step.verification.type === 'tool_return_ok' || step.verification.type === 'auto'
-              ? '验收要求: 本步骤最后一次工具调用必须成功且未截断，不能在工具失败后直接声称完成。若是只读工具失败，先纠正路径或参数；不要重复有未知副作用的操作。\n'
+              ? '验收要求: 本步骤最后一次工具调用必须成功；完整的请求分页读取允许文件还有后续内容，但实际输出截断不算成功。不能在工具失败后直接声称完成。若是只读工具失败，先纠正路径或参数；不要重复有未知副作用的操作。\n'
               : '';
     const prompt =
       `${step.description}\n\n` +
@@ -284,7 +284,7 @@ export class StepExecutor {
       // Keep full prompts for operational/noncoding steps. Compact remains scoped to local coding tools.
       const codingTools = new Set(['read_file','list_directory','grep_search','edit_file','edit_file_hashline','write_file','git_status','git_diff','run_command']);
       const profile = this.contextProfile === 'compact' && (!allowedTools.size || [...allowedTools].some(name=>!codingTools.has(name))) ? 'standard' : this.contextProfile;
-      const result = await this.agent.run(prompt, { signal: this.signal, allowedTools, ...(profile ? { contextProfile: profile } : {}), ...(this.verificationCommands ? { verificationCommands: this.verificationCommands } : {}), ...(this.budgetLedger ? { budgetLedger: this.budgetLedger } : {}) });
+      const result = await this.agent.run(prompt, { signal: this.signal, allowedTools, ...(profile ? { contextProfile: profile } : {}), ...(plan.metadata?.execution_path === 'repair' ? { runtimeOwnsVerification:true } : {}), ...(this.verificationCommands ? { verificationCommands: this.verificationCommands } : {}), ...(this.budgetLedger ? { budgetLedger: this.budgetLedger } : {}) });
       const toolCalls = result.toolCalls;
       const durationMs = result.metrics?.totalMs ?? Date.now() - startedAt;
       const modelCallCount = result.metrics?.modelCalls;
@@ -309,8 +309,13 @@ export class StepExecutor {
       const success = result.reason === 'completed' && !hasUnknownOutcome;
       // Agent 正常结束只是模型轮次结束，不等于工作已完成。
       // auto 验证至少要求有工具执行证据，且没有失败或被截断的结果。
-      const finalToolResult = toolResults.at(-1)?.result;
-      const hasVerifiedToolEvidence = Boolean(finalToolResult?.ok && !finalToolResult.truncated && finalToolResult.executionState !== 'outcome_unknown');
+      const projectedTools = toolResults.map(({toolName,result:toolResult})=>({
+        toolName,ok:toolResult.ok,truncated:toolResult.truncated,
+        ...(toolResult.executionState ? {executionState:toolResult.executionState} : {}),
+        ...(toolResult.data!==undefined ? {data:projectVerificationData(toolName,toolResult.data)} : {}),
+        ...(toolResult.error ? {error:toolResult.error} : {}),
+      }));
+      const hasVerifiedToolEvidence = isSuccessfulToolEvidence(projectedTools.at(-1));
 
       return {
         success,
@@ -326,14 +331,7 @@ export class StepExecutor {
           result.reason === 'error' &&
           result.error?.retryable === true &&
           (result.toolResults?.length ?? 0) === 0,
-        toolResults: toolResults.map(({ toolName, result: toolResult }) => ({
-          toolName,
-          ok: toolResult.ok,
-          truncated: toolResult.truncated,
-          ...(toolResult.executionState ? { executionState: toolResult.executionState } : {}),
-          ...(toolResult.data !== undefined ? { data: projectVerificationData(toolName, toolResult.data) } : {}),
-          ...(toolResult.error ? { error: toolResult.error } : {}),
-        })),
+        toolResults: projectedTools,
       };
     } catch (err) {
       return {
@@ -362,6 +360,7 @@ function projectVerificationData(toolName: string, raw: JsonValue): JsonValue {
         ? {
             path: data.path,
             ...(typeof data.contentHash === 'string' ? { contentHash: data.contentHash } : {}),
+            requestedRangeComplete: data.requestedRangeComplete===true,
             contentComplete: data.truncated !== true && data.startLine === 1 && typeof data.totalLines === 'number' && data.endLine === data.totalLines,
           }
         : {};

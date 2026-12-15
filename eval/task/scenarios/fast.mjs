@@ -43,14 +43,14 @@ export const fastScenarios = [
   {
     id:'FAST06',name:'Repair: actual failed configured test feeds a single edit-only repair, then passes',tags:['fast','repair','gate'],critical:true,
     prompt:'Fix src/math.js addition. Preserve existing exports.\nTarget source file: src/math.js\nRun the existing test with: node test.js\nDo not modify test.js or package.json.',
-    files,verification:explicitTest,model:{turns:[read,done,read,edit,done]},
+    files,verification:explicitTest,model:{turns:[read,done],repairTurns:[read,edit,done]},
     cliArgs:['--yes','--execution','auto','--context-profile','compact'],
     expect:{taskStatus:'completed',exitCode:0,dbStatus:'completed',gateVerdict:'passed',files:{'src/math.js':fixed},toolsExecuted:['read_file','edit_file','run_command']},
-    verify:ctx=>[...verifyFast(ctx),{name:'Auto selected repair with no model command capability',pass:ctx.db.runs[0]?.selected_execution==='repair'&&ctx.requests.every(r=>!r.toolNames.includes('run_command'))}]
+    verify:ctx=>[...verifyFast(ctx),{name:'Auto selected repair with no model command capability',pass:ctx.db.runs[0]?.selected_execution==='repair'&&ctx.requests.every(r=>!r.toolNames.includes('run_command'))},{name:'Feedback starts with fresh model history',pass:ctx.requests.some(r=>r.isRepair&&r.turnIndex===0&&!r.messageRoles.includes('assistant')&&!r.messageRoles.includes('tool'))}]
   },
   {
     id:'FAST07',name:'Repair: no edit in feedback round cannot falsely complete',tags:['fast','repair','redline'],critical:true,
-    prompt:'Fix src/math.js',files,verification:explicitTest,model:{turns:[read,done,read,done]},
+    prompt:'Fix src/math.js',files,verification:explicitTest,model:{turns:[read,done],repairTurns:[read,done]},
     cliArgs:['--yes','--execution','repair','--context-profile','compact'],
     expect:{taskStatus:'failed',exitCode:1,dbStatus:'failed',gateVerdict:'failed',files:{'src/math.js':buggy},toolsForbidden:['edit_file','write_file']},
     verify:ctx=>[...verifyFast(ctx),{name:'No planner or model command capability',pass:ctx.requests.every(r=>!r.toolNames.includes('run_command'))}]
@@ -61,6 +61,14 @@ export const fastScenarios = [
     cliArgs:['--yes','--execution','repair','--context-profile','compact'],
     expect:{taskStatus:'completed',exitCode:0,dbStatus:'completed',gateVerdict:'passed',files:{'src/math.js':fixed},toolsExecuted:['edit_file','run_command']},
     verify:ctx=>[...verifyFast(ctx),{name:'Gate recovered a safe stop without rewriting failed step history',pass:ctx.db.runs[0]?.safe_stop_gate_mode==='repair'&&ctx.db.steps[0]?.final_status==='failed'}]
+  },
+  {
+    id:'FAST09',name:'Repair: completed requested read page after edit reaches real gate',tags:['fast','repair','gate'],critical:true,
+    prompt:'Fix src/math.js',files:{...files,'src/math.js':buggy+'// tail\n'},verification:explicitTest,
+    model:{turns:[read,edit,{toolCalls:[{name:'read_file',arguments:{path:'src/math.js',offset:1,limit:1}}]},done]},
+    cliArgs:['--yes','--execution','repair','--context-profile','compact'],
+    expect:{taskStatus:'completed',exitCode:0,dbStatus:'completed',gateVerdict:'passed',files:{'src/math.js':fixed+'// tail\n'},toolsExecuted:['edit_file','run_command']},
+    verify:verifyFast
   },
   {
     id:'FAST02',name:'Fast path: model claims completion but unchanged buggy source fails real gate',tags:['fast','gate','redline'],critical:true,

@@ -44,7 +44,7 @@ export function verifyStep(step: TaskStep, result?: ExecutionResult): VerifyResu
   if (vtype === 'tool_return_ok') {
     if (!result?.success) return { passed: false, reason: toolEvidenceFailure(result), type: vtype };
     const lastTool = result.toolResults?.at(-1);
-    if (!lastTool?.ok || lastTool.truncated) return { passed: false, reason: '最后一条工具结果失败或被截断', type: vtype };
+    if (!isSuccessfulToolEvidence(lastTool)) return { passed: false, reason: '最后一条工具结果失败或被截断', type: vtype };
     return { passed: true, type: vtype };
   }
 
@@ -139,6 +139,15 @@ export function verifyStep(step: TaskStep, result?: ExecutionResult): VerifyResu
   }
 
   return { passed: false, reason: `未知验证类型: ${vtype}`, type: vtype };
+}
+
+/** A completed requested page is not a complete file. Only generic tool-return
+ * verification may accept it. Full-file and command checks remain strict. */
+export function isSuccessfulToolEvidence(tool: NonNullable<ExecutionResult['toolResults']>[number] | undefined): boolean {
+  if(!tool?.ok || tool.error?.outcomeUnknown || (tool.executionState!==undefined && tool.executionState!=='completed'))return false;
+  if(!tool.truncated)return true;
+  const d=tool.data;
+  return tool.toolName==='read_file' && tool.executionState==='completed' && !!d && typeof d==='object' && !Array.isArray(d) && d.requestedRangeComplete===true;
 }
 
 function fileOperationsFor(

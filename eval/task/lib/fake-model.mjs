@@ -53,7 +53,10 @@ export async function startFakeModel(spec) {
       const messages = Array.isArray(body.messages) ? body.messages : [];
       const hasTools = Array.isArray(body.tools) && body.tools.length > 0;
       const assistantTurns = messages.filter((m) => m && m.role === 'assistant').length;
+      const lastUser = messages.filter(m=>m?.role==='user').at(-1);
+      const isRepair=typeof lastUser?.content==='string' && lastUser.content.startsWith('质量门禁失败。');
       const record = {
+        isRepair,
         kind: hasTools ? 'agent' : 'planning',
         turnIndex: hasTools ? assistantTurns : 0,
         toolCount: hasTools ? body.tools.length : 0,
@@ -69,9 +72,9 @@ export async function startFakeModel(spec) {
         return;
       }
 
-      const turn = pickTurn(spec, assistantTurns);
+      const turn = pickTurn(isRepair && spec.repairTurns ? {...spec,turns:spec.repairTurns} : spec, assistantTurns);
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify(agentResponse(turn, assistantTurns)));
+      res.end(JSON.stringify(agentResponse(turn, isRepair && spec.repairTurns ? 'repair_'+assistantTurns : assistantTurns)));
     });
   });
 

@@ -74,6 +74,11 @@ export class BudgetLedger implements TaskBudgetController {
     }, this.shared);
   }
 
+  /** Soft admission reserve for a later phase; actual usage is always charged to this ledger. */
+  reserveAdmissionTokens(tokens:number): TaskBudgetController {
+    return admissionView(this,Math.max(0,Math.floor(tokens)));
+  }
+
   get exceededReason(): string | undefined {
     this.checkDuration();
     return this.localExceededReason ?? this.shared.exceededReason;
@@ -177,4 +182,20 @@ export class BudgetLedger implements TaskBudgetController {
       this.shared.onChange?.({ ...this.shared.usage });
     }
   }
+}
+
+/** This view reserves admission headroom, not provider spend. A response may
+ * consume more than its estimate; it still uses the real parent accounting. */
+function admissionView(parent:TaskBudgetController,reserve:number):TaskBudgetController {
+  return {
+    get exceededReason(){return parent.exceededReason;},
+    remainingTokens:()=>Math.max(0,(parent.remainingTokens?.()??0)-reserve),
+    createChild:limits=>admissionView(parent.createChild(limits),reserve),
+    recordTokens:count=>parent.recordTokens(count),
+    recordToolCalls:count=>parent.recordToolCalls(count),
+    recordIteration:count=>parent.recordIteration(count),
+    tryAcquireWorker:()=>parent.tryAcquireWorker(),
+    acquireWorker:signal=>parent.acquireWorker(signal),
+    releaseWorker:()=>parent.releaseWorker(),
+  };
 }

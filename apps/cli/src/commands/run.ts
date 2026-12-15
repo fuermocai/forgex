@@ -49,7 +49,7 @@ import { ForgeError, JsonlEventStore, createLogger, type FileChangePreview, type
 import { watchTaskFileChanges } from '../ui/file-changes.js';
 import { createProvider } from '@forgex/models';
 import { RequirementTraceStore } from '@forgex/requirement-engine';
-import { BudgetLedger, PlanManager, StepExecutor, TaskPlanner, type CheckpointRecord, type PlanManagerOptions, type StepExecResult, type TaskPlan } from '@forgex/core';
+import { BudgetLedger, hasSafeLocalEditEvidence, safeStopForVerification, PlanManager, StepExecutor, TaskPlanner, type CheckpointRecord, type PlanManagerOptions, type StepExecResult, type TaskPlan } from '@forgex/core';
 import type { ApprovalHandler } from '@forgex/security';
 import { flagBool, flagString, type ParsedArgs } from '../args.js';
 import { loadConfig } from '../config/load-config.js';
@@ -640,10 +640,14 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
       budgetLedger.recordIteration(taskMetrics.modelCalls);
     }
     persistBudget(budgetLedger.snapshot());
+    // Repair's first pass must leave room for one fresh feedback turn. This is
+    // an admission reservation on the same ledger, not a new token allowance.
+    const repairAdmissionReserve=executionPath==='repair' ? Math.min(30000,Math.floor(budgetLedger.remainingTokens()*0.3)) : 0;
+    if(repairAdmissionReserve)store.updateRun(runId!,{repair_admission_reserve:repairAdmissionReserve});
     const executor = new StepExecutor({
       planManager,
       agent: runtime.agent,
-      budgetLedger,
+      budgetLedger: repairAdmissionReserve ? budgetLedger.reserveAdmissionTokens(repairAdmissionReserve) : budgetLedger,
       contextProfile,
       ...(contextProfile === 'compact' ? { verificationCommands: loaded.config.verification.commands.filter(c=>c.name==='tests').map(c=>({program:c.program,args:c.args})) } : {}),
       signal: abort.signal,
@@ -763,23 +767,22 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
         taskMetrics.toolCalls += result.run_count;
         return result;
       },
-      assessRepair: (result) => assessGateRepair(result, { enabled: repairRequested && !budgetLedger.exceededReason && (safeStopGateMode!=='repair'||budgetLedger.remainingTokens()>4096), aborted: abort.signal.aborted }),
+      assessRepair: (result) => assessGateRepair(result, { enabled: repairRequested && !budgetLedger.exceededReason && (executionPath!=='repair'||budgetLedger.remainingTokens()>4096), aborted: abort.signal.aborted }),
       repair: async ({ gate: result }) => {
         const assessment = assessGateRepair(result, { enabled: repairRequested, aborted: abort.signal.aborted });
         const startedAt = Date.now();
         const repaired = await taskRuntime.agent.run(
           buildGateRepairPrompt(assessment, { task: prompt, workspace: gateOptions.cwd }),
-          { signal: abort.signal, budgetLedger, ...(executionPath === 'repair' ? { allowedTools: new Set<string>(REPAIR_TOOLS), contextProfile } : {}) },
+          { signal: abort.signal, budgetLedger, ...(executionPath === 'repair' ? { allowedTools: new Set<string>(REPAIR_TOOLS), contextProfile, isolateHistory:true, runtimeOwnsVerification:true } : {}) },
         );
         taskMetrics.toolCalls += repaired.toolCalls;
         taskMetrics.modelCalls += repaired.metrics?.modelCalls ?? 0;
         taskMetrics.totalTokens += repaired.metrics?.totalTokens ?? 0;
         store.saveBudgetSnapshot(runId!, budgetLedger.snapshot());
         repairAgentReason = repaired.reason;
-        const evidence = repaired.toolResults ?? [];
-        const unknown = evidence.some(({result})=>result.executionState==='outcome_unknown'||result.error?.outcomeUnknown===true);
-        const changed = evidence.some(({toolName,result})=>['edit_file','edit_file_hashline'].includes(toolName)&&result.ok&&!result.truncated&&result.data&&typeof result.data==='object'&&!Array.isArray(result.data)&&result.data.changed===true);
-        const ok = !abort.signal.aborted && repaired.reason === 'completed' && (executionPath !== 'repair' || (!unknown && changed));
+        const ok = !abort.signal.aborted && (executionPath !== 'repair'
+          ? repaired.reason === 'completed'
+          : !budgetLedger.exceededReason && ((repaired.reason==='completed' && hasSafeLocalEditEvidence(repaired)) || safeStopForVerification(repaired)));
         return { ok, reason: `Agent ${repaired.reason}, ${Date.now() - startedAt}ms${executionPath==='repair'&&!ok?' (no safe verified repair edit)':''}` };
       },
       persistSnapshot: async (snapshot) => store.saveHarnessSnapshot(runId!, snapshot),

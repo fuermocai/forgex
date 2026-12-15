@@ -17,6 +17,10 @@ describe('compact convergence guard',()=>{
     expect(g.checkWrites([test],100,4000)).toBeUndefined();
     expect(g.checkWrites([edit],10000,4000)).toBeUndefined();
   });
+  it('does not reserve model tokens for a deterministic external test gate',()=>{
+    const g=new ConvergenceGuard(commands,true);
+    expect(g.checkWrites([edit],10,4000)).toBeUndefined();
+  });
   it('records only actual configured completed root foreground test evidence and leaves original messages intact',()=>{
     const g=new ConvergenceGuard(commands);
     g.observe([edit],[write('a')]);

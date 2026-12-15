@@ -93,6 +93,14 @@ describe('TaskVerifier — auto 验收（P5 fail closed）', () => {
 /* ------------------------------------------------------------------ */
 
 describe('TaskVerifier — tool_return_ok', () => {
+  it('accepts a dispatcher-confirmed complete requested page, not unknown output truncation',()=>{
+    const step=mkStep({type:'tool_return_ok'});
+    const tool={toolName:'read_file',ok:true,truncated:true,executionState:'completed' as const,data:{path:'a.ts',requestedRangeComplete:true}};
+    expect(verifyStep(step,mkResult({toolResults:[tool]})).passed).toBe(true);
+    expect(verifyStep(step,mkResult({toolResults:[{...tool,data:{note:'output truncated'}}]})).passed).toBe(false);
+    expect(verifyStep(step,mkResult({toolResults:[{...tool,executionState:'outcome_unknown'}]})).passed).toBe(false);
+    expect(verifyStep(mkStep({type:'file_content',target:'a.ts',expectedContent:'a'}),mkResult({toolResults:[tool]})).passed).toBe(false);
+  });
   it('最后一个工具 ok=true → 通过', () => {
     const step = mkStep({ type: 'tool_return_ok' });
     const result = mkResult({

@@ -8,6 +8,11 @@ const notDispatched=new Set(['LOOP_DETECTED','PROGRESS_STALLED','BUDGET_EXCEEDED
  *  This grants eligibility for configured verification, never success by itself. */
 export function safeStopForVerification(result: LoopResult): boolean {
   if(!(result.reason==='loop_detected'||result.reason==='max_iterations'||(result.reason==='error'&&result.error?.code==='BUDGET_EXCEEDED')))return false;
+  return hasSafeLocalEditEvidence(result);
+}
+
+/** Used by the bounded repair feedback round as well as safe-stop verification. */
+export function hasSafeLocalEditEvidence(result:LoopResult):boolean {
   let changed=false;
   for(const {toolName,result:tool} of result.toolResults??[]){
     if(!localTools.has(toolName)||tool.error?.outcomeUnknown||tool.backgroundTaskId)return false;

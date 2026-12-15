@@ -24,11 +24,14 @@ export class ConvergenceGuard {
   private observedHashes = new Map<string,string>();
   private hints = new Map<string,string>();
 
-  constructor(private readonly tests: readonly CodingVerificationCommand[] = []) {}
+  constructor(private readonly tests: readonly CodingVerificationCommand[] = [], private readonly runtimeOwnsVerification=false) {}
 
   checkWrites(calls: readonly ToolCall[], remaining: number | undefined, nextInput: number): ConvergenceRecord | undefined {
     if (!calls.some(call => WRITE_TOOLS.has(call.function.name))) return undefined;
-    const reserve = Math.ceil(Math.max(0, nextInput) * 2 + 1024);
+    // A deterministic external gate does not require another model request.
+    // The shared budget still checks each response and tool call; a bounded
+    // safe stop can hand observed edits directly to the configured gate.
+    const reserve = this.runtimeOwnsVerification ? 0 : Math.ceil(Math.max(0, nextInput) * 2 + 1024);
     if (remaining !== undefined && remaining < reserve) {
       return {kind:'write_blocked',revision:this.revision,passingRevisions:this.passingRevisions,reason:'verification_budget',remainingTokens:remaining,reservedTokens:reserve};
     }

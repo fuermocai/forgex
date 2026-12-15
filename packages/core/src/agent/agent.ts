@@ -109,6 +109,9 @@ export interface AgentOptions {
 }
 
 export interface AgentRunOptions {
+  /** Isolate a bounded repair turn from previous model history, not from audit or permissions. */
+  isolateHistory?: boolean;
+  runtimeOwnsVerification?: boolean;
   contextProfile?: 'standard' | 'compact';
   verificationCommands?: readonly CodingVerificationCommand[];
   signal?: AbortSignal;
@@ -358,6 +361,7 @@ export class Agent {
     const signal = options.signal ?? new AbortController().signal;
     const budgetLedger = options.budgetLedger
       ?? (this.defaultTaskBudget ? new BudgetLedger(this.defaultTaskBudget) : undefined);
+    const historyBefore = options.isolateHistory ? [...this.context.raw] : undefined;
     const userMessageBaseline = this.store?.listUserMessageEntries(this.sessionId).length ?? this.context.raw.length;
     let result: LoopResult;
     let nextText = userText;
@@ -365,6 +369,7 @@ export class Agent {
     let totalToolCalls = 0;
     let allToolResults: NonNullable<LoopResult['toolResults']> = [];
     try {
+      if(historyBefore) this.context.reset();
       for (;;) {
         const retrieval = await this.retrieveRepositoryContext(nextText, {
           signal,
@@ -385,6 +390,7 @@ export class Agent {
             budgetLedger,
             ...(options.contextProfile ? { contextProfile: options.contextProfile } : {}),
             ...(options.verificationCommands ? { verificationCommands: options.verificationCommands } : {}),
+            ...(options.runtimeOwnsVerification ? { runtimeOwnsVerification:true } : {}),
             allowedTools: options.allowedTools ?? this.defaultAllowedTools,
           });
         } finally {
@@ -404,8 +410,10 @@ export class Agent {
         }
         nextText = queued.map((item) => item.text).join('\n\n');
       }
-      await this.proposeExplicitMemory(userMessageBaseline, signal);
+      if(!historyBefore) await this.proposeExplicitMemory(userMessageBaseline, signal);
     } finally {
+      // Session store and audit remain append-only; retain both histories after this isolated request scope.
+      if(historyBefore) this.context.replace([...historyBefore,...this.context.raw]);
       this.repositoryContextMessages = [];
       this.context.setSystemPrompt(this.activeSystemPrompt());
       this.running = false;
@@ -433,7 +441,7 @@ export class Agent {
     }
 
     // 会话轮换：只在本轮正常结束后判断，取消/失败/未完成的轮次不切换。
-    const rotation = result.reason === 'completed' && !signal.aborted
+    const rotation = !options.isolateHistory && result.reason === 'completed' && !signal.aborted
       ? this.rotateSessionIfNeeded()
       : undefined;
 
