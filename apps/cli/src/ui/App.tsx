@@ -151,7 +151,7 @@ const HELP = [
   '',
   '快捷键',
   '  Shift+Tab 循环权限模式（计划模式下则退出计划模式）',
-  '  ↑/↓       在命令面板中选择',
+  '  ↑/↓       在命令面板中选择；空输入时浏览命令历史',
   '  Tab       补全命令',
   '  ←/→       移动光标',
   '  Shift+Enter 换行；Enter 发送消息',
@@ -165,10 +165,13 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
   const { exit } = useApp();
   const { stdout } = useStdout();
 
-  const [lines, setLines] = useState<Line[]>([]);
-  const [streaming, setStreaming] = useState('');
+  const [pendingLines, setPendingLines] = useState<Line[]>([]);
+  const [lineEpoch, setLineEpoch] = useState(0);
+  const [streamingPreview, setStreamingPreview] = useState('');
   const [input, setInput] = useState('');
   const [cursor, setCursor] = useState(0);
+  const [commandHistory, setCommandHistory] = useState<string[]>([]);
+  const [commandHistoryIndex, setCommandHistoryIndex] = useState(-1);
   const [busy, setBusy] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [approval, setApproval] = useState<ApprovalRequest | null>(null);
@@ -191,11 +194,17 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
   const [modePickerIndex, setModePickerIndex] = useState(0);
   const [width, setWidth] = useState(stdout?.columns ?? 80);
   const [height, setHeight] = useState(stdout?.rows ?? 24);
+  const streamingPreviewRows = Math.max(1, Math.min(8, height - 10));
+  const streamingPreviewWidth = Math.max(8, width - 4);
 
   const counter = useRef(0);
   const controllerRef = useRef<AbortController | null>(null);
+  const commandHistoryDraftRef = useRef('');
   const streamingRef = useRef('');
-  /** 流式输出节流定时器：控制 setStreaming 调用频率，避免 Ink 频繁重绘导致闪烁 */
+  const streamingPreviewRef = useRef('');
+  const streamingPreviewLimitsRef = useRef({ rows: streamingPreviewRows, columns: streamingPreviewWidth });
+  streamingPreviewLimitsRef.current = { rows: streamingPreviewRows, columns: streamingPreviewWidth };
+  /** 流式输出节流定时器：控制预览更新频率，避免 Ink 频繁重绘导致闪烁 */
   const streamingThrottleTimer = useRef<NodeJS.Timeout | null>(null);
   /**
    * 流式内容是否已并入历史（收尾标记）。
@@ -229,8 +238,20 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
     // 若在更新函数内部读 counter.current，同一 tick 里的多次 push（比如
     // 启动时连续 push banner/notice）会读到同一个值，导致 React key 重复。
     const id = counter.current;
-    setLines((prev) => [...prev, { id, kind, text, ...extra }]);
+    setPendingLines((prev) => [...prev, { id, kind, text, ...extra }]);
   }, []);
+
+  // Ink has already copied rendered <Static> items to terminal scrollback;
+  // keep only the not-yet-emitted batch in React state and reset its item index.
+  useEffect(() => {
+    if (pendingLines.length === 0) return;
+    const renderedCount = pendingLines.length;
+    const timer = setTimeout(() => {
+      setPendingLines((current) => current.slice(renderedCount));
+      setLineEpoch((current) => current + 1);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [pendingLines.length]);
 
   // 记录本轮是否改动了源码，供回合结束后决定是否触发验证门禁。
   useEffect(() => {
@@ -270,10 +291,16 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
           // 节流：最多每 50ms 更新一次 UI，避免每个 delta 都触发全组件重渲染导致闪烁
           if (!streamingThrottleTimer.current) {
             streamingThrottleTimer.current = setTimeout(() => {
-              setStreaming(streamingRef.current);
+              setStreamingPreview(streamingPreviewRef.current);
               streamingThrottleTimer.current = null;
             }, 50);
           }
+          streamingPreviewRef.current = appendStreamingPreview(
+            streamingPreviewRef.current,
+            event.text,
+            streamingPreviewLimitsRef.current.rows,
+            streamingPreviewLimitsRef.current.columns,
+          );
           break;
         }
         case 'assistant:message': {
@@ -289,7 +316,8 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
             push('assistant', event.text);
           }
           streamingRef.current = '';
-          setStreaming('');
+          streamingPreviewRef.current = '';
+          setStreamingPreview('');
           break;
         }
         case 'tool:start':
@@ -338,7 +366,8 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
             push('assistant', streamingRef.current);
           }
           streamingRef.current = '';
-          setStreaming('');
+          streamingPreviewRef.current = '';
+          setStreamingPreview('');
           setBusy(false);
           setActiveTools([]);
           break;
@@ -620,7 +649,8 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
             push('assistant', streamingRef.current);
           }
           streamingRef.current = '';
-          setStreaming('');
+          streamingPreviewRef.current = '';
+          setStreamingPreview('');
           controllerRef.current = null;
           setBusy(false);
           setActiveTools([]);
@@ -843,6 +873,18 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
     [agent, applyKey, busy, exit, push, runReview, runtime, switchModel],
   );
 
+  const rememberCommand = useCallback((text: string) => {
+    const command = text.trim();
+    const name = command.match(/^\/[^\s]+/)?.[0]?.toLowerCase();
+    if (!name || name === '/key') return;
+    setCommandHistory((previous) => {
+      if (previous[previous.length - 1] === command) return previous;
+      return [...previous, command].slice(-50);
+    });
+    commandHistoryDraftRef.current = '';
+    setCommandHistoryIndex(-1);
+  }, []);
+
   const submit = useCallback(() => {
     const text = input.trim();
     if (keyEntry) {
@@ -866,6 +908,7 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
     }
     if (!text) return;
     if (text.startsWith('/') && !text.includes('\n')) {
+      rememberCommand(text);
       setInput('');
       setCursor(0);
       handleSlash(text);
@@ -936,13 +979,14 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
           push('assistant', streamingRef.current);
         }
         streamingRef.current = '';
-        setStreaming('');
+        streamingPreviewRef.current = '';
+        setStreamingPreview('');
         controllerRef.current = null;
         setBusy(false);
         setActiveTools([]);
         setContextTokens(agent.contextTokens());
       });
-  }, [advanceWizard, agent, applyKey, busy, connecting, handleSlash, input, keyEntry, push, runtime, wizard, wizardSelectionIndex, workspace]);
+  }, [advanceWizard, agent, applyKey, busy, connecting, handleSlash, input, keyEntry, push, rememberCommand, runtime, wizard, wizardSelectionIndex, workspace]);
 
   /* ---------------- 输入编辑 ---------------- */
 
@@ -950,12 +994,50 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
     (char: string, key: EditKeyState): boolean => {
       const next = applyInputKey({ text: input, cursor }, char, key);
       if (!next) return false;
-      if (next.text !== input) setInput(next.text);
+      if (next.text !== input) {
+        if (commandHistoryIndex >= 0) {
+          commandHistoryDraftRef.current = next.text;
+          setCommandHistoryIndex(-1);
+        }
+        setInput(next.text);
+      }
       if (next.cursor !== cursor) setCursor(next.cursor);
       return true;
     },
-    [cursor, input],
+    [commandHistoryIndex, cursor, input],
   );
+
+  const navigateCommandHistory = useCallback((direction: -1 | 1): boolean => {
+    if (commandHistory.length === 0) return false;
+    if (direction < 0) {
+      if (commandHistoryIndex < 0) commandHistoryDraftRef.current = input;
+      const nextIndex = commandHistoryIndex < 0
+        ? commandHistory.length - 1
+        : Math.max(0, commandHistoryIndex - 1);
+      const value = commandHistory[nextIndex]!;
+      setCommandHistoryIndex(nextIndex);
+      setInput(value);
+      setCursor(Array.from(value).length);
+      return true;
+    }
+
+    if (commandHistoryIndex < 0) return false;
+    const nextIndex = commandHistoryIndex + 1;
+    if (nextIndex >= commandHistory.length) {
+      const draft = commandHistoryDraftRef.current;
+      commandHistoryDraftRef.current = '';
+      setCommandHistoryIndex(-1);
+      setInput(draft);
+      setCursor(Array.from(draft).length);
+      return true;
+    }
+
+    const value = commandHistory[nextIndex]!;
+    setCommandHistoryIndex(nextIndex);
+    setInput(value);
+    setCursor(Array.from(value).length);
+    return true;
+  }, [commandHistory, commandHistoryIndex, input]);
 
   /* ---------------- 键盘 ---------------- */
 
@@ -963,10 +1045,23 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
     ...COMMANDS,
     ...agent.listExtensionCommands().map((command) => ({ name: `/${command.name}`, desc: command.description })),
   ];
-  const palette = !wizard && !keyEntry && !busy && !connecting && input.startsWith('/') && !input.includes(' ')
+  const matchingCommands = !wizard && !keyEntry && !busy && !connecting && input.startsWith('/') && !input.includes(' ')
     && !input.includes('\n')
     ? availableCommands.filter((command) => command.name.startsWith(input.toLowerCase()))
     : [];
+  const exactCommand = matchingCommands.find((command) => command.name.toLowerCase() === input.toLowerCase());
+  const palette = exactCommand
+    ? [exactCommand, ...matchingCommands.filter((command) => command !== exactCommand)]
+    : matchingCommands;
+  // Leave room for the composer and status line. Ink clears the whole terminal
+  // whenever its dynamic frame reaches the terminal height, so an unbounded
+  // slash palette causes a visible flash on common 24-row terminals.
+  const maxPaletteItems = Math.max(0, Math.min(8, height - 11));
+  const paletteStart = maxPaletteItems > 0
+    ? Math.min(Math.max(0, paletteIndex - maxPaletteItems + 1), Math.max(0, palette.length - maxPaletteItems))
+    : 0;
+  const visiblePalette = palette.slice(paletteStart, paletteStart + maxPaletteItems);
+  const paletteNameWidth = Math.max(10, ...palette.map((command) => stringWidth(command.name)));
   const selectedPalette = palette[Math.min(paletteIndex, Math.max(0, palette.length - 1))];
   const approvalPages = useMemo(() => approval
     ? paginateApprovalPreview(approval.preview ?? '', Math.max(2, width - 18), Math.max(1, Math.min(8, height - 12)))
@@ -1124,6 +1219,12 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
 
     if (connecting) return;
 
+    // Empty input behaves like a shell prompt. Once a history entry is loaded,
+    // keep navigation ahead of the slash palette that the recalled command opens.
+    if (!keyEntry && (commandHistoryIndex >= 0 || input.length === 0) && (key.upArrow || key.downArrow)) {
+      if (navigateCommandHistory(key.downArrow ? 1 : -1)) return;
+    }
+
     if (palette.length > 0) {
       if (key.upArrow) {
         setPaletteIndex((index) => (index - 1 + palette.length) % palette.length);
@@ -1170,10 +1271,11 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
   const modeLabel = planMode ? 'plan' : mode;
   const modeColor = planMode || mode === 'readonly' ? THEME.warning : mode === 'yolo' ? THEME.error : THEME.muted;
   const cwd = truncateMiddle(shortenHome(workspace), Math.max(16, Math.min(48, width - 52)));
+  const visibleStreamingPreview = renderStreamingPreview(streamingPreview, streamingPreviewRows, streamingPreviewWidth);
 
   return (
     <Box flexDirection="column">
-      <Static items={lines}>
+      <Static key={lineEpoch} items={pendingLines}>
         {(line) => <LineView key={line.id} line={line} />}
       </Static>
 
@@ -1192,11 +1294,13 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
       ) : null}
 
       {/* 收尾标记为 true 时，内容已由 <Static> 承接，跳过流式块以避免中间帧空白/重影 */}
-      {streaming.length > 0 && !streamingFinalizedRef.current ? (
+      {visibleStreamingPreview.length > 0 && !streamingFinalizedRef.current ? (
         <Box marginTop={1}>
           <Text color={THEME.brand}>◆ </Text>
           <Box flexDirection="column" flexGrow={1}>
-            <RichText text={streaming} />
+            {visibleStreamingPreview.split('\n').map((line, index) => (
+              <Text key={index} wrap="truncate-end">{line || ' '}</Text>
+            ))}
           </Box>
         </Box>
       ) : null}
@@ -1216,7 +1320,16 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
       ) : (
         <>
           {modePicker ? <ModePicker selectedIndex={modePickerIndex} current={mode} width={width} /> : null}
-          {palette.length > 0 ? <CommandPalette commands={palette} selected={selectedPalette} /> : null}
+          {visiblePalette.length > 0 ? (
+            <CommandPalette
+              commands={visiblePalette}
+              selected={selectedPalette}
+              offset={paletteStart}
+              total={palette.length}
+              nameWidth={paletteNameWidth}
+              width={width}
+            />
+          ) : null}
           <Box
             marginTop={1}
             width={Math.max(1, width)}
@@ -1236,7 +1349,7 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
                       ? '运行中，Ctrl+C 取消'
                       : connecting
                         ? '连接中…'
-                        : '输入消息 · Enter 发送 · Shift+Enter 换行'}
+                        : '输入消息 · Enter 发送 · Shift+Enter 换行 · ↑/↓ 命令历史'}
                 </Text>
               </Box>
             ) : (
@@ -1385,25 +1498,33 @@ function LineView({ line }: { line: Line }): React.ReactElement {
 function CommandPalette({
   commands,
   selected,
+  offset,
+  total,
+  nameWidth,
+  width,
 }: {
-  commands: typeof COMMANDS;
-  selected: (typeof COMMANDS)[number] | undefined;
+  commands: Array<{ name: string; desc: string }>;
+  selected: { name: string; desc: string } | undefined;
+  offset: number;
+  total: number;
+  nameWidth: number;
+  width: number;
 }): React.ReactElement {
   return (
-    <Box flexDirection="column" marginTop={1} borderStyle="round" borderColor={THEME.muted} paddingX={1}>
+    <Box flexDirection="column" marginTop={1} width={Math.max(1, width)} borderStyle="round" borderColor={THEME.muted} paddingX={1}>
       {commands.map((command) => {
         const active = command.name === selected?.name;
         return (
           <Box key={command.name}>
             <Text color={active ? THEME.accent : THEME.muted}>{active ? '❯ ' : '  '}</Text>
             <Text color={active ? THEME.accent : undefined} bold={active}>
-              {command.name.padEnd(10)}
+              {command.name}{' '.repeat(Math.max(0, nameWidth - stringWidth(command.name)))}{'  '}
             </Text>
-            <Text dimColor>{command.desc}</Text>
+            <Text dimColor wrap="truncate-end">{command.desc}</Text>
           </Box>
         );
       })}
-      <Text dimColor>↑/↓ 选择 · Tab 补全 · Enter 运行 · Esc 清空</Text>
+      <Text dimColor>↑/↓ 选择 · {offset + 1}-{offset + commands.length}/{total} · Tab 补全 · Enter 运行 · Esc 清空</Text>
     </Box>
   );
 }
@@ -1910,6 +2031,35 @@ function riskColor(risk: string): string {
   if (risk === 'privileged') return THEME.error;
   if (risk === 'execute' || risk === 'write') return THEME.warning;
   return THEME.muted;
+}
+
+/** Keep the complete reply in streamingRef while bounding the live frame to a terminal-sized tail. */
+function appendStreamingPreview(current: string, delta: string, maxLines: number, maxWidth: number): string {
+  return renderStreamingPreview(`${current}${delta}`, maxLines, maxWidth);
+}
+
+function renderStreamingPreview(text: string, maxLines: number, maxWidth: number): string {
+  if (!text) return '';
+  const lines = text.split('\n');
+  const omitted = lines.length > maxLines || (lines[0]?.startsWith('… ') ?? false);
+  const visibleLines = lines.slice(-maxLines);
+  if (omitted && visibleLines.length > 0) {
+    visibleLines[0] = `… ${(visibleLines[0] ?? '').replace(/^…\s?/, '')}`;
+  }
+  return visibleLines.map((line) => truncateStreamingLine(line, maxWidth)).join('\n');
+}
+
+function truncateStreamingLine(line: string, maxWidth: number): string {
+  if (stringWidth(line) <= maxWidth) return line;
+  let suffix = '';
+  let suffixWidth = 0;
+  for (const character of Array.from(line).reverse()) {
+    const characterWidth = stringWidth(character);
+    if (suffixWidth + characterWidth > Math.max(1, maxWidth - 1)) break;
+    suffix = `${character}${suffix}`;
+    suffixWidth += characterWidth;
+  }
+  return `…${suffix}`;
 }
 
 function formatTokens(value: number): string {
