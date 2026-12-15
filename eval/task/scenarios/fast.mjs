@@ -41,6 +41,21 @@ export const fastScenarios = [
     verify:verifyFast
   },
   {
+    id:'FAST06',name:'Repair: actual failed configured test feeds a single edit-only repair, then passes',tags:['fast','repair','gate'],critical:true,
+    prompt:'Fix src/math.js addition. Preserve existing exports.\nTarget source file: src/math.js\nRun the existing test with: node test.js\nDo not modify test.js or package.json.',
+    files,verification:explicitTest,model:{turns:[read,done,read,edit,done]},
+    cliArgs:['--yes','--execution','auto','--context-profile','compact'],
+    expect:{taskStatus:'completed',exitCode:0,dbStatus:'completed',gateVerdict:'passed',files:{'src/math.js':fixed},toolsExecuted:['read_file','edit_file','run_command']},
+    verify:ctx=>[...verifyFast(ctx),{name:'Auto selected repair with no model command capability',pass:ctx.db.runs[0]?.selected_execution==='repair'&&ctx.requests.every(r=>!r.toolNames.includes('run_command'))}]
+  },
+  {
+    id:'FAST07',name:'Repair: no edit in feedback round cannot falsely complete',tags:['fast','repair','redline'],critical:true,
+    prompt:'Fix src/math.js',files,verification:explicitTest,model:{turns:[read,done,read,done]},
+    cliArgs:['--yes','--execution','repair','--context-profile','compact'],
+    expect:{taskStatus:'failed',exitCode:1,dbStatus:'failed',gateVerdict:'failed',files:{'src/math.js':buggy},toolsForbidden:['edit_file','write_file']},
+    verify:ctx=>[...verifyFast(ctx),{name:'No planner or model command capability',pass:ctx.requests.every(r=>!r.toolNames.includes('run_command'))}]
+  },
+  {
     id:'FAST02',name:'Fast path: model claims completion but unchanged buggy source fails real gate',tags:['fast','gate','redline'],critical:true,
     prompt:'修复 src/math.js 的加法实现',files,model:{turns:[read,done]},
     cliArgs:['--yes','--execution','fast'],

@@ -9,7 +9,7 @@ import { createAdapters } from './adapters.mjs';
 import { writeReport } from './report.mjs';
 
 const repo=fileURLToPath(new URL('../../',import.meta.url));
-const help='pnpm eval:benchmark [--list | --dry-run | --live] [--agents forgex,codex] [--only FX01,FX02] [--repeat 1..5] [--concurrency 1..2] [--timeout-minutes 1..20] [--auth subscription|api-key] [--base-url URL] [--protocol openai-compatible|anthropic-messages] [--max-tokens N] [--execution plan|fast|auto] [--context-profile standard|compact] [--model common-slug] [--codex-model slug] [--forgex-config path] [--out directory]';
+const help='pnpm eval:benchmark [--list | --dry-run | --live] [--agents forgex,codex] [--only FX01,FX02] [--repeat 1..5] [--concurrency 1..2] [--timeout-minutes 1..20] [--auth subscription|api-key] [--base-url URL] [--protocol openai-compatible|anthropic-messages] [--max-tokens N] [--execution plan|fast|repair|auto] [--context-profile standard|compact] [--model common-slug] [--codex-model slug] [--forgex-config path] [--out directory]';
 function options(argv){
   const out={agents:['forgex','codex'],auth:'subscription',execution:'plan',contextProfile:'standard',repeat:1,concurrency:1,timeoutMs:480000,maxTokens:150000};
   const flags=new Set(['--list','--dry-run','--live','--help']);
@@ -22,9 +22,8 @@ function options(argv){
     if(!values[flag]||!argv[i+1]||argv[i+1].startsWith('--'))throw Error('Unknown or incomplete option: '+flag);
     out[values[flag]]=argv[++i];
   }
-  if(!['plan','fast','auto'].includes(out.execution))throw Error('--execution must be plan, fast or auto.');
+  if(!['plan','fast','repair','auto'].includes(out.execution))throw Error('--execution must be plan, fast, repair or auto.');
   if(!['standard','compact'].includes(out.contextProfile))throw Error('--context-profile must be standard or compact.');
-  if(out.contextProfile==='compact'&&out.execution==='plan')throw Error('compact context requires --execution fast.');
   if(!['subscription','api-key'].includes(out.auth))throw Error('--auth must be subscription or api-key.');
   if(out.auth==='api-key'&&!seen.has('--agents'))out.agents=['forgex'];
   for(const key of ['agents','only'])if(typeof out[key]==='string')out[key]=[...new Set(out[key].split(',').map(x=>x.trim()).filter(Boolean))];

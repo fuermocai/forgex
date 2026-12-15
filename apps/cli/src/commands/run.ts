@@ -57,7 +57,7 @@ import { modelSetupHint } from '../config/setup-hint.js';
 import { createRuntime, type CreateRuntimeOptions, type ForgeRuntime } from '../runtime/create-runtime.js';
 import { createChatGptAccessTokenProvider } from '../runtime/chatgpt-auth.js';
 import { TaskPlanGenerator, TaskPlanGeneratorError } from '../task-run/task-plan-generator.js';
-import { createFastStep, resolveExecutionPath } from '../task-run/execution-router.js';
+import { createFastStep, createRepairStep, REPAIR_TOOLS, resolveExecutionRoute } from '../task-run/execution-router.js';
 import { getWorkflow } from '../task-run/workflow-catalog.js';
 import { deriveWorkflowPlan, preflightWorkflow, toRunnerDefinition } from '../task-run/workflow-plan.js';
 import { WorkflowNodeExecutor } from '../task-run/workflow-node-executor.js';
@@ -126,12 +126,14 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
   const workflowId = flagString(args.flags, 'workflow');
   const useRequirements = flagBool(args.flags, 'requirements');
   const requestedExecution = flagString(args.flags, 'execution');
-  const executionPath = resolveExecutionPath(requestedExecution, Boolean(resumeRunId || planOnly || workflowId || useRequirements), prompt);
+  const specialMode = Boolean(resumeRunId || planOnly || workflowId || useRequirements);
+  const configuredTests = loaded.config.verification.auto === false && loaded.config.verification.commands.some(c => c.name === 'tests');
+  const route = resolveExecutionRoute(requestedExecution, specialMode, prompt, configuredTests);
+  const executionPath = route.path;
   const requestedProfile = flagString(args.flags, 'context-profile') ?? 'standard';
-  const contextProfile = requestedExecution === 'auto' && executionPath === 'plan' && requestedProfile === 'compact' ? 'standard' : requestedProfile;
-  if (requestedExecution === 'auto') emitText(stderr,json,`Auto route: ${executionPath}, context: ${contextProfile}\n`);
-  if (contextProfile !== 'standard' && contextProfile !== 'compact') throw new ForgeError('CONFIG_INVALID', '--context-profile must be standard or compact');
-  if (contextProfile === 'compact' && executionPath !== 'fast') throw new ForgeError('CONFIG_INVALID', 'compact context currently requires --execution fast');
+  if (requestedProfile !== 'standard' && requestedProfile !== 'compact') throw new ForgeError('CONFIG_INVALID', '--context-profile must be standard or compact');
+  const contextProfile = specialMode ? 'standard' : requestedProfile;
+  if (requestedExecution === 'auto') emitText(stderr,json,`Auto route: ${executionPath}, reason: ${route.reason}, context: ${contextProfile}\n`);
   const workflow = workflowId ? getWorkflow(workflowId) : undefined;
   if (workflowId && !workflow) {
     throw new ForgeError('CONFIG_INVALID', `没有找到工作流 ${workflowId}；运行 forgex workflows 查看可用项`);
@@ -361,9 +363,9 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
         },
       });
       emitText(stderr, json, `\n🧭 工作流 ${workflow.id}：${plan.steps.length} 个节点将按依赖顺序执行\n`);
-    } else if (executionPath === 'fast') {
-      plan = planManager.createPlan({ user_request: prompt, steps: [createFastStep(prompt)], metadata: { execution_path: 'fast', context_profile: contextProfile, generated_at: new Date().toISOString() } });
-      emitText(stderr, json, '⚡ Fast Path：单步执行，保留工具策略和质量门禁\n');
+    } else if (executionPath === 'fast' || executionPath === 'repair') {
+      plan = planManager.createPlan({ user_request: prompt, steps: [executionPath==='repair'?createRepairStep(prompt):createFastStep(prompt)], metadata: { execution_path: executionPath, context_profile: contextProfile, generated_at: new Date().toISOString() } });
+      emitText(stderr, json, executionPath==='repair'?'Repair Path：源码修改 → 确定性测试 → 最多一次失败修复\n':'⚡ Fast Path：单步执行，保留工具策略和质量门禁\n');
     } else {
       emitText(stderr, json, '🔎 正在让模型拆解任务...\n');
       // [P1 加固] 用 provider 直连模型生成计划，完全绕开 AgentLoop 和 ToolDispatcher
@@ -647,7 +649,8 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
       signal: abort.signal,
       // 每步 Agent.run() 前注入计划上下文
       contextBuilder: (p, step) => {
-        if (contextProfile === 'compact') return 'Read the exact target and relevant ranges. Before editing, check all requested behavior and edge cases. Keep edits minimal. After a passing test, only edit for a concrete unmet requirement; retest after every subsequent edit. Finish if satisfied, avoiding redundant status/diff calls. Budget is reserved for verification; report uncertainty instead of speculative edits.';
+        if (executionPath === 'repair') return 'Only edit the source. The runtime owns tests and may feed one failed gate back. Do not invoke tests or alter their configuration. Keep changes minimal and report uncertainty.';
+        if (executionPath === 'fast' && contextProfile === 'compact') return 'Read the exact target and relevant ranges. Before editing, check all requested behavior and edge cases. Keep edits minimal. After a passing test, only edit for a concrete unmet requirement; retest after every subsequent edit. Finish if satisfied, avoiding redundant status/diff calls. Budget is reserved for verification; report uncertainty instead of speculative edits.';
         const completedSteps = p.steps.filter((s) => s.status === 'completed').map((s) => `  ✓ ${s.description}`).join('\n');
         const failedSteps = p.steps.filter((s) => s.status === 'failed').map((s) => `  ✗ ${s.description}`).join('\n');
         return `\n\n当前计划进度：\n${completedSteps || '  (无)'}\n${failedSteps || ''}\n请只执行步骤「${step.description}」，完成后自然结束回合即可。`;
@@ -692,7 +695,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
     let gateResult: QGResult | undefined;
     let initialGateResult: QGResult | undefined;
     let repairAgentReason: string | undefined;
-    const repairRequested = flagBool(args.flags, 'repair');
+    const repairRequested = executionPath === 'repair' || flagBool(args.flags, 'repair');
     const harness = new UnifiedHarness<TaskPlan, Awaited<ReturnType<TaskPlanner['runSingle']>> & { total: number }, QGResult>({
       generatePlan: async () => plan,
       executePlan: async () => {
@@ -754,14 +757,18 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
         const startedAt = Date.now();
         const repaired = await taskRuntime.agent.run(
           buildGateRepairPrompt(assessment, { task: prompt, workspace: gateOptions.cwd }),
-          { signal: abort.signal, budgetLedger },
+          { signal: abort.signal, budgetLedger, ...(executionPath === 'repair' ? { allowedTools: new Set<string>(REPAIR_TOOLS), contextProfile } : {}) },
         );
         taskMetrics.toolCalls += repaired.toolCalls;
         taskMetrics.modelCalls += repaired.metrics?.modelCalls ?? 0;
         taskMetrics.totalTokens += repaired.metrics?.totalTokens ?? 0;
         store.saveBudgetSnapshot(runId!, budgetLedger.snapshot());
         repairAgentReason = repaired.reason;
-        return { ok: !abort.signal.aborted && repaired.reason === 'completed', reason: `Agent ${repaired.reason}, ${Date.now() - startedAt}ms` };
+        const evidence = repaired.toolResults ?? [];
+        const unknown = evidence.some(({result})=>result.executionState==='outcome_unknown'||result.error?.outcomeUnknown===true);
+        const changed = evidence.some(({toolName,result})=>['edit_file','edit_file_hashline'].includes(toolName)&&result.ok&&!result.truncated&&result.data&&typeof result.data==='object'&&!Array.isArray(result.data)&&result.data.changed===true);
+        const ok = !abort.signal.aborted && repaired.reason === 'completed' && (executionPath !== 'repair' || (!unknown && changed));
+        return { ok, reason: `Agent ${repaired.reason}, ${Date.now() - startedAt}ms${executionPath==='repair'&&!ok?' (no safe verified repair edit)':''}` };
       },
       persistSnapshot: async (snapshot) => store.saveHarnessSnapshot(runId!, snapshot),
     });
@@ -961,8 +968,8 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
   } finally {
     stopFileChanges?.();
     stopModelUsage?.();
-    if (runId && (modelUsageTrace.length > 0 || convergenceTrace.length > 0)) {
-      try { store.updateRun(runId, { model_usage_trace: modelUsageTrace, convergence_trace: convergenceTrace }); } catch { /* telemetry must not affect task state */ }
+    if (runId) {
+      try { store.updateRun(runId, { selected_execution: executionPath, route_reason: route.reason, context_profile: contextProfile, ...(modelUsageTrace.length>0?{model_usage_trace:modelUsageTrace}:{}), ...(convergenceTrace.length>0?{convergence_trace:convergenceTrace}:{}) }); } catch { /* telemetry must not affect task state */ }
     }
     // [P4] 如果 aborted 但 finally 还没走到 updateRun（比如计划生成前就 SIGINT），
     //      或者执行中途 SIGINT 但 StepExecutor 还没来得及写入 aborted 状态

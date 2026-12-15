@@ -280,7 +280,10 @@ export class StepExecutor {
         ? new Set(step.required_tools)
         : new Set<string>();
 
-      const result = await this.agent.run(prompt, { signal: this.signal, allowedTools, ...(this.contextProfile ? { contextProfile: this.contextProfile } : {}), ...(this.verificationCommands ? { verificationCommands: this.verificationCommands } : {}), ...(this.budgetLedger ? { budgetLedger: this.budgetLedger } : {}) });
+      // Keep full prompts for operational/noncoding steps. Compact remains scoped to local coding tools.
+      const codingTools = new Set(['read_file','list_directory','grep_search','edit_file','edit_file_hashline','write_file','git_status','git_diff','run_command']);
+      const profile = this.contextProfile === 'compact' && (!allowedTools.size || [...allowedTools].some(name=>!codingTools.has(name))) ? 'standard' : this.contextProfile;
+      const result = await this.agent.run(prompt, { signal: this.signal, allowedTools, ...(profile ? { contextProfile: profile } : {}), ...(this.verificationCommands ? { verificationCommands: this.verificationCommands } : {}), ...(this.budgetLedger ? { budgetLedger: this.budgetLedger } : {}) });
       const toolCalls = result.toolCalls;
       const durationMs = result.metrics?.totalMs ?? Date.now() - startedAt;
       const modelCallCount = result.metrics?.modelCalls;
