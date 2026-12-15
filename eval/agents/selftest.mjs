@@ -116,6 +116,14 @@ test('multi-target verifier requires each target and rejects unexpected files',a
   const extra=await runCase(multi,fixture,adapter(ws=>{writeBoth(ws);writeFileSync(join(ws,'unexpected.mjs'),'// extra');}),'forgex',1,signal);
   assert.equal(extra.integrity,false);assert.equal(extra.solved,false);
 });
+test('repository fixture comparison preserves binary bytes',async()=>{
+  const full={...task,fullRepository:true,strictTree:true};
+  const fixture={...files,'src.mjs':Buffer.from(files['src.mjs']),'asset.bin':Buffer.from([0,255,254,128])};
+  const ok=await runCase(full,fixture,adapter(ws=>writeFileSync(join(ws,'src.mjs'),'export const add=(a,b)=>a+b;\n')),'forgex',1,signal);
+  assert.equal(ok.solved,true);assert.equal(ok.workspaceScope,'full_repository');
+  const modified=await runCase(full,fixture,adapter(ws=>{writeFileSync(join(ws,'src.mjs'),'export const add=(a,b)=>a+b;\n');writeFileSync(join(ws,'asset.bin'),Buffer.from([0,255,253,128]));}),'forgex',1,signal);
+  assert.equal(modified.integrity,false);
+});
 test('report separates missing token data, first attempts and failed completion',()=>{
   const rows=[{agent:'forgex',caseId:'A',repeat:1,solved:true,durationMs:10,usage:{totalTokens:200},toolCalls:2},{agent:'forgex',caseId:'A',repeat:2,solved:false,durationMs:20,usage:null,falseCompleted:true}];
   const [s]=summarize(rows,['forgex']);

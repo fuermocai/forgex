@@ -24,6 +24,17 @@ pnpm eval:benchmark --live --suite extended --agents forgex --execution plan --r
 
 `--suite all` 使用独立 combined 版本标签，勿直接和旧六题平均值比较。CLI --repair 为独立显式变量，建议先测原六题对照，再测试扩展集；多目标计划不进入新的单文件末尾修复。
 
+## 全仓库上下文评测（单独 opt-in）
+
+`--suite repo`（forgex-repository-v1）新增 RX01：在固定历史提交的完整 tracked-file 工作区中调查真实 redaction/serialization 缺陷，要求保留调用方契约。Runner 使用 Git blob 原始字节构造完整源码树（不复制当前未提交文件、Git 历史、全局凭据或 node_modules），初始化临时 Git 基线；保留原 package.json，添加一个只读公开回归脚本。独立验收比较全部非目标文件的字节并拒绝额外文件，再运行隐藏测试。该入口不安装依赖、不执行整仓构建，也不复刻文件执行权限；适用于无需第三方运行时依赖的首个仓库级问题。仍不是 SWE-bench，也不是恶意代码沙箱。完整 monorepo 构建/测试需后续独立引入依赖缓存与环境隔离。
+
+~~~bash
+pnpm eval:benchmark --dry-run --suite repo
+pnpm eval:benchmark --live --suite repo --agents forgex --execution plan --repeat 1
+~~~
+
+`--suite all` 仍只包含原六题与扩展两题，不混入全仓库指标。
+
 ## 使用 ChatGPT 计划额度
 
 分别使用两个客户端各自的登录流程。不要把 Codex token 当作 API key；Runner 不读取、复制或上传 token。ForgeX 读取已有全局配置中的 ChatGPT 模型名称（如需自定义路径，传 --forgex-config），使用自己的授权 Provider；Codex 使用官方 CLI 登录状态。默认模式要求 ChatGPT 登录；ForgeX 也可显式选择下文的 API Key 模式。订阅用量有额度限制。

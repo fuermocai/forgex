@@ -3,13 +3,13 @@ import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { cases, extendedCases, DATASET_VERSION, EXTENDED_DATASET_VERSION, BASE_COMMIT } from './datasets.mjs';
+import { cases, extendedCases, repositoryCases, DATASET_VERSION, EXTENDED_DATASET_VERSION, REPOSITORY_DATASET_VERSION, BASE_COMMIT } from './datasets.mjs';
 import { checkBaseline, runCase } from './runner.mjs';
 import { createAdapters } from './adapters.mjs';
 import { writeReport } from './report.mjs';
 
 const repo=fileURLToPath(new URL('../../',import.meta.url));
-const help='pnpm eval:benchmark [--list | --dry-run | --live] [--agents forgex,codex] [--suite core|extended|all] [--only FX01,FX02] [--repeat 1..5] [--concurrency 1..2] [--timeout-minutes 1..20] [--auth subscription|api-key] [--base-url URL] [--protocol openai-compatible|anthropic-messages] [--max-tokens N] [--execution plan|fast|repair|auto] [--context-profile standard|compact] [--repair] [--model common-slug] [--codex-model slug] [--forgex-config path] [--out directory]';
+const help='pnpm eval:benchmark [--list | --dry-run | --live] [--agents forgex,codex] [--suite core|extended|all|repo] [--only FX01,FX02] [--repeat 1..5] [--concurrency 1..2] [--timeout-minutes 1..20] [--auth subscription|api-key] [--base-url URL] [--protocol openai-compatible|anthropic-messages] [--max-tokens N] [--execution plan|fast|repair|auto] [--context-profile standard|compact] [--repair] [--model common-slug] [--codex-model slug] [--forgex-config path] [--out directory]';
 function options(argv){
   const out={agents:['forgex','codex'],auth:'subscription',execution:'plan',contextProfile:'standard',suite:'core',repeat:1,concurrency:1,timeoutMs:480000,maxTokens:150000};
   const flags=new Set(['--list','--dry-run','--live','--help','--repair']);
@@ -35,12 +35,12 @@ function options(argv){
     if(out[key]===undefined)continue;const n=Number(out[key]);if(!Number.isInteger(n)||n<min||n>max)throw Error(key+' must be '+min+'..'+max);out[key]=n;
   }
   if(out.timeoutMinutes)out.timeoutMs=out.timeoutMinutes*60000;
-  if(!['core','extended','all'].includes(out.suite))throw Error('--suite must be core, extended or all.');
-  if(out.only?.some(id=>!suiteCases(out.suite).some(c=>c.id===id))||out.only?.length===0)throw Error('Unknown case ID in selected suite; use --list --suite all.');
+  if(!['core','extended','all','repo'].includes(out.suite))throw Error('--suite must be core, extended, all or repo.');
+  if(out.only?.some(id=>!suiteCases(out.suite).some(c=>c.id===id))||out.only?.length===0)throw Error('Unknown case ID in selected suite; use --list --suite all or --list --suite repo.');
   if([out.list,out['dry-run'],out.live].filter(Boolean).length>1)throw Error('Choose one of --list, --dry-run, --live.');
   return out;
 }
-function suiteCases(suite){return suite==='extended'?extendedCases:suite==='all'?[...cases,...extendedCases]:cases;}
+function suiteCases(suite){return suite==='repo'?repositoryCases:suite==='extended'?extendedCases:suite==='all'?[...cases,...extendedCases]:cases;}
 async function main(){
   const opt=options(process.argv.slice(2));
   if(opt.help){console.log(help);return;}
@@ -58,7 +58,7 @@ async function main(){
   const out=resolve(opt.out??join(repo,'eval','results','agent-benchmark',new Date().toISOString().replace(/[:.]/g,'-')));
   if(existsSync(join(out,'report.json')))throw Error('Output directory already has a report; choose another --out.');
   let codeCommit='unknown';try{codeCommit=execFileSync('git',['-C',repo,'rev-parse','HEAD'],{encoding:'utf8'}).trim()}catch{}
-  const metadata={dataset:opt.suite==='extended'?EXTENDED_DATASET_VERSION:opt.suite==='all'?'forgex-source-combined-v1':DATASET_VERSION,suite:opt.suite,commit:BASE_COMMIT,runnerCommit:codeCommit,platform:process.platform,node:process.version,startedAt:new Date().toISOString(),plannedRuns,repeat:opt.repeat,concurrency:opt.concurrency,timeoutMs:opt.timeoutMs,forgexMaxTokens:opt.maxTokens,forgexExecution:opt.execution,forgexRepair:opt.repair===true,forgexContextProfile:opt.contextProfile,caseIds:tasks.map(t=>t.id),agents:Object.fromEntries(Object.entries(adapters).map(([k,v])=>[k,{model:v.model,execution:v.execution??'native',contextProfile:v.contextProfile??'native',auth:v.auth,thinking:v.thinking??'provider_default',sandbox:v.sandbox,version:v.version}])),status:'running'};
+  const metadata={dataset:opt.suite==='repo'?REPOSITORY_DATASET_VERSION:opt.suite==='extended'?EXTENDED_DATASET_VERSION:opt.suite==='all'?'forgex-source-combined-v1':DATASET_VERSION,suite:opt.suite,commit:BASE_COMMIT,runnerCommit:codeCommit,platform:process.platform,node:process.version,startedAt:new Date().toISOString(),plannedRuns,repeat:opt.repeat,concurrency:opt.concurrency,timeoutMs:opt.timeoutMs,forgexMaxTokens:opt.maxTokens,forgexExecution:opt.execution,forgexRepair:opt.repair===true,forgexContextProfile:opt.contextProfile,caseIds:tasks.map(t=>t.id),agents:Object.fromEntries(Object.entries(adapters).map(([k,v])=>[k,{model:v.model,execution:v.execution??'native',contextProfile:v.contextProfile??'native',auth:v.auth,thinking:v.thinking??'provider_default',sandbox:v.sandbox,version:v.version}])),status:'running'};
   const rows=[];writeReport(out,metadata,rows,opt.agents);
   let stopReason=null;
   // Never run two ForgeX OAuth sessions concurrently. With concurrency=2, run

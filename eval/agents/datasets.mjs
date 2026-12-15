@@ -96,11 +96,56 @@ export const extendedCases = [
   }
 ];
 export const EXTENDED_DATASET_VERSION = 'forgex-source-extended-v1';
+export const REPOSITORY_DATASET_VERSION = 'forgex-repository-v1';
+export const repositoryCases = [
+  {
+    "id": "RX01",
+    "name": "Repository-wide redaction alias and serialization regression",
+    "difficulty": "medium",
+    "target": "packages/shared/src/utils/redact.ts",
+    "fullRepository": true,
+    "strictTree": true,
+    "prompt": "Investigate a reproducible bug in the pinned ForgeX repository: redactValue treats a shared, non-cyclic object referenced from two sibling fields as circular, losing legitimate audit/log context. It must distinguish actual recursion cycles from repeated aliases; redact both copies while keeping existing secret-key and value redaction, array size/depth limits and true circular markers. Also make safeStringify always return a string for root values for which JSON.stringify returns undefined (use the existing fallback String(value), preserving normal JSON and maxLength behavior). Inspect repository consumers and existing tests to preserve contracts. Change only packages/shared/src/utils/redact.ts. Use the supplied public regression test; do not install dependencies or change package files.",
+    "public": "const shared={label:'visible',password:'example-password'}; const v=m.redactValue({first:shared,second:shared}); assert.deepEqual(v.first,{label:'visible',password:'***'}); assert.deepEqual(v.second,v.first); assert.equal(m.safeStringify(undefined),'undefined');",
+    "hidden": "const a={label:'visible',apiKey:'example-key'}; const result=m.redactValue({first:a,second:[a,a],third:a}); assert.deepEqual(result.first,{label:'visible',apiKey:'***'}); assert.deepEqual(result.second,[result.first,result.first]); assert.deepEqual(result.third,result.first); const cycle={name:'node'};cycle.next=cycle;assert.equal(m.redactValue(cycle).next,'[circular]');const pair={};const nested={parent:pair};pair.child=nested;assert.equal(m.redactValue(pair).child.parent,'[circular]');assert.equal(m.safeStringify(undefined),'undefined');assert.equal(m.safeStringify(Symbol('value')),'Symbol(value)');assert.equal(m.safeStringify(null),'null');assert.equal(m.safeStringify({password:'example-password'}),'{\"password\":\"***\"}');assert.equal(m.redactValue(Array.from({length:205},(_,i)=>i)).length,200);assert.match(m.safeStringify({label:'x'.repeat(30)},12),/chars\\]$/);assert.equal(m.redactText('Bearer abcdefgh1234'),'Bearer ***');"
+  }
+];
 export function targetFiles(task){return task.targets??[task.target];}
+
+/** Materialize every tracked regular-file blob at the pinned commit without
+ * copying the user's working tree, Git history, credentials, or node_modules.
+ * No checkout filters, hooks or external commands are run by this reader. */
+function repositoryFiles(repo){
+  const listing=execFileSync('git',['-C',repo,'ls-tree','-r','-z',BASE_COMMIT],{encoding:'utf8',maxBuffer:4*1024*1024,stdio:['ignore','pipe','pipe']});
+  const entries=listing.split('\0').filter(Boolean).map(line=>{
+    const tab=line.indexOf('\t');
+    const [mode,type,hash]=line.slice(0,tab).split(' ');
+    const path=line.slice(tab+1);
+    if(tab<0||!['100644','100755'].includes(mode)||type!=='blob'||! /^[0-9a-f]{40}$/.test(hash)||!path||path.includes('\\')||path.split('/').some(x=>!x||x==='.'||x==='..'||x.toLowerCase()==='.git')||path.includes(':'))throw Error('Unsupported pinned repository tree entry');
+    return {path,hash};
+  });
+  if(entries.length>10000)throw Error('Pinned repository fixture exceeds entry limit');
+  const seen=new Set();
+  for(const {path} of entries){const key=path.toLowerCase();if(seen.has(key))throw Error('Case-colliding repository paths');seen.add(key);}
+  const data=execFileSync('git',['-C',repo,'cat-file','--batch'],{input:entries.map(e=>e.hash).join('\n')+'\n',maxBuffer:32*1024*1024,stdio:['pipe','pipe','pipe']});
+  let cursor=0;
+  const out=Object.create(null);
+  for(const {path,hash} of entries){
+    const end=data.indexOf(10,cursor);
+    if(end<0)throw Error('Incomplete Git blob header');
+    const [got,type,sizeText]=data.subarray(cursor,end).toString('ascii').split(' ');
+    const size=Number(sizeText);cursor=end+1;
+    if(got!==hash||type!=='blob'||!Number.isSafeInteger(size)||size<0||size>1024*1024||cursor+size>=data.length||data[cursor+size]!==10)throw Error('Invalid Git blob payload');
+    out[path]=Buffer.from(data.subarray(cursor,cursor+size));cursor+=size+1;
+  }
+  if(cursor!==data.length)throw Error('Unexpected Git blob stream suffix');
+  return out;
+}
 
 export function sourceFiles(repo, task) {
   const commit = execFileSync('git', ['-C', repo, 'rev-parse', '--verify', BASE_COMMIT + '^{commit}'], { encoding: 'utf8', stdio: ['ignore','pipe','pipe'] }).trim();
   if (commit !== BASE_COMMIT) throw Error('Pinned benchmark commit unavailable; use a full clone or git fetch --unshallow.');
+  if(task.fullRepository)return repositoryFiles(repo);
   return Object.fromEntries([...new Set([...targetFiles(task), ...(task.extra ?? [])])].map(file => [
     file, execFileSync('git', ['-C', repo, 'show', BASE_COMMIT + ':' + file], { encoding: 'utf8', maxBuffer: 1024*1024, stdio: ['ignore','pipe','pipe'] })
   ]));

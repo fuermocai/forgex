@@ -6,24 +6,28 @@ import { sourceFiles, testProgram, targetFiles } from './datasets.mjs';
 import { runProcess, localEnv } from './process.mjs';
 
 function scratch(prefix){return realpathSync.native(mkdtempSync(join(tmpdir(),prefix)));}
-function git(ws,args){execFileSync('git',['-C',ws,...args],{stdio:'ignore',windowsHide:true,env:localEnv()});}
+function git(ws,args,env=localEnv()){execFileSync('git',['-C',ws,...args],{stdio:'ignore',windowsHide:true,env});}
 function write(ws,path,text){const dest=join(ws,path);mkdirSync(dirname(dest),{recursive:true});writeFileSync(dest,text);}
 function fixture(repo,task){
   const files={...sourceFiles(repo,task),...(task.support??{})};
-  files['package.json']=JSON.stringify({name:'forgex-bench-fixture',private:true,type:'module',scripts:{test:'node --experimental-strip-types public-test.mjs'}},null,2)+'\n';
+  if(!task.fullRepository)files['package.json']=JSON.stringify({name:'forgex-bench-fixture',private:true,type:'module',scripts:{test:'node --experimental-strip-types public-test.mjs'}},null,2)+'\n';
+  if(Object.hasOwn(files,'public-test.mjs'))throw Error('Public fixture collides with pinned source');
   files['public-test.mjs']=testProgram(task,'public');
   return files;
 }
 function prepare(files){
-  const ws=scratch('forgex-bench-ws-');
+  const ws=scratch('forgex-bench-ws-');let configDir;
   try{
     for(const [path,text] of Object.entries(files))write(ws,path,text);
-    git(ws,['init','-q']);git(ws,['add','--all']);git(ws,['-c','user.name=Benchmark','-c','user.email=benchmark@example.invalid','-c','commit.gpgsign=false','-c','core.hooksPath=/dev/null','commit','-qm','benchmark baseline']);
+    // No host filters or hooks for the temporary fixture commit.
+    configDir=scratch('forgex-bench-git-');const config=join(configDir,'gitconfig');writeFileSync(config,'');
+    const env={...localEnv(),GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:config};
+    git(ws,['init','-q','--template='],env);git(ws,['-c','core.autocrlf=false','add','--all'],env);git(ws,['-c','user.name=Benchmark','-c','user.email=benchmark@example.invalid','-c','commit.gpgsign=false','-c','core.hooksPath=/dev/null','commit','-qm','benchmark baseline'],env);
     return ws;
-  }catch(e){rmSync(ws,{recursive:true,force:true});throw e;}
+  }catch(e){rmSync(ws,{recursive:true,force:true});throw e;}finally{cleanup(configDir);}
 }
 function cleanup(path){if(path)try{rmSync(path,{recursive:true,force:true,maxRetries:3,retryDelay:100})}catch{}}
-function readRegular(ws,path){
+function readRegular(ws,path,binary=false){
   const parts=path.split('/');let current=ws;
   for(let i=0;i<parts.length;i++){
     current=join(current,parts[i]);
@@ -31,7 +35,7 @@ function readRegular(ws,path){
     if(stat.isSymbolicLink()||(i<parts.length-1?!stat.isDirectory():!stat.isFile()))throw Error('invalid candidate path');
     if(i===parts.length-1&&stat.size>1024*1024)throw Error('candidate too large');
   }
-  return readFileSync(current,'utf8');
+  return binary?readFileSync(current):readFileSync(current,'utf8');
 }
 /** Classify verifier failures without reporting arbitrary stderr or hidden assertions. */
 export function verificationFailure(result){
@@ -96,16 +100,17 @@ export async function runCase(task,files,adapter,agent,repeat,signal){
     let integrity=true,changed=false;const changedTargets=[];
     try{
       for(const [path,text] of Object.entries(files)){
-        const actual=readRegular(ws,path);
-        if(targets.includes(path)){if(actual!==text)changedTargets.push(path);}
-        else if(actual!==text)integrity=false;
+        const actual=readRegular(ws,path,Buffer.isBuffer(text));
+        const same=Buffer.isBuffer(text)?text.equals(actual):actual===text;
+        if(targets.includes(path)){if(!same)changedTargets.push(path);}
+        else if(!same)integrity=false;
       }
       changed=targets.every(path=>changedTargets.includes(path));
       if(task.strictTree&&!verifyTree(ws,files))integrity=false;
     }catch{integrity=false;}
     const verification=integrity&&!signal.aborted?await grade(task,ws,art,signal):{passed:false,skipped:true};
     const solved=integrity&&changed&&verification.passed;
-    return {caseId:task.id,name:task.name,agent,repeat,...result,solved,integrity,changed,...(task.targets?{targetCount:targets.length,changedTargetCount:changedTargets.length}:{}),verification,
+    return {caseId:task.id,name:task.name,agent,repeat,...result,solved,integrity,changed,...((task.targets||task.fullRepository)?{targetCount:targets.length,changedTargetCount:changedTargets.length}:{}),...(task.fullRepository?{workspaceScope:'full_repository',baselineFileCount:Object.keys(files).length-1}:{}),verification,
       falseCompleted:agent==='forgex'&&result.status==='completed'&&!solved,
       finishedUnsolved:agent==='codex'&&result.status==='turn_completed'&&!solved,
       failure:result.failure??(!integrity?'fixture_tampering':!changed?'no_source_change':!solved?'acceptance_failed':null)};
