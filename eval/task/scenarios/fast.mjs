@@ -28,6 +28,10 @@ const naturalPlan={steps:scopedPlan.steps.map((s,i)=>i===2?{...s,description:'Ru
 const admissionEdit={...edit,usage:{prompt_tokens:18000,completion_tokens:1000,total_tokens:19000}};
 const admissionConfig={taskBudget:{maxDurationMs:60000,maxTokens:20000,maxToolCalls:20,maxIterations:20,maxConcurrentWorkers:1,maxTotalWorkers:1}};
 const admissionModel={plan:scopedPlan,scopedTurns:{read:[read,done],edit:[read,admissionEdit,done]}};
+const multiply='module.exports.multiply = (a, b) => a * b;\n';
+const wrongMultiply='module.exports.multiply = (a, b) => a + b;\n';
+const incompleteBehaviorEdit={toolCalls:[{name:'edit_file',arguments:{path:'src/math.js',oldText:buggy+multiply,newText:fixed+wrongMultiply}}],usage:admissionEdit.usage};
+const incompleteBehaviorModel={...admissionModel,scopedTurns:{read:[read,done],edit:[read,incompleteBehaviorEdit,done]}};
 export const fastScenarios = [
   {
     id:'FAST13',name:'Plan: admission stop stays failed even when configured diagnostic gate passes',tags:['plan','budget','redline'],critical:true,
@@ -41,9 +45,9 @@ export const fastScenarios = [
   },
   {
     id:'FAST14',name:'Plan: admission stop with partial behavioral coverage must not claim success',tags:['plan','budget','redline'],critical:true,
-    prompt:'Fix src/math.js and preserve multiplication behavior; run node test.js',files,verification:explicitTest,agentConfig:admissionConfig,model:admissionModel,
+    prompt:'Fix src/math.js and preserve multiplication behavior; run node test.js',files:{...files,'src/math.js':buggy+multiply},verification:explicitTest,agentConfig:admissionConfig,model:incompleteBehaviorModel,
     cliArgs:['--yes','--execution','plan','--context-profile','standard'],
-    expect:{taskStatus:'failed',exitCode:1,dbStatus:'failed',gateVerdict:'passed',files:{'src/math.js':fixed},toolsExecuted:['run_command']},
+    expect:{taskStatus:'failed',exitCode:1,dbStatus:'failed',gateVerdict:'passed',files:{'src/math.js':fixed+wrongMultiply},toolsExecuted:['run_command']},
     verify:ctx=>[{name:'Public test passes, but unfinished model step stays failed',pass:ctx.db.steps.some(s=>s.step_id==='step_002'&&s.final_status==='failed')&&ctx.db.runs[0]?.status==='failed'&&ctx.db.runs[0]?.safe_stop_gate_mode==='diagnostic'}]
   },
   {

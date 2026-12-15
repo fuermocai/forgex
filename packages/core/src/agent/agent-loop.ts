@@ -231,7 +231,7 @@ export class AgentLoop {
     let promptFactor = 1.15;
     const convergence = compact ? new ConvergenceGuard(options.verificationCommands,options.runtimeOwnsVerification===true) : undefined;
     // Keep profile and convergence policy independent of scoped history projection.
-    const sourceProjection=options.projectSourceHistory===true && !!allowedTools?.size && [...allowedTools].every(t=>['read_file','list_directory','grep_search','edit_file','edit_file_hashline','write_file','git_status','git_diff'].includes(t));
+    const sourceProjection=options.projectSourceHistory===true && !!allowedTools?.size && [...allowedTools].every(t=>['read_file','list_directory','grep_search','edit_file','edit_file_hashline','write_file','git_status','git_diff','read_evidence'].includes(t));
     const projectMessages = convergence || sourceProjection ? (messages: readonly ChatMessage[]) => {
       const projected=sourceProjection?projectSourceHistory(messages,hashlineAvailable):projectCodingMessages(messages,hashlineAvailable);
       return convergence?convergence.project(projected):projected;
