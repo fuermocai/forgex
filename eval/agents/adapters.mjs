@@ -87,7 +87,7 @@ export function forgeDiagnostics(database, run, json, key, limit) {
       exitCode:Number.isInteger(t.data?.exitCode??t.data?.code)?(t.data.exitCode??t.data.code):null
     });
     return {
-      stepId:clean(step.step_id),status:clean(step.final_status),
+      stepId:clean(step.step_id),status:clean(step.final_status),executionMode:['agent','deterministic'].includes(step.execution_result?.executionMode)?step.execution_result.executionMode:null,isolatedHistory:step.execution_result?.isolatedHistory===true,
       verificationType:clean(planStep?.verification?.type??step.verification_result?.type),
       requiredTools:Array.isArray(planStep?.required_tools)?planStep.required_tools.slice(0,20).map(clean):[],
       verificationPassed:step.verification_result?.passed??null,

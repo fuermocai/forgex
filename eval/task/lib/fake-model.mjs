@@ -55,8 +55,10 @@ export async function startFakeModel(spec) {
       const assistantTurns = messages.filter((m) => m && m.role === 'assistant').length;
       const lastUser = messages.filter(m=>m?.role==='user').at(-1);
       const isRepair=typeof lastUser?.content==='string' && lastUser.content.startsWith('质量门禁失败。');
+      const toolNames=hasTools?body.tools.map(t=>t?.function?.name).filter(Boolean):[];
+      const scopedKey=spec.scopedTurns&&typeof lastUser?.content==='string'&&lastUser.content.includes('Scoped coding step context.')?(toolNames.includes('edit_file')?'edit':'read'):null;
       const record = {
-        isRepair,
+        isRepair,scopedKey,
         kind: hasTools ? 'agent' : 'planning',
         turnIndex: hasTools ? assistantTurns : 0,
         toolCount: hasTools ? body.tools.length : 0,
@@ -72,9 +74,9 @@ export async function startFakeModel(spec) {
         return;
       }
 
-      const turn = pickTurn(isRepair && spec.repairTurns ? {...spec,turns:spec.repairTurns} : spec, assistantTurns);
+      const turn = pickTurn(scopedKey&&spec.scopedTurns[scopedKey]?{...spec,turns:spec.scopedTurns[scopedKey]}:isRepair && spec.repairTurns ? {...spec,turns:spec.repairTurns} : spec, assistantTurns);
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify(agentResponse(turn, isRepair && spec.repairTurns ? 'repair_'+assistantTurns : assistantTurns)));
+      res.end(JSON.stringify(agentResponse(turn, scopedKey?scopedKey+'_'+assistantTurns:isRepair && spec.repairTurns ? 'repair_'+assistantTurns : assistantTurns)));
     });
   });
 

@@ -29,7 +29,10 @@ import type { ExecutionResult, TaskPlan, TaskStep } from './types.js';
 export interface StepExecutorOptions {
   planManager: PlanManager;
   /** Agent 实例——用于执行单个步骤（可选，不传时 StepExecutor 只做状态推进测试用） */
-  agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: TaskBudgetController; contextProfile?: 'standard' | 'compact'; verificationCommands?: readonly CodingVerificationCommand[]; runtimeOwnsVerification?: boolean }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
+  agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: TaskBudgetController; contextProfile?: 'standard' | 'compact'; verificationCommands?: readonly CodingVerificationCommand[]; runtimeOwnsVerification?: boolean; isolateHistory?: boolean }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
+  /** Optional deterministic execution, selected by the caller from trusted configuration. */
+  executeDeterministic?: (plan:TaskPlan,step:TaskStep)=>Promise<ExecutionResult|undefined>;
+  isolateHistory?: (plan:TaskPlan,step:TaskStep)=>boolean;
   budgetLedger?: TaskBudgetController;
   contextProfile?: 'standard' | 'compact';
   verificationCommands?: readonly CodingVerificationCommand[];
@@ -60,7 +63,9 @@ export interface StepExecResult {
 }
 
 export class StepExecutor {
-  private readonly agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: TaskBudgetController; contextProfile?: 'standard' | 'compact'; verificationCommands?: readonly CodingVerificationCommand[]; runtimeOwnsVerification?: boolean }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
+  private readonly agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: TaskBudgetController; contextProfile?: 'standard' | 'compact'; verificationCommands?: readonly CodingVerificationCommand[]; runtimeOwnsVerification?: boolean; isolateHistory?: boolean }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
+  private readonly executeDeterministic?: StepExecutorOptions['executeDeterministic'];
+  private readonly isolateHistory?: StepExecutorOptions['isolateHistory'];
   private readonly budgetLedger?: TaskBudgetController;
   private readonly contextProfile?: 'standard' | 'compact';
   private readonly verificationCommands?: readonly CodingVerificationCommand[];
@@ -72,6 +77,8 @@ export class StepExecutor {
 
   constructor(options: StepExecutorOptions) {
     this.agent = options.agent;
+    this.executeDeterministic=options.executeDeterministic;
+    this.isolateHistory=options.isolateHistory;
     this.budgetLedger = options.budgetLedger;
     this.contextProfile = options.contextProfile;
     this.verificationCommands = options.verificationCommands;
@@ -241,6 +248,15 @@ export class StepExecutor {
    */
   private async runAttempt(plan: TaskPlan, step: TaskStep, retryHint?: string): Promise<ExecutionResult> {
     const startedAt = Date.now();
+    // A deterministic step still runs inside the ordinary running/verify/checkpoint lifecycle.
+    if(this.executeDeterministic){
+      try {
+        const deterministic=await this.executeDeterministic(plan,step);
+        if(deterministic!==undefined)return deterministic;
+      }catch(err){
+        return {success:false,toolCallCount:0,durationMs:Date.now()-startedAt,verificationPassed:false,retryable:false,failureReason:err instanceof Error?err.message:String(err)};
+      }
+    }
     if (!this.agent) {
       return {
         success: false,
@@ -284,7 +300,7 @@ export class StepExecutor {
       // Keep full prompts for operational/noncoding steps. Compact remains scoped to local coding tools.
       const codingTools = new Set(['read_file','list_directory','grep_search','edit_file','edit_file_hashline','write_file','git_status','git_diff','run_command']);
       const profile = this.contextProfile === 'compact' && (!allowedTools.size || [...allowedTools].some(name=>!codingTools.has(name))) ? 'standard' : this.contextProfile;
-      const result = await this.agent.run(prompt, { signal: this.signal, allowedTools, ...(profile ? { contextProfile: profile } : {}), ...(plan.metadata?.execution_path === 'repair' ? { runtimeOwnsVerification:true } : {}), ...(this.verificationCommands ? { verificationCommands: this.verificationCommands } : {}), ...(this.budgetLedger ? { budgetLedger: this.budgetLedger } : {}) });
+      const result = await this.agent.run(prompt, { signal: this.signal, allowedTools, ...(this.isolateHistory?.(plan,step) ? {isolateHistory:true} : {}), ...(profile ? { contextProfile: profile } : {}), ...(plan.metadata?.execution_path === 'repair' ? { runtimeOwnsVerification:true } : {}), ...(this.verificationCommands ? { verificationCommands: this.verificationCommands } : {}), ...(this.budgetLedger ? { budgetLedger: this.budgetLedger } : {}) });
       const toolCalls = result.toolCalls;
       const durationMs = result.metrics?.totalMs ?? Date.now() - startedAt;
       const modelCallCount = result.metrics?.modelCalls;
@@ -319,6 +335,8 @@ export class StepExecutor {
 
       return {
         success,
+        executionMode:'agent',
+        ...(this.isolateHistory?.(plan,step) ? {isolatedHistory:true} : {}),
         toolCallCount: toolCalls,
         durationMs,
         ...(modelCallCount !== undefined ? { modelCallCount } : {}),
@@ -360,6 +378,9 @@ function projectVerificationData(toolName: string, raw: JsonValue): JsonValue {
         ? {
             path: data.path,
             ...(typeof data.contentHash === 'string' ? { contentHash: data.contentHash } : {}),
+            ...(typeof data.startLine==='number'?{startLine:data.startLine}:{}),
+            ...(typeof data.endLine==='number'?{endLine:data.endLine}:{}),
+            ...(typeof data.totalLines==='number'?{totalLines:data.totalLines}:{}),
             requestedRangeComplete: data.requestedRangeComplete===true,
             contentComplete: data.truncated !== true && data.startLine === 1 && typeof data.totalLines === 'number' && data.endLine === data.totalLines,
           }

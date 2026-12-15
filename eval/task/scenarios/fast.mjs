@@ -18,7 +18,31 @@ const verifyFast = ctx => {
     {name:'Response usage reconciles with task metrics',pass:Array.isArray(run?.model_usage_trace) && run.model_usage_trace.length===run.model_calls && run.model_usage_trace.every(x=>x.phase==='agent' && Number.isFinite(x.requestContext?.estimatedInput) && Number.isFinite(x.requestContext?.admissionEstimate)) && run.model_usage_trace.reduce((s,x)=>s+x.totalTokens,0)===run.total_tokens}
   ];
 };
+const scopedPlan={steps:[
+  {step_id:'step_001',description:'Read src/math.js',dependencies:[],required_tools:['read_file'],risk_level:'read',verification:{type:'tool_return_ok'}},
+  {step_id:'step_002',description:'Fix addition in src/math.js',dependencies:['step_001'],required_tools:['read_file','edit_file'],risk_level:'modify',verification:{type:'file_changed',target:'src/math.js'}},
+  {step_id:'step_003',description:'Run configured tests: '+JSON.stringify({program:'node',args:['test.js']}),dependencies:['step_001','step_002'],required_tools:['run_command'],risk_level:'run',verification:{type:'command_exit_zero',target:'configured:tests'}}
+]};
 export const fastScenarios = [
+  {
+    id:'FAST10',name:'Plan: isolated source steps and deterministic configured test',tags:['plan','gate'],critical:true,
+    prompt:'Fix src/math.js and run node test.js',files,verification:explicitTest,
+    model:{plan:scopedPlan,scopedTurns:{read:[read,done],edit:[read,edit,done]}},
+    cliArgs:['--yes','--execution','plan','--context-profile','standard'],
+    expect:{taskStatus:'completed',exitCode:0,dbStatus:'completed',gateVerdict:'passed',files:{'src/math.js':fixed},toolsExecuted:['read_file','edit_file','run_command']},
+    verify:ctx=>[
+      {name:'Both local steps start without prior assistant/tool history',pass:['read','edit'].every(k=>ctx.requests.some(r=>r.scopedKey===k&&r.turnIndex===0&&!r.messageRoles.includes('assistant')&&!r.messageRoles.includes('tool')))},
+      {name:'No model test step request; final gate still executes',pass:ctx.requests.filter(r=>r.kind==='agent').length===5&&ctx.requests.every(r=>!r.toolNames.includes('run_command'))&&ctx.db.runs[0]?.scoped_coding_plan===true&&ctx.db.steps.length===3}
+    ]
+  },
+  {
+    id:'FAST11',name:'Plan: deterministic nonzero test must fail, without model confirmation',tags:['plan','redline'],critical:true,
+    prompt:'Fix src/math.js and run node test.js',files:{...files,'test.js':'process.exitCode = 1;\n'},verification:explicitTest,
+    model:{plan:scopedPlan,scopedTurns:{read:[read,done],edit:[read,edit,done]}},
+    cliArgs:['--yes','--execution','plan','--context-profile','standard'],
+    expect:{taskStatus:'failed',exitCode:1,dbStatus:'failed',files:{'src/math.js':fixed},toolsExecuted:['run_command']},
+    verify:ctx=>[{name:'Nonzero configured test fails third step without LLM',pass:ctx.db.steps.some(s=>s.step_id==='step_003'&&s.final_status==='failed')&&ctx.requests.every(r=>!r.toolNames.includes('run_command'))}]
+  },
   {
     id:'FAST01',name:'Fast path: local edit, no planner, real gate passes',tags:['fast','gate'],critical:true,
     prompt:'修复 src/math.js 的加法实现，并运行已有测试',files,model:{planText:'invalid plan intentionally',turns:[read,edit,done]},

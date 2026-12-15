@@ -45,6 +45,9 @@ const PLAN_PROMPT = `你是任务拆解器。根据下方用户请求，输出�
 - file_changed / file_exists / file_content 必须提供 target（工作区相对路径）；不要省略 target。
 - 执行命令验证用 command_exit_zero，required_tools 包含 run_command。`;
 
+import { configuredTestDescription, CONFIGURED_TEST_TARGET } from './plan-step-execution.js';
+import type { VerificationCommand } from '../config/verification.js';
+
 const ALLOWED_RISK: ReadonlySet<string> = new Set(['read', 'modify', 'run', 'deploy', 'critical']);
 const ALLOWED_VERIFY: ReadonlySet<string> = new Set([
   'tool_return_ok', 'file_exists', 'file_changed', 'file_content', 'command_exit_zero', 'git_no_conflict', 'custom', 'auto',
@@ -61,6 +64,7 @@ export interface GeneratePlanOptions {
   minSteps?: number;
   signal?: AbortSignal;
   workflowGuidance?: string;
+  configuredTest?: VerificationCommand;
   /** Capture usage before parsing/validating so rejected plans are still accounted for. */
   onResponse?: (info: { totalTokens: number; finishReason: string; contentLength: number; usage: import('@forgex/models').TokenUsage; durationMs: number }) => void;
 }
@@ -92,13 +96,14 @@ export class TaskPlanGenerator {
     // [1] 直连模型生成计划 —— 完全绕开 AgentLoop 和 ToolDispatcher
     //     关键：**不传 tools 字段**，模型没有任何工具定义，不可能发起 tool_calls
     const systemPrompt = '你是纯 JSON 输出器。只输出符合用户指定结构的 JSON，绝对不要输出任何解释、注释、代码块标记或自然语言。';
+    const configuredGuidance=options.configuredTest?`\n\n仅当任务是本地源码修改且配置测试适用时，规划末尾一个确定性测试步骤，依赖所有前序步骤。前序步骤仅用本地文件工具并保留所有用户需求。末尾步骤必须逐字使用 description=${JSON.stringify(configuredTestDescription(options.configuredTest))}，required_tools=["run_command"]，verification={"type":"command_exit_zero","target":"${CONFIGURED_TEST_TARGET}"}。Runtime 会用配置中的 program+args 执行；不要添加其他命令到该步骤。其他类型任务继续正常规划。`:'';
     const requestStarted = Date.now();
     const response = await this.provider.chat({
       messages: [
         { role: 'system', content: systemPrompt },
         {
           role: 'user',
-          content: `${PLAN_PROMPT}${options.workflowGuidance ? `\n\n工作流参考（只作为相关阶段的规划提示）:\n${options.workflowGuidance}` : ''}\n\n用户请求:\n${userPrompt}`,
+          content: `${PLAN_PROMPT}${configuredGuidance}${options.workflowGuidance ? `\n\n工作流参考（只作为相关阶段的规划提示）:\n${options.workflowGuidance}` : ''}\n\n用户请求:\n${userPrompt}`,
         },
       ],
       // 不传 tools → 模型看不到任何工具定义 → 强制纯文本/JSON 输出
