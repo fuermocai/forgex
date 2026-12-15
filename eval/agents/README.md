@@ -14,7 +14,7 @@ pnpm eval:benchmark --dry-run
 
 ## 使用 ChatGPT 计划额度
 
-分别使用两个客户端各自的登录流程。不要把 Codex token 当作 API key；Runner 不读取、复制或上传 token。ForgeX 读取已有全局配置中的 ChatGPT 模型名称（如需自定义路径，传 --forgex-config），使用自己的授权 Provider；Codex 使用官方 CLI 登录状态。Runner 要求 ChatGPT 登录而不是 API key 模式。订阅用量有额度限制。
+分别使用两个客户端各自的登录流程。不要把 Codex token 当作 API key；Runner 不读取、复制或上传 token。ForgeX 读取已有全局配置中的 ChatGPT 模型名称（如需自定义路径，传 --forgex-config），使用自己的授权 Provider；Codex 使用官方 CLI 登录状态。默认模式要求 ChatGPT 登录；ForgeX 也可显式选择下文的 API Key 模式。订阅用量有额度限制。
 
 ~~~bash
 codex login
@@ -37,6 +37,22 @@ pnpm eval:benchmark --live --only FX01 --model <双方均支持的模型名称>
 
 报告位于 eval/results/agent-benchmark/<时间>/report.json 和 report.md（或 --out 指定目录）。每完成一题就写入，Ctrl+C 或检测到认证/额度问题时停止后续任务。部分结果仍可读取。退出码 0 代表全部独立验收通过，1 代表至少一个失败或提前停止，2 代表配置/数据集错误，130 代表 Ctrl+C。没有任何自动购买额度或重试限额的逻辑。
 
+## 使用 API Key（只评测 ForgeX）
+
+不需要登录 ForgeX 或 Codex。通过独立环境变量传入 Key，不使用命令行参数、配置文件、GitHub 或报告存储 Key。默认 API 协议是 OpenAI-compatible Chat Completions；也支持 --protocol anthropic-messages。请选择供应商实际支持相应协议的模型。
+
+~~~bash
+# Bash: 隐藏输入，避免把 Key 写入 shell 历史
+read -rsp 'API Key: ' FORGEX_BENCH_API_KEY; echo
+export FORGEX_BENCH_API_KEY
+
+# OpenAI-compatible：替换模型名，第三方供应商需指定真实 base URL
+pnpm eval:benchmark --live --auth api-key --agents forgex --base-url https://api.openai.com/v1 --model YOUR_MODEL --only FX01 --max-tokens 50000
+unset FORGEX_BENCH_API_KEY
+~~~
+
+API Key 模式默认只运行 ForgeX；不能与 Codex 混跑或回退至订阅授权。默认每题最大任务预算 150000 Token，建议首轮用 --max-tokens 50000；该预算是 Agent 内部累计用量检查，不是供应商账单的硬上限。--context-window / --max-output-tokens 可调整模型上下文/输出上限。API 模式启动独立临时 HOME，避免全局凭据覆盖；独立验收进程不继承 Key。Agent 进程本身必须持有 Key，所以仍请使用低权限可丢弃环境、限额 Key，不能把 trusted 工作区当作安全沙箱。
+
 ## 数据集与判分
 
 首批 6 题来自 ForgeX 真实历史源码（固定提交 8d3e59bacbbd502dbf22aa93a6c4f285cbb11471），是小型真实源码切片任务，不是完整仓库、历史 PR 复现集或 SWE-bench 成绩。包括 UTF-8 截断、会话通知、EventBus、Windows 堆栈、CJK token 估算和 Unicode ellipsis。题目包含明确新需求或可复现问题，不宣称全部是已记录的生产事故。
@@ -49,6 +65,6 @@ Pass@1 = 每题首次尝试的独立验收成功率；另记录各轮实际 solv
 
 - 仅评测可信源码和自有仓库，推荐在可丢弃 VM/低权限专用用户中运行；不要在生产服务器、带生产 SSH Key/云凭据的账号下运行。
 - ForgeX 使用 trusted 模式、工作区路径校验及无交互审批，**不保证 OS 级命令隔离**；Codex 使用 workspace-write。临时 Git 仓库不是安全沙箱。独立验收会执行修改后的源码；验收进程减少继承的环境变量并使用临时 HOME，但不是 OS 沙箱。
-- Windows 目前要求原生 codex.exe 在 PATH 中，npm .cmd shim 不在本版本支持范围内；优先使用 Linux/WSL。两个客户端必须在当前账号和平台支持 ChatGPT 计划授权，Runner 不绕过平台限制。
+- Windows 目前要求原生 codex.exe 在 PATH 中，npm .cmd shim 不在本版本支持范围内；优先使用 Linux/WSL。订阅模式下两个客户端必须在当前账号和平台支持 ChatGPT 计划授权；API Key 模式仅支持 ForgeX，不绕过平台限制。
 - 初版只提供本地真实源码切片集，暂未提供全仓库 SWE-bench 适配、完整容器沙箱、自动恢复中断任务、严格同模型/同推理强度控制或实际账单数据。
 - 离线 CI 仅运行 selftest / dry-run，不调用真实模型；真实评测由维护者在本地显式运行。

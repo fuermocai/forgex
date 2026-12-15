@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseCodex } from './adapters.mjs';
+import { parseCodex, loadApiModel, apiChildEnv } from './adapters.mjs';
 import { localEnv, runProcess, processFailure } from './process.mjs';
 import { runCase } from './runner.mjs';
 import { summarize, writeReport } from './report.mjs';
@@ -25,6 +25,18 @@ test('Codex JSONL parser counts unique tool-like items and usage without transcr
 test('environment does not inherit API keys, access tokens or arbitrary configuration',()=>{
   const env=localEnv({PATH:'/bin',HOME:'/home/test',OPENAI_API_KEY:'fake',CODEX_API_KEY:'fake',FORGEX_API_KEY:'fake',GH_TOKEN:'fake',OTHER_SECRET:'fake'});
   assert.deepEqual(env,{PATH:'/bin',HOME:'/home/test'});
+});
+test('API key config is explicit, isolated and never serialized into model config',()=>{
+  const source={PATH:'/bin',HOME:'/real/home',USERPROFILE:'/real/home',FORGEX_BENCH_API_KEY:'fake-secret',OPENAI_API_KEY:'other-key'};
+  const cfg=loadApiModel({model:'fixture',baseUrl:'https://example.invalid/v1'},source);
+  assert.equal(cfg.model.apiKeyEnv,'FORGEX_BENCH_API_KEY');
+  assert.equal(cfg.model.protocol,'openai-compatible');
+  assert.ok(!JSON.stringify(cfg.model).includes('fake-secret'));
+  assert.deepEqual(apiChildEnv('/tmp/isolated',cfg.key,source),{PATH:'/bin',HOME:'/tmp/isolated',USERPROFILE:'/tmp/isolated',FORGEX_BENCH_API_KEY:'fake-secret'});
+  assert.throws(()=>loadApiModel({model:'fixture'},{}),/FORGEX_BENCH_API_KEY/);
+  assert.throws(()=>loadApiModel({model:'fixture',baseUrl:'https://user:secret@example.invalid/v1'},source),/without credentials/);
+  assert.throws(()=>loadApiModel({model:'fixture',baseUrl:'http://example.invalid/v1'},source),/HTTPS/);
+  assert.throws(()=>loadApiModel({model:'fixture',protocol:'openai-responses'},source),/Unsupported/);
 });
 test('process runner observes actual exits and timeout',async()=>{
   const r=await runProcess(process.execPath,['-e','process.stdout.write("ok")'],{timeoutMs:10000});

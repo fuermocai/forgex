@@ -17,6 +17,31 @@ export function loadForgeModel(path, override) {
   return {protocol:'openai-responses',baseUrl:'https://api.openai.com/v1',model:slug,contextWindow:model.contextWindow??128000,maxOutputTokens:model.maxOutputTokens??16384,stream:true,maxRetries:0,timeoutMs:120000};
 }
 
+// Explicit API-key mode: only a model endpoint and one dedicated key are accepted.
+export function loadApiModel(options, source = process.env) {
+  if (!options.model?.trim()) throw Error('API-key mode requires --model <model name>.');
+  const protocol = options.protocol ?? 'openai-compatible';
+  if (!['openai-compatible','anthropic-messages'].includes(protocol)) throw Error('Unsupported API-key protocol.');
+  const raw = options.baseUrl ?? source.FORGEX_BENCH_BASE_URL ?? (protocol === 'anthropic-messages' ? 'https://api.anthropic.com' : 'https://api.openai.com/v1');
+  let url;
+  try { url = new URL(raw); } catch { throw Error('Invalid API base URL.'); }
+  if ((url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].includes(url.hostname))) || url.username || url.password || url.search || url.hash) throw Error('API base URL must be HTTPS (or local HTTP), without credentials, query or fragment.');
+  const key = source.FORGEX_BENCH_API_KEY?.trim();
+  if (!key) throw Error('Set FORGEX_BENCH_API_KEY in your local shell; do not pass credentials in command arguments.');
+  return {
+    model:{protocol,baseUrl:url.href.replace(/\/+$/,''),model:options.model,apiKeyEnv:'FORGEX_BENCH_API_KEY',contextWindow:options.contextWindow ?? 32768,maxOutputTokens:options.maxOutputTokens ?? 4096,stream:true,maxRetries:0,timeoutMs:120000},
+    key,
+  };
+}
+
+export function apiChildEnv(art, key, source = process.env) {
+  const env = localEnv(source);
+  for (const name of Object.keys(env)) if (/^(HOME|USERPROFILE|HOMEDRIVE|HOMEPATH|APPDATA|LOCALAPPDATA|XDG_.*|CODEX_HOME)$/i.test(name)) delete env[name];
+  // A temporary home prevents ambient ForgeX credentials overriding the chosen key.
+  Object.assign(env,{HOME:art,USERPROFILE:art,FORGEX_BENCH_API_KEY:key});
+  return env;
+}
+
 export function parseCodex(stdout) {
   const items=new Set(); let usage=null, completed=false, failed=false;
   for(const line of stdout.split(/\r?\n/)){
@@ -43,20 +68,23 @@ export async function createAdapters(options, repo) {
   const adapters={};
   if(options.agents.includes('forgex')){
     if(!existsSync(CLI_ENTRY))throw Error('ForgeX CLI not built. Run pnpm build first.');
-    const model=loadForgeModel(options.forgexConfig,options.model);
-    const status=await runProcess(process.execPath,[CLI_ENTRY,'auth','status'],{cwd:repo,env,timeoutMs:15000});
-    if(status.code!==0||!status.stdout.includes('ChatGPT 计划用量：已连接'))throw Error('ForgeX ChatGPT plan is not authorized. Run node apps/cli/dist/main.js auth login.');
+    const api = options.auth === 'api-key' ? loadApiModel(options) : null;
+    const model = api?.model ?? loadForgeModel(options.forgexConfig,options.model);
+    if (!api) {
+      const status=await runProcess(process.execPath,[CLI_ENTRY,'auth','status'],{cwd:repo,env,timeoutMs:15000});
+      if(status.code!==0||!status.stdout.includes('ChatGPT 计划用量：已连接'))throw Error('ForgeX ChatGPT plan is not authorized. Run node apps/cli/dist/main.js auth login.');
+    }
     adapters.forgex={
-      model:model.model, auth:'ChatGPT plan', sandbox:'trusted; no OS command sandbox guarantee', version:'source build',
+      model:model.model, auth:api?'API key':'ChatGPT plan', sandbox:'trusted; no OS command sandbox guarantee', version:'source build',
       async run(task,ws,art,signal){
         const db=join(art,'events.jsonl'), cfg=join(art,'config.json');
         writeFileSync(cfg,JSON.stringify({
           model,security:{mode:'trusted',workspaceRoots:[ws],writableRoots:[ws],remoteHosts:[],requireApprovalForWrite:false,requireApprovalForExecute:false,commandTimeoutMs:60000,auditLogPath:join(art,'audit.jsonl')},
           memory:{enabled:false,autoRecall:false,autoSave:false},session:{dbPath:db},
-          agent:{maxIterations:24,maxConcurrency:2,subagentMaxConcurrency:1,taskBudget:{maxDurationMs:options.timeoutMs,maxTokens:150000,maxToolCalls:100,maxIterations:48,maxConcurrentWorkers:1,maxTotalWorkers:2}},
+          agent:{maxIterations:24,maxConcurrency:2,subagentMaxConcurrency:1,taskBudget:{maxDurationMs:options.timeoutMs,maxTokens:options.maxTokens??150000,maxToolCalls:100,maxIterations:48,maxConcurrentWorkers:1,maxTotalWorkers:2}},
           verification:{auto:false,commands:[{name:'tests',program:'node',args:['--experimental-strip-types','public-test.mjs']}]}
         }),{mode:0o600});
-        const r=await runProcess(process.execPath,[CLI_ENTRY,'run',task.prompt,'--json','--yes','--config',cfg],{cwd:ws,env,timeoutMs:options.timeoutMs,signal});
+        const r=await runProcess(process.execPath,[CLI_ENTRY,'run',task.prompt,'--json','--yes','--config',cfg],{cwd:ws,env:api?apiChildEnv(art,api.key):env,timeoutMs:options.timeoutMs,signal});
         const j=parseJsonOutput(r.stdout);let run;
         try{run=readDatabase(db).runs.find(x=>x.run_id===j?.runId)??readDatabase(db).runs[0]}catch{}
         return {exitCode:r.code,durationMs:r.durationMs,failure:processFailure(r),status:j?.taskStatus??run?.status??'unknown',

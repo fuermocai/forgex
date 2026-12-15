@@ -63,7 +63,7 @@ export function processFailure(result) {
   if(result.overflow)return 'output_limit';
   if(result.spawnFailed)return 'spawn_failed';
   const output=result.stderr+'\n'+result.stdout;
-  if(result.code!==0 && /rate.limit|usage limit|quota exceeded|too many requests|status(?: code)?[: ]+429|额度不足|用量上限/i.test(output))return 'usage_limit';
-  if(result.code!==0 && /unauthorized|not logged in|authentication failed|login required|status(?: code)?[: ]+401|未授权|未连接/i.test(output))return 'auth_failed';
+  if(result.code!==0 && /rate.limit|usage limit|quota exceeded|insufficient.quota|billing.hard.limit|insufficient.balance|too many requests|status(?: code)?[: ]+429|额度不足|用量上限/i.test(output))return 'usage_limit';
+  if(result.code!==0 && /unauthorized|invalid.api.key|incorrect.api.key|authentication_error|not logged in|authentication failed|login required|status(?: code)?[: ]+401|未授权|未连接/i.test(output))return 'auth_failed';
   return result.code===0?null:'agent_exit_nonzero';
 }

@@ -9,11 +9,11 @@ import { createAdapters } from './adapters.mjs';
 import { writeReport } from './report.mjs';
 
 const repo=fileURLToPath(new URL('../../',import.meta.url));
-const help='pnpm eval:benchmark [--list | --dry-run | --live] [--agents forgex,codex] [--only FX01,FX02] [--repeat 1..5] [--concurrency 1..2] [--timeout-minutes 1..20] [--model common-slug] [--codex-model slug] [--forgex-config path] [--out directory]';
+const help='pnpm eval:benchmark [--list | --dry-run | --live] [--agents forgex,codex] [--only FX01,FX02] [--repeat 1..5] [--concurrency 1..2] [--timeout-minutes 1..20] [--auth subscription|api-key] [--base-url URL] [--protocol openai-compatible|anthropic-messages] [--max-tokens N] [--model common-slug] [--codex-model slug] [--forgex-config path] [--out directory]';
 function options(argv){
-  const out={agents:['forgex','codex'],repeat:1,concurrency:1,timeoutMs:480000};
+  const out={agents:['forgex','codex'],auth:'subscription',repeat:1,concurrency:1,timeoutMs:480000,maxTokens:150000};
   const flags=new Set(['--list','--dry-run','--live','--help']);
-  const values={'--agents':'agents','--only':'only','--repeat':'repeat','--concurrency':'concurrency','--timeout-minutes':'timeoutMinutes','--model':'model','--codex-model':'codexModel','--forgex-config':'forgexConfig','--out':'out'};
+  const values={'--agents':'agents','--auth':'auth','--base-url':'baseUrl','--protocol':'protocol','--max-tokens':'maxTokens','--context-window':'contextWindow','--max-output-tokens':'maxOutputTokens','--only':'only','--repeat':'repeat','--concurrency':'concurrency','--timeout-minutes':'timeoutMinutes','--model':'model','--codex-model':'codexModel','--forgex-config':'forgexConfig','--out':'out'};
   const seen=new Set();
   for(let i=0;i<argv.length;i++){
     const flag=argv[i];if(flag==='--')continue;
@@ -22,9 +22,13 @@ function options(argv){
     if(!values[flag]||!argv[i+1]||argv[i+1].startsWith('--'))throw Error('Unknown or incomplete option: '+flag);
     out[values[flag]]=argv[++i];
   }
+  if(!['subscription','api-key'].includes(out.auth))throw Error('--auth must be subscription or api-key.');
+  if(out.auth==='api-key'&&!seen.has('--agents'))out.agents=['forgex'];
   for(const key of ['agents','only'])if(typeof out[key]==='string')out[key]=[...new Set(out[key].split(',').map(x=>x.trim()).filter(Boolean))];
   if(!out.agents.length||out.agents.some(x=>!['forgex','codex'].includes(x)))throw Error('Supported agents: forgex,codex');
-  for(const [key,min,max] of [['repeat',1,5],['concurrency',1,2],['timeoutMinutes',1,20]]){
+  if(out.auth==='api-key'&&(out.agents.length!==1||out.agents[0]!=='forgex'))throw Error('API-key benchmark currently supports ForgeX only. Use --agents forgex.');
+  if(out.auth==='subscription'&&['baseUrl','protocol','contextWindow','maxOutputTokens'].some(k=>out[k]!==undefined))throw Error('API endpoint/model options require --auth api-key.');
+  for(const [key,min,max] of [['repeat',1,5],['concurrency',1,2],['timeoutMinutes',1,20],['maxTokens',1000,150000],['contextWindow',1024,2000000],['maxOutputTokens',256,131072]]){
     if(out[key]===undefined)continue;const n=Number(out[key]);if(!Number.isInteger(n)||n<min||n>max)throw Error(key+' must be '+min+'..'+max);out[key]=n;
   }
   if(out.timeoutMinutes)out.timeoutMs=out.timeoutMinutes*60000;
@@ -49,7 +53,7 @@ async function main(){
   const out=resolve(opt.out??join(repo,'eval','results','agent-benchmark',new Date().toISOString().replace(/[:.]/g,'-')));
   if(existsSync(join(out,'report.json')))throw Error('Output directory already has a report; choose another --out.');
   let codeCommit='unknown';try{codeCommit=execFileSync('git',['-C',repo,'rev-parse','HEAD'],{encoding:'utf8'}).trim()}catch{}
-  const metadata={dataset:DATASET_VERSION,commit:BASE_COMMIT,runnerCommit:codeCommit,platform:process.platform,node:process.version,startedAt:new Date().toISOString(),plannedRuns,repeat:opt.repeat,concurrency:opt.concurrency,timeoutMs:opt.timeoutMs,caseIds:tasks.map(t=>t.id),agents:Object.fromEntries(Object.entries(adapters).map(([k,v])=>[k,{model:v.model,auth:v.auth,sandbox:v.sandbox,version:v.version}])),status:'running'};
+  const metadata={dataset:DATASET_VERSION,commit:BASE_COMMIT,runnerCommit:codeCommit,platform:process.platform,node:process.version,startedAt:new Date().toISOString(),plannedRuns,repeat:opt.repeat,concurrency:opt.concurrency,timeoutMs:opt.timeoutMs,forgexMaxTokens:opt.maxTokens,caseIds:tasks.map(t=>t.id),agents:Object.fromEntries(Object.entries(adapters).map(([k,v])=>[k,{model:v.model,auth:v.auth,sandbox:v.sandbox,version:v.version}])),status:'running'};
   const rows=[];writeReport(out,metadata,rows,opt.agents);
   let stopReason=null;
   // Never run two ForgeX OAuth sessions concurrently. With concurrency=2, run
