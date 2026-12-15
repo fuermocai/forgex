@@ -650,6 +650,8 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
     // Capture the initialized runtime before constructing deferred callbacks.
     const stepRuntime=runtime;
     const scopedPlan=explicitPlanTest!==undefined&&isScopedCodingPlan(plan,explicitPlanTest);
+    const repairRequested = executionPath === 'repair' || flagBool(args.flags, 'repair');
+    const terminalRepairSummary:GateRepairSummary={requested:repairRequested,eligible:false,attempted:false,first_verdict:'unverified',reason:'No eligible failed configured terminal test'};
     const isolatedCodingPlan=explicitPlanTest!==undefined&&isLocalCodingPlan(plan.steps);
     if(isolatedCodingPlan)store.updateRun(runId!,{scoped_coding_plan:true});
     if(executionPath==='plan'&&!specialMode)store.updateRun(runId!,{plan_compilation:plan.metadata.plan_compilation??null});
@@ -661,7 +663,19 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
         projectSourceHistory:(p,s)=>isLocalCodingPlan(p.steps)&&isLocalSourceStep(s),
       }:{}),
       ...(scopedPlan&&explicitPlanTest?{
-        executeDeterministic:(p,s)=>executeConfiguredTestStep(p,s,explicitPlanTest,{dispatcher:stepRuntime.agent.dispatcher,budgetLedger,sessionId:stepRuntime.agent.sessionId,signal:abort.signal}),
+        executeDeterministic:(p,s)=>executeConfiguredTestStep(p,s,explicitPlanTest,{
+          dispatcher:stepRuntime.agent.dispatcher,budgetLedger,sessionId:stepRuntime.agent.sessionId,signal:abort.signal,
+          ...(repairRequested&&!specialMode?{repair:{summary:terminalRepairSummary,run:async(gate,target)=>{
+            const decision=assessGateRepair(gate,{enabled:true,aborted:abort.signal.aborted});
+            const originalStep=p.steps.find(x=>x.verification.type==='file_changed'&&x.verification.target===target);
+            const tools=new Set(['read_file',...(originalStep?.required_tools.filter(t=>t==='edit_file'||t==='edit_file_hashline')??[])]);
+            if(tools.size<2||!decision.eligible)return {ok:false,reason:'ineligible',toolCalls:0,modelCalls:0,tokens:0};
+            const repaired=await stepRuntime.agent.run(buildGateRepairPrompt(decision,{task:prompt,workspace:stepRuntime.settings.workspaceRoots[0]??options.cwd})+'\nOnly modify this approved source file: '+target,{
+              signal:abort.signal,budgetLedger,allowedTools:tools,allowedWritePaths:new Set([target]),contextProfile,isolateHistory:true,projectSourceHistory:true,runtimeOwnsVerification:true,
+            });
+            return {ok:repaired.reason==='completed'&&!abort.signal.aborted&&!budgetLedger.exceededReason&&hasSafeLocalEditEvidence(repaired),reason:repaired.reason,toolCalls:repaired.toolCalls,modelCalls:repaired.metrics?.modelCalls??0,tokens:repaired.metrics?.totalTokens??0};
+          }}}:{}),
+        }),
       }:{}),
       budgetLedger: repairAdmissionReserve ? budgetLedger.reserveAdmissionTokens(repairAdmissionReserve) : budgetLedger,
       contextProfile,
@@ -717,7 +731,6 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
     let initialGateResult: QGResult | undefined;
     let repairAgentReason: string | undefined;
     let safeStopGateMode: 'diagnostic' | 'repair' | undefined;
-    const repairRequested = executionPath === 'repair' || flagBool(args.flags, 'repair');
     const harness = new UnifiedHarness<TaskPlan, Awaited<ReturnType<TaskPlanner['runSingle']>> & { total: number }, QGResult>({
       generatePlan: async () => plan,
       executePlan: async () => {
@@ -808,7 +821,8 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
       goal: prompt,
       workspace: gateOptions.cwd,
       signal: abort.signal,
-      repairEnabled: repairRequested,
+      // Scoped plan repairs at the failed configured terminal step, at most once.
+      repairEnabled: repairRequested&&!scopedPlan,
       ...(resumed ? { resumeFrom: store.loadHarnessSnapshot<HarnessSnapshot<TaskPlan, QGResult>>(runId!) ?? undefined } : {}),
       emit: (event) => {
         options.onHarnessEvent?.(event);
@@ -845,6 +859,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
           plan,
           execution: execResult,
           gateResult: null,
+          ...(scopedPlan&&repairRequested?{repair:terminalRepairSummary}:{}),
           ...(worktree ? { worktree: worktreeInfo(worktree) } : {}),
         },
         json,
@@ -889,7 +904,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
     printGateStages(gateResult);
 
     // 门禁会跑项目自定义脚本：只有用户显式 opt-in 才把失败交给 Agent 修一次。
-    const repair: GateRepairSummary = {
+    const repair: GateRepairSummary = terminalRepairSummary.attempted ? terminalRepairSummary : {
       requested: repairRequested,
       eligible: harnessResult.repair?.eligible ?? false,
       reason: harnessResult.repair?.reason ?? (repairRequested ? '门禁未触发修复' : '未启用 --repair'),
@@ -899,6 +914,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
       ...(harnessResult.repair?.rerunVerdict ? { rerun_verdict: harnessResult.repair.rerunVerdict } : {}),
     };
 
+    if(terminalRepairSummary.attempted&&gateResult.verdict!=='passed')repair.rerun_verdict='failed';
     if(safeStopGateMode)store.updateRun(runId,{safe_stop_gate_mode:safeStopGateMode});
     store.insertGateResult(runId, 'production', {
       passed: gateResult.verdict === 'passed',

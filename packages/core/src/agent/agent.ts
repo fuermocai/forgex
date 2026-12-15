@@ -123,6 +123,7 @@ export interface AgentRunOptions {
    * 不传 = 不做过滤（默认行为，全 registry 可见）。
    */
   allowedTools?: ReadonlySet<string>;
+  allowedWritePaths?: ReadonlySet<string>;
 }
 
 export interface QueuedAgentInput {
@@ -394,6 +395,7 @@ export class Agent {
             ...(options.verificationCommands ? { verificationCommands: options.verificationCommands } : {}),
             ...(options.runtimeOwnsVerification ? { runtimeOwnsVerification:true } : {}),
             allowedTools: options.allowedTools ?? this.defaultAllowedTools,
+            ...(options.allowedWritePaths?{allowedWritePaths:options.allowedWritePaths}:{}),
           });
         } finally {
           this.repositoryContextMessages = [];

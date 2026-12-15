@@ -1,6 +1,8 @@
 import type { ExecutionResult, TaskPlan, TaskStep, ToolDispatcher } from '@forgex/core';
 import { uuid, type TaskBudgetController } from '@forgex/shared';
 import type { VerificationConfig, VerificationCommand } from '../config/verification.js';
+import { pickFailureSummary, type QGResult } from './production-quality-gate.js';
+import type { GateRepairSummary } from './gate-repair.js';
 
 const LOCAL_TOOLS=new Set(['read_file','list_directory','grep_search','edit_file','edit_file_hashline','write_file','git_status','git_diff']);
 const LOCAL_VERIFICATION=new Set(['tool_return_ok','file_exists','file_changed','file_content','git_no_conflict','auto']);
@@ -117,11 +119,29 @@ export function buildScopedStepContext(plan:TaskPlan,step:TaskStep):string {
   ].join('\n');
 }
 
+/** Only a normally completed local plan with one explicit source target can
+ * enter the bounded terminal repair. Test/config paths are never inferred. */
+export function terminalRepairTarget(plan:TaskPlan,command:VerificationCommand):string|undefined{
+  if(!isScopedCodingPlan(plan,command))return undefined;
+  const prior=plan.steps.slice(0,-1);
+  const modified=prior.filter(s=>s.risk_level==='modify');
+  if(modified.length!==1||modified[0]?.verification.type!=='file_changed')return undefined;
+  const target=modified[0].verification.target;
+  if(!target||!/^[-\w./]+\.(?:[cm]?[jt]sx?|py|rs|go|java)$/i.test(target)||target.split('/').some(p=>p==='..'||p==='.git')||/(?:^|\/)(?:tests?|__tests__|fixtures?|\.forgex)(?:\/|$)|(?:\.test|\.spec)\.[^.]+$|(?:^|\/)test[_-]/i.test(target))return undefined;
+  if(!prior.every(s=>s.status==='completed'&&s.result?.success===true&&s.result.toolResults?.length&&s.result.toolResults.every(t=>t.ok&&t.executionState==='completed'&&!t.error?.outcomeUnknown&&(!['edit_file','edit_file_hashline','write_file'].includes(t.toolName)||(t.data&&typeof t.data==='object'&&!Array.isArray(t.data)&&t.data.path===target)))))return undefined;
+  return target;
+}
+interface TerminalRepair {
+  summary:GateRepairSummary;
+  run:(gate:QGResult,target:string)=>Promise<{ok:boolean;reason:string;toolCalls:number;modelCalls:number;tokens:number}>;
+}
+
 export async function executeConfiguredTestStep(plan:TaskPlan,step:TaskStep,command:VerificationCommand,options:{
   dispatcher:Pick<ToolDispatcher,'execute'>;
   budgetLedger:TaskBudgetController;
   sessionId:string;
   signal:AbortSignal;
+  repair?:TerminalRepair;
 }):Promise<ExecutionResult|undefined>{
   if(!isScopedCodingPlan(plan,command)||!matchesTestStep(step,command)||plan.steps.at(-1)?.step_id!==step.step_id)return undefined;
   const started=Date.now();
@@ -140,11 +160,34 @@ export async function executeConfiguredTestStep(plan:TaskPlan,step:TaskStep,comm
   const exitCode=d&&typeof d==='object'&&!Array.isArray(d)&&typeof d.exitCode==='number'?d.exitCode:undefined;
   const cancelled=options.signal.aborted||result.executionState==='cancelled';
   const passed=!cancelled&&result.ok&&!result.truncated&&result.executionState==='completed'&&!result.backgroundTaskId&&!result.error?.outcomeUnknown&&exitCode===0;
-  return {executionMode:'deterministic',success:passed,verificationPassed:passed,toolCallCount:1,modelCallCount:0,tokenUsage:0,durationMs:Date.now()-started,retryable:false,
+  const attempt:ExecutionResult={executionMode:'deterministic',success:passed,verificationPassed:passed,toolCallCount:1,modelCallCount:0,tokenUsage:0,durationMs:Date.now()-started,retryable:false,
     summary:passed?'Configured foreground test passed':'Configured foreground test did not pass',
     ...(!passed?{failureReason:result.error?.code??(exitCode===undefined?'No confirmed exit code':'Configured test exit code '+exitCode)}:{}),
     ...(cancelled?{cancelled:true}:{}),
     toolResults:[{toolName:'run_command',ok:result.ok,truncated:result.truncated,...(result.executionState?{executionState:result.executionState}:{}),
       ...(exitCode!==undefined?{data:{exitCode}}:{}),...(result.error?{error:result.error}:{})}],
   };
+  const repair=options.repair;
+  if(!repair||passed)return attempt;
+  repair.summary.first_verdict='failed';
+  const target=terminalRepairTarget(plan,command);
+  const failureSummary=d&&typeof d==='object'&&!Array.isArray(d)?pickFailureSummary(d):undefined;
+  if(!target||cancelled||!result.ok||result.truncated||result.executionState!=='completed'||result.backgroundTaskId||result.error||exitCode===undefined||exitCode<=0||!failureSummary||options.budgetLedger.exceededReason||(options.budgetLedger.remainingTokens?.()??0)<=4096){
+    repair.summary.reason='Terminal test repair not eligible: missing safe source/test evidence or budget';
+    return attempt;
+  }
+  repair.summary.eligible=true;
+  repair.summary.attempted=true;
+  const evidence:QGResult={verdict:'failed',run_count:1,total_count:1,stages:[{name:'tests',command:configuredTestDescription(command),passed:false,exit_code:exitCode,duration_ms:attempt.durationMs,truncated:false,executionState:'completed',failure_summary:failureSummary}]};
+  const feedback=await repair.run(evidence,target);
+  repair.summary.agent_reason=feedback.reason;
+  repair.summary.reason=feedback.ok?'Bounded source repair completed; configured test rerun':'Bounded repair did not complete safely';
+  const combined:ExecutionResult={...attempt,toolCallCount:attempt.toolCallCount+feedback.toolCalls,modelCallCount:feedback.modelCalls,tokenUsage:feedback.tokens,durationMs:Date.now()-started};
+  if(!feedback.ok||options.signal.aborted||options.budgetLedger.exceededReason)return {...combined,...(options.signal.aborted?{cancelled:true}:{})};
+  // Never recursively repair. Preserve the first failed test evidence.
+  const {repair:_unused,...plain}=options;
+  const rerun=await executeConfiguredTestStep(plan,step,command,plain);
+  if(!rerun)return combined;
+  repair.summary.rerun_verdict=rerun.success?'passed':'failed';
+  return {...rerun,toolCallCount:combined.toolCallCount+rerun.toolCallCount,modelCallCount:feedback.modelCalls,tokenUsage:feedback.tokens,durationMs:Date.now()-started,toolResults:[...(attempt.toolResults??[]),...(rerun.toolResults??[])]};
 }

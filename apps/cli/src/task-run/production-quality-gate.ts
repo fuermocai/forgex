@@ -170,7 +170,7 @@ export class ProductionQualityGate {
  * 阶段的崩溃栈，关键错误在头部。PowerShell 会把子进程错误序列化成 CLIXML，
  * 这里丢弃 XML 行，避免摘要被序列化噪音占满。
  */
-function pickFailureSummary(data: Record<string, unknown>): string | undefined {
+export function pickFailureSummary(data: Record<string, unknown>): string | undefined {
   const text = (value: unknown): string => (typeof value === 'string' ? value : '');
   const stdout = text(data.stdout);
   const stderr = text(data.stderr);

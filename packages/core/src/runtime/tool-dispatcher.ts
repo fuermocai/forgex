@@ -86,6 +86,8 @@ interface ExecuteOptions {
    *      让模型只能调用本步骤明确允许的工具。
    */
   allowedTools?: ReadonlySet<string>;
+  /** Additional exact-file write restriction for a bounded repair. */
+  allowedWritePaths?: ReadonlySet<string>;
   taskBudget?: TaskBudgetController;
 }
 
@@ -266,6 +268,19 @@ export class ToolDispatcher {
       });
     }
 
+    // Narrow, additive restriction; never replaces normal policy or approval.
+    if(options.allowedWritePaths && tool.riskLevel!=='read'){
+      let allowed=false;
+      try{
+        if(['edit_file','edit_file_hashline'].includes(toolName)&&isRecord(parsed.data)&&typeof parsed.data.path==='string'){
+          const canon=(p:string)=>process.platform==='win32'?p.toLowerCase():p;
+          const actual=canon(await this.workspace.resolve(parsed.data.path,'write',this.cwd));
+          const approved=await Promise.all([...options.allowedWritePaths].map(async p=>canon(await this.workspace.resolve(p,'write',this.cwd))));
+          allowed=approved.includes(actual);
+        }
+      }catch{/* fail closed */}
+      if(!allowed)return this.finalize({call,sessionId,auditId,started,tool,outcome:{ok:false,summary:'Repair write outside approved source target',error:{code:'POLICY_DENIED',message:'Repair write outside approved source target'}}});
+    }
     const resourceAccesses = await this.executionResourceAccesses(tool, parsed.data);
     if (accessesConflict(resourceAccesses, [...this.unresolvedResources].map((resource) => ({ resource, mode: 'read' as const })))) {
       return this.finalize({

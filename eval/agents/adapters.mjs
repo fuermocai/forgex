@@ -163,7 +163,7 @@ export async function createAdapters(options, repo) {
           agent:{maxIterations:24,maxConcurrency:2,subagentMaxConcurrency:1,taskBudget:{maxDurationMs:options.timeoutMs,maxTokens:options.maxTokens??150000,maxToolCalls:100,maxIterations:48,maxConcurrentWorkers:1,maxTotalWorkers:2}},
           verification:{auto:false,commands:[{name:'tests',program:'node',args:['--experimental-strip-types','public-test.mjs']}]}
         }),{mode:0o600});
-        const r=await runProcess(process.execPath,[CLI_ENTRY,'run',task.prompt,'--json','--yes','--config',cfg,'--execution',options.execution??'plan','--context-profile',options.contextProfile??'standard'],{cwd:ws,env:api?apiChildEnv(art,api.key):env,timeoutMs:options.timeoutMs,signal});
+        const r=await runProcess(process.execPath,[CLI_ENTRY,'run',task.prompt,'--json','--yes','--config',cfg,'--execution',options.execution??'plan','--context-profile',options.contextProfile??'standard',...(options.repair?['--repair']:[])],{cwd:ws,env:api?apiChildEnv(art,api.key):env,timeoutMs:options.timeoutMs,signal});
         const j=parseJsonOutput(r.stdout);let run,database;
         try{database=readDatabase(db);run=database.runs.find(x=>x.run_id===j?.runId)??database.runs[0]}catch{}
         const status=j?.taskStatus??run?.status??'unknown';

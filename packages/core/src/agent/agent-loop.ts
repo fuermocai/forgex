@@ -109,6 +109,7 @@ export interface LoopRunOptions {
    * 不传 = 不做过滤（默认行为）。
    */
   allowedTools?: ReadonlySet<string>;
+  allowedWritePaths?: ReadonlySet<string>;
 }
 
 export interface LoopResult {
@@ -608,6 +609,7 @@ export class AgentLoop {
         sessionId: this.sessionId,
         signal,
         allowedTools,
+        ...(options.allowedWritePaths?{allowedWritePaths:options.allowedWritePaths}:{}),
         ...(options.budgetLedger ? { taskBudget: options.budgetLedger } : {}),
       });
       compactionAttempted = false;

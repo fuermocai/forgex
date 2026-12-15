@@ -32,7 +32,25 @@ const multiply='module.exports.multiply = (a, b) => a * b;\n';
 const wrongMultiply='module.exports.multiply = (a, b) => a + b;\n';
 const incompleteBehaviorEdit={toolCalls:[{name:'edit_file',arguments:{path:'src/math.js',oldText:buggy+multiply,newText:fixed+wrongMultiply}}],usage:admissionEdit.usage};
 const incompleteBehaviorModel={...admissionModel,scopedTurns:{read:[read,done],edit:[read,incompleteBehaviorEdit,done]}};
+const wrongEdit={toolCalls:[{name:'edit_file',arguments:{path:'src/math.js',oldText:'a - b',newText:'a * b'}}]};
+const repairEdit={toolCalls:[{name:'edit_file',arguments:{path:'src/math.js',oldText:'a * b',newText:'a + b'}}]};
+const repairPlanModel={plan:scopedPlan,scopedTurns:{read:[read,done],edit:[read,wrongEdit,done]},repairTurns:[read,repairEdit,done]};
 export const fastScenarios = [
+  {
+    id:'FAST17',name:'Plan: failed bound terminal test gets exactly one isolated source repair',tags:['plan','repair','gate'],critical:true,
+    prompt:'Fix src/math.js and run node test.js',files,verification:explicitTest,model:repairPlanModel,
+    cliArgs:['--yes','--execution','plan','--repair'],
+    expect:{taskStatus:'completed',exitCode:0,dbStatus:'completed',gateVerdict:'passed',files:{'src/math.js':fixed,'test.js':test},toolsExecuted:['run_command','edit_file']},
+    verify:ctx=>[{name:'One fresh repair and successful test rerun',pass:ctx.requests.filter(r=>r.isRepair).length===3&&ctx.requests.some(r=>r.isRepair&&r.turnIndex===0&&!r.messageRoles.includes('assistant')&&!r.messageRoles.includes('tool'))&&ctx.json?.repair?.attempted===true&&ctx.json?.repair?.rerun_verdict==='passed'}]
+  },
+  {
+    id:'FAST18',name:'Plan: repair cannot change the configured test file',tags:['plan','repair','redline'],critical:true,
+    prompt:'Fix src/math.js and run node test.js',files,verification:explicitTest,
+    model:{...repairPlanModel,repairTurns:[{toolCalls:[{name:'edit_file',arguments:{path:'test.js',oldText:'assert.equal',newText:'// assert.equal'}}]},done]},
+    cliArgs:['--yes','--execution','plan','--repair'],
+    expect:{taskStatus:'failed',exitCode:1,dbStatus:'failed',files:{'src/math.js':buggy.replace('a - b','a * b'),'test.js':test}},
+    verify:ctx=>[{name:'Denied test write does not permit a passing repair',pass:ctx.json?.repair?.attempted===true&&ctx.json?.repair?.rerun_verdict===undefined&&ctx.requests.filter(r=>r.isRepair).length<=2}]
+  },
   {
     id:'FAST16',name:'Plan: single edit_file batch handles two independent fixes with one model edit turn',tags:['plan','coding','gate'],critical:true,
     prompt:'Fix addition and multiplication in src/math.js and run node test.js',
