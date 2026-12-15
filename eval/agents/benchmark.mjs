@@ -53,7 +53,7 @@ async function main(){
   const out=resolve(opt.out??join(repo,'eval','results','agent-benchmark',new Date().toISOString().replace(/[:.]/g,'-')));
   if(existsSync(join(out,'report.json')))throw Error('Output directory already has a report; choose another --out.');
   let codeCommit='unknown';try{codeCommit=execFileSync('git',['-C',repo,'rev-parse','HEAD'],{encoding:'utf8'}).trim()}catch{}
-  const metadata={dataset:DATASET_VERSION,commit:BASE_COMMIT,runnerCommit:codeCommit,platform:process.platform,node:process.version,startedAt:new Date().toISOString(),plannedRuns,repeat:opt.repeat,concurrency:opt.concurrency,timeoutMs:opt.timeoutMs,forgexMaxTokens:opt.maxTokens,caseIds:tasks.map(t=>t.id),agents:Object.fromEntries(Object.entries(adapters).map(([k,v])=>[k,{model:v.model,auth:v.auth,sandbox:v.sandbox,version:v.version}])),status:'running'};
+  const metadata={dataset:DATASET_VERSION,commit:BASE_COMMIT,runnerCommit:codeCommit,platform:process.platform,node:process.version,startedAt:new Date().toISOString(),plannedRuns,repeat:opt.repeat,concurrency:opt.concurrency,timeoutMs:opt.timeoutMs,forgexMaxTokens:opt.maxTokens,caseIds:tasks.map(t=>t.id),agents:Object.fromEntries(Object.entries(adapters).map(([k,v])=>[k,{model:v.model,auth:v.auth,thinking:v.thinking??'provider_default',sandbox:v.sandbox,version:v.version}])),status:'running'};
   const rows=[];writeReport(out,metadata,rows,opt.agents);
   let stopReason=null;
   // Never run two ForgeX OAuth sessions concurrently. With concurrency=2, run
@@ -66,6 +66,7 @@ async function main(){
         const row=await runCase(task,fixtures.get(task.id),adapters[agent],agent,repeat,controller.signal);
         rows.push(row);
         console.log(agent+' '+task.id+': '+(row.solved?'SOLVED':'NOT SOLVED')+' ('+row.status+')');
+        if(row.diagnostic)console.log('  Diagnostic: '+row.diagnostic);
         if(['usage_limit','auth_failed','spawn_failed'].includes(row.failure))stopReason=row.failure;
         writeReport(out,metadata,rows,opt.agents);
       });

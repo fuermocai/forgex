@@ -357,13 +357,15 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
       }), planManager);
 
       try {
-        const { plan: generatedPlan, adjustments, modelCallCount, tokenUsage } = await generator.generate(prompt, {
+        const { plan: generatedPlan, adjustments } = await generator.generate(prompt, {
           signal: abort.signal,
+          onResponse: ({ totalTokens }) => {
+            taskMetrics.modelCalls += 1;
+            taskMetrics.totalTokens += totalTokens;
+          },
         });
         if (abort.signal.aborted) throw abort.signal.reason;
         plan = generatedPlan;
-        taskMetrics.modelCalls += modelCallCount;
-        taskMetrics.totalTokens += tokenUsage;
         if (!json && adjustments.length > 0) {
           emitText(stderr, false, `\n⚠️  已自动调整 ${adjustments.length} 个步骤的 risk_level（不信任模型的风险评估）\n`);
         }
@@ -383,8 +385,8 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
           });
           options.onRunCreated?.(runId);
           // 立即更新为 invalid_plan，不让它停在 planned
-          store.updateRun(runId, { status: 'invalid_plan', final_message: err.message });
-          emitResult({ runId, planError: err.message }, json, 'invalid_plan', 2);
+          store.updateRun(runId, { status: 'invalid_plan', final_message: err.message, exit_code: 2, duration_ms: Date.now() - taskStartedAt, model_calls: taskMetrics.modelCalls, total_tokens: taskMetrics.totalTokens, tool_calls: 0 });
+          emitResult({ runId, planError: err.message, planErrorCode: err.code }, json, 'invalid_plan', 2);
           return 2;
         }
         throw err;
@@ -967,6 +969,7 @@ interface EmitPayload {
   gateResult?: unknown;
   repair?: unknown;
   planError?: string;
+  planErrorCode?: string;
   cancellationReason?: string;
   finalStatus?: TaskRunStatus;
   exitCode?: number;

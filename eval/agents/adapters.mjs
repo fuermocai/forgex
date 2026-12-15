@@ -29,7 +29,7 @@ export function loadApiModel(options, source = process.env) {
   const key = source.FORGEX_BENCH_API_KEY?.trim();
   if (!key) throw Error('Set FORGEX_BENCH_API_KEY in your local shell; do not pass credentials in command arguments.');
   return {
-    model:{protocol,baseUrl:url.href.replace(/\/+$/,''),model:options.model,apiKeyEnv:'FORGEX_BENCH_API_KEY',contextWindow:options.contextWindow ?? 32768,maxOutputTokens:options.maxOutputTokens ?? 4096,stream:true,maxRetries:0,timeoutMs:120000},
+    model:{protocol,baseUrl:url.href.replace(/\/+$/,''),model:options.model,...(protocol==='openai-compatible'&&url.hostname==='api.deepseek.com'?{deepseekThinking:'disabled'}:{}),apiKeyEnv:'FORGEX_BENCH_API_KEY',contextWindow:options.contextWindow ?? 32768,maxOutputTokens:options.maxOutputTokens ?? 4096,stream:true,maxRetries:0,timeoutMs:120000},
     key,
   };
 }
@@ -75,7 +75,7 @@ export async function createAdapters(options, repo) {
       if(status.code!==0||!status.stdout.includes('ChatGPT 计划用量：已连接'))throw Error('ForgeX ChatGPT plan is not authorized. Run node apps/cli/dist/main.js auth login.');
     }
     adapters.forgex={
-      model:model.model, auth:api?'API key':'ChatGPT plan', sandbox:'trusted; no OS command sandbox guarantee', version:'source build',
+      model:model.model, auth:api?'API key':'ChatGPT plan', thinking:model.deepseekThinking??'provider_default', sandbox:'trusted; no OS command sandbox guarantee', version:'source build',
       async run(task,ws,art,signal){
         const db=join(art,'events.jsonl'), cfg=join(art,'config.json');
         writeFileSync(cfg,JSON.stringify({
@@ -87,8 +87,12 @@ export async function createAdapters(options, repo) {
         const r=await runProcess(process.execPath,[CLI_ENTRY,'run',task.prompt,'--json','--yes','--config',cfg],{cwd:ws,env:api?apiChildEnv(art,api.key):env,timeoutMs:options.timeoutMs,signal});
         const j=parseJsonOutput(r.stdout);let run;
         try{run=readDatabase(db).runs.find(x=>x.run_id===j?.runId)??readDatabase(db).runs[0]}catch{}
-        return {exitCode:r.code,durationMs:r.durationMs,failure:processFailure(r),status:j?.taskStatus??run?.status??'unknown',
-          usage:Number.isFinite(run?.total_tokens)?{totalTokens:run.total_tokens,inputTokens:null,outputTokens:null,cachedInputTokens:null}:null,
+        const status=j?.taskStatus??run?.status??'unknown';
+        const planError=typeof j?.planError==='string'?j.planError:null;
+        // Persist only diagnostic text, never transcripts or credential values.
+        const diagnostic=planError?planError.replace(api?.key||'\u0000','[redacted]').replace(/(?:sk-|Bearer\s+)[\w.+/-]{8,}/gi,'[redacted]').slice(0,300):null;
+        return {exitCode:r.code,durationMs:r.durationMs,failure:status==='invalid_plan'?'invalid_plan':processFailure(r),status,diagnostic,
+          usage:run?.metrics_source!=='unknown'&&Number.isFinite(run?.total_tokens)?{totalTokens:run.total_tokens,inputTokens:null,outputTokens:null,cachedInputTokens:null}:null,
           toolCalls:Number.isFinite(run?.tool_calls)?run.tool_calls:null,toolCallsDefinition:'ForgeX persisted task tool calls'};
       }
     };

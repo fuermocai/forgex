@@ -31,6 +31,8 @@ test('API key config is explicit, isolated and never serialized into model confi
   const cfg=loadApiModel({model:'fixture',baseUrl:'https://example.invalid/v1'},source);
   assert.equal(cfg.model.apiKeyEnv,'FORGEX_BENCH_API_KEY');
   assert.equal(cfg.model.protocol,'openai-compatible');
+  assert.equal(cfg.model.deepseekThinking,undefined);
+  assert.equal(loadApiModel({model:'deepseek-flash',baseUrl:'https://api.deepseek.com/v1'},source).model.deepseekThinking,'disabled');
   assert.ok(!JSON.stringify(cfg.model).includes('fake-secret'));
   assert.deepEqual(apiChildEnv('/tmp/isolated',cfg.key,source),{PATH:'/bin',HOME:'/tmp/isolated',USERPROFILE:'/tmp/isolated',FORGEX_BENCH_API_KEY:'fake-secret'});
   assert.throws(()=>loadApiModel({model:'fixture'},{}),/FORGEX_BENCH_API_KEY/);

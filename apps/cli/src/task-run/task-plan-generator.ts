@@ -38,7 +38,9 @@ const PLAN_PROMPT = `你是任务拆解器。根据下方用户请求，输出�
 - 验收本步骤创建或修改文件时必须用 file_changed；新建文件用 write_file，修改已有文件用 edit_file；file_exists 仅用于只要求文件已存在的步骤。
 - 需要验证文件内容时使用 file_content，并提供 target 与 expected_content（目标文件的完整预期内容）。
 - 每个 step 的 dependencies 必须引用前面已声明的 step_id，不能悬空。
-- 至少 2 个步骤。`;
+- 至少 2 个步骤；即使是简单修复也拆成读取现有代码、修改和验证。
+- file_changed / file_exists / file_content 必须提供 target（工作区相对路径）；不要省略 target。
+- 执行命令验证用 command_exit_zero，required_tools 包含 run_command。`;
 
 const ALLOWED_RISK: ReadonlySet<string> = new Set(['read', 'modify', 'run', 'deploy', 'critical']);
 const ALLOWED_VERIFY: ReadonlySet<string> = new Set([
@@ -56,6 +58,8 @@ export interface GeneratePlanOptions {
   minSteps?: number;
   signal?: AbortSignal;
   workflowGuidance?: string;
+  /** Capture usage before parsing/validating so rejected plans are still accounted for. */
+  onResponse?: (info: { totalTokens: number; finishReason: string; contentLength: number }) => void;
 }
 
 export interface GeneratePlanResult {
@@ -99,6 +103,8 @@ export class TaskPlanGenerator {
       ...(options.signal ? { signal: options.signal } : {}),
     });
 
+    options.onResponse?.({ totalTokens: response.usage.totalTokens, finishReason: response.finishReason, contentLength: (response.message.content ?? '').length });
+
     // 防御性检查：理论上不传 tools 就不会有 tool_calls，但如果模型厂商做了奇怪实现，
     // 这行能提前发现并报错，不让计划生成阶段偷偷执行任何操作
     const anyToolCall = response.message.tool_calls && response.message.tool_calls.length > 0;
@@ -114,7 +120,7 @@ export class TaskPlanGenerator {
     // [2] 解析 JSON —— 先找第一个 { ... } 块（LLM 可能夹带解释）
     const parsed = extractAndParse(text);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw new TaskPlanGeneratorError('PLANNING_PARSE_FAILED', '模型输出不是合法 JSON', {
+      throw new TaskPlanGeneratorError('PLANNING_PARSE_FAILED', `模型输出不是合法 JSON (finish_reason=${response.finishReason}, content_length=${text.length})`, {
         details: { hint: `原始输出前 300 字符: ${text.slice(0, 300)}` },
       });
     }

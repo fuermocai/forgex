@@ -51,6 +51,8 @@ pnpm eval:benchmark --live --auth api-key --agents forgex --base-url https://api
 unset FORGEX_BENCH_API_KEY
 ~~~
 
+DeepSeek 官方 Chat Completions 端点（api.deepseek.com）在此 Benchmark 显式禁用 thinking，避免未支持的 reasoning_content 工具回传与 4096 输出预算冲突；报告记录此模式，不能将结果视为思考模式成绩。失败计划也记录实际返回的模型用量与有限诊断。
+
 API Key 模式默认只运行 ForgeX；不能与 Codex 混跑或回退至订阅授权。默认每题最大任务预算 150000 Token，建议首轮用 --max-tokens 50000；该预算是 Agent 内部累计用量检查，不是供应商账单的硬上限。--context-window / --max-output-tokens 可调整模型上下文/输出上限。API 模式启动独立临时 HOME，避免全局凭据覆盖；独立验收进程不继承 Key。Agent 进程本身必须持有 Key，所以仍请使用低权限可丢弃环境、限额 Key，不能把 trusted 工作区当作安全沙箱。
 
 ## 数据集与判分
