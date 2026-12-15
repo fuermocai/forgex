@@ -61,7 +61,7 @@ API Key 模式默认只运行 ForgeX；不能与 Codex 混跑或回退至订阅�
 
 每个 Agent/题目/重复轮次从相同 Git blob 创建新的临时 Git 仓库，源码路径保留；公开测试与独立验收用例不同。先验证原始版本必须出现预期的断言失败，再启动 Agent。Agent 退出后，在单独子进程运行独立验收脚本，同时检查公开测试和其他初始文件未被篡改、目标源码确实改动。脚本在 Agent 退出后写入独立目录，不作为任务输入；由于题库本身在评测器仓库中，这不是防恶意 Agent 的秘密测试隔离系统。
 
-Pass@1 = 每题首次尝试的独立验收成功率；另记录各轮实际 solved 数、平均运行时间、Token（缺失记 N/A）、Token 覆盖率、工具调用次数和失败分类。ForgeX 的 completed 但独立验收失败计 falseCompleted；Codex turn.completed 只代表结束，不等同于声明成功，因此单列 finishedUnsolved。两个客户端的 token 统计口径和工具计数口径并不完全一致，报告也不将 token 换算成订阅额度。报告不保存原始模型响应、命令输出、源码差异或凭证。
+Pass@1 = 每题首次尝试的独立验收成功率；solvedNonCompleted 统计独立验收成功但 ForgeX 未报告 completed 的次数（不必然是误报，可能是预算耗尽）；budgetOverruns 统计已记录用量超过任务 Token 阈值的次数；budgetExceeded 仅在步骤明确记录预算异常时为 true。另记录各轮实际 solved 数、平均运行时间、Token（缺失记 N/A）、Token 覆盖率、工具调用次数和失败分类。ForgeX 的 completed 但独立验收失败计 falseCompleted；Codex turn.completed 只代表结束，不等同于声明成功，因此单列 finishedUnsolved。两个客户端的 token 统计口径和工具计数口径并不完全一致，报告也不将 token 换算成订阅额度。报告不保存原始模型响应、命令输出、源码差异或凭证。
 
 ## 安全与限制
 

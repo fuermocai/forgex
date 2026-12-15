@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseCodex, loadApiModel, apiChildEnv } from './adapters.mjs';
+import { parseCodex, loadApiModel, apiChildEnv, forgeDiagnostics } from './adapters.mjs';
 import { localEnv, runProcess, processFailure } from './process.mjs';
 import { runCase } from './runner.mjs';
 import { summarize, writeReport } from './report.mjs';
@@ -39,6 +39,16 @@ test('API key config is explicit, isolated and never serialized into model confi
   assert.throws(()=>loadApiModel({model:'fixture',baseUrl:'https://user:secret@example.invalid/v1'},source),/without credentials/);
   assert.throws(()=>loadApiModel({model:'fixture',baseUrl:'http://example.invalid/v1'},source),/HTTPS/);
   assert.throws(()=>loadApiModel({model:'fixture',protocol:'openai-responses'},source),/Unsupported/);
+});
+test('failed task diagnostics distinguish observed budget overrun and explicit budget failure',()=>{
+  const run={run_id:'r',status:'failed',metrics_source:'recorded',total_tokens:58428,model_calls:8,final_message:'failed'};
+  const db={steps:[{run_id:'r',step_id:'step_003',final_status:'failed',failure_reason:'AgentLoop error (BUDGET_EXCEEDED)',verification_passed:0}],gates:[]};
+  const d=forgeDiagnostics(db,run,null,'fake-key',50000);
+  assert.equal(d.budgetOverrunTokens,8428);assert.equal(d.budgetExceeded,true);assert.equal(d.gateVerdict,null);assert.equal(d.modelCalls,8);
+  assert.equal(forgeDiagnostics({steps:[]},run,null,null,50000).budgetExceeded,false);
+  assert.equal(forgeDiagnostics(db,{...run,metrics_source:'unknown'},null,null,50000).budgetOverrunTokens,null);
+  const s=summarize([{agent:'forgex',repeat:1,solved:true,status:'failed',budgetOverrunTokens:8428}],['forgex'])[0];
+  assert.equal(s.solvedNonCompleted,1);assert.equal(s.agentCompleted,0);assert.equal(s.budgetOverruns,1);
 });
 test('process runner observes actual exits and timeout',async()=>{
   const r=await runProcess(process.execPath,['-e','process.stdout.write("ok")'],{timeoutMs:10000});

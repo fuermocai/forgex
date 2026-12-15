@@ -302,7 +302,7 @@ export class StepExecutor {
         ...(tokenUsage !== undefined ? { tokenUsage } : {}),
         verificationPassed: success && hasVerifiedToolEvidence,
         summary: result.text,
-        ...(success ? {} : { failureReason: hasUnknownOutcome ? '工具副作用结果未知，需核对后再继续' : `AgentLoop 终止原因: ${result.reason}` }),
+        ...(success ? {} : { failureReason: hasUnknownOutcome ? '工具副作用结果未知，需核对后再继续' : `AgentLoop 终止原因: ${result.reason}${result.error?.code === 'BUDGET_EXCEEDED' ? ' (BUDGET_EXCEEDED)' : ''}` }),
         retryable:
           result.reason === 'error' &&
           result.error?.retryable === true &&

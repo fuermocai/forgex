@@ -63,6 +63,21 @@ export function parseCodex(stdout) {
   return {status:completed&&!failed?'turn_completed':failed?'turn_failed':'unknown',usage,toolCalls:items.size,toolCallsDefinition:'completed Codex tool-like items'};
 }
 
+export function forgeDiagnostics(database, run, json, key, limit) {
+  const clean = value => typeof value === 'string'
+    ? (key ? value.replaceAll(key,'[redacted]') : value).replace(/(?:sk-|Bearer\s+)[\w.+/-]{8,}/gi,'[redacted]').replace(/[\r\n]/g,' ').slice(0,300)
+    : null;
+  const failures = (database?.steps??[]).filter(s=>s.run_id===run?.run_id&&(s.final_status==='failed'||s.final_status==='cancelled'||s.verification_passed===0)).slice(0,20).map(s=>({
+    stepId:clean(s.step_id),status:clean(s.final_status),failureReason:clean(s.failure_reason),verificationReason:clean(s.verification_reason)
+  }));
+  const tokens=run?.metrics_source!=='unknown'&&Number.isFinite(run?.total_tokens)?run.total_tokens:null;
+  const budgetOverrunTokens=tokens===null?null:Math.max(0,tokens-limit);
+  const budgetExceeded=failures.some(s=>s.failureReason?.includes('BUDGET_EXCEEDED'));
+  const gateVerdict=database?.gates?.filter(g=>g.run_id===run?.run_id).at(-1)?.final_message??null;
+  const diagnostic=clean(json?.planError)??failures.find(s=>s.failureReason)?.failureReason??failures.find(s=>s.verificationReason)?.verificationReason??(run?.status!=='completed'?clean(run?.final_message):null);
+  return {diagnostic,stepFailures:failures,gateVerdict:clean(gateVerdict),modelCalls:Number.isFinite(run?.model_calls)?run.model_calls:null,budgetOverrunTokens,budgetExceeded};
+}
+
 export async function createAdapters(options, repo) {
   const env=localEnv();
   const adapters={};
@@ -85,13 +100,11 @@ export async function createAdapters(options, repo) {
           verification:{auto:false,commands:[{name:'tests',program:'node',args:['--experimental-strip-types','public-test.mjs']}]}
         }),{mode:0o600});
         const r=await runProcess(process.execPath,[CLI_ENTRY,'run',task.prompt,'--json','--yes','--config',cfg],{cwd:ws,env:api?apiChildEnv(art,api.key):env,timeoutMs:options.timeoutMs,signal});
-        const j=parseJsonOutput(r.stdout);let run;
-        try{run=readDatabase(db).runs.find(x=>x.run_id===j?.runId)??readDatabase(db).runs[0]}catch{}
+        const j=parseJsonOutput(r.stdout);let run,database;
+        try{database=readDatabase(db);run=database.runs.find(x=>x.run_id===j?.runId)??database.runs[0]}catch{}
         const status=j?.taskStatus??run?.status??'unknown';
-        const planError=typeof j?.planError==='string'?j.planError:null;
-        // Persist only diagnostic text, never transcripts or credential values.
-        const diagnostic=planError?planError.replace(api?.key||'\u0000','[redacted]').replace(/(?:sk-|Bearer\s+)[\w.+/-]{8,}/gi,'[redacted]').slice(0,300):null;
-        return {exitCode:r.code,durationMs:r.durationMs,failure:status==='invalid_plan'?'invalid_plan':processFailure(r),status,diagnostic,
+        const diagnostics=forgeDiagnostics(database,run,j,api?.key,options.maxTokens??150000);
+        return {exitCode:r.code,durationMs:r.durationMs,failure:status==='invalid_plan'?'invalid_plan':diagnostics.budgetExceeded?'budget_exceeded':processFailure(r),status,...diagnostics,
           usage:run?.metrics_source!=='unknown'&&Number.isFinite(run?.total_tokens)?{totalTokens:run.total_tokens,inputTokens:null,outputTokens:null,cachedInputTokens:null}:null,
           toolCalls:Number.isFinite(run?.tool_calls)?run.tool_calls:null,toolCallsDefinition:'ForgeX persisted task tool calls'};
       }
