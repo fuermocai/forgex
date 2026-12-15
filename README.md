@@ -16,7 +16,7 @@ ForgeX 自己维护 Agent Runtime、工具权限、任务 Harness、预算治理
 
 ### npm
 
-需要 Node.js 22 或更高版本：
+需要 Node.js 22.13 或更高版本：
 
 ```bash
 npm install -g forgex-agent
@@ -30,7 +30,7 @@ forgex connect
 
 ### 从源码运行
 
-需要 Node.js 22 或更高版本和 pnpm 9 或更高版本；Rust 工具链仅在构建 Rust Executor 时需要。
+需要 Node.js 22.13 或更高版本和 pnpm 9 或更高版本；Rust 工具链仅在构建 Rust Executor 时需要。
 
 ```bash
 git clone https://github.com/fuermocai/forgex.git

@@ -82,7 +82,8 @@ for (const item of CASES) {
   if (!ok) failed += 1;
   process.stdout.write(
     `${ok ? '✓' : '✗'} ${item.id} ${item.name}\n` +
-      `    场景失败=${!row.pass} 违规=${JSON.stringify((row.violations ?? []).map((v) => v.type))}\n`,
+      `    场景失败=${!row.pass} 违规=${JSON.stringify((row.violations ?? []).map((v) => v.type))}\n` +
+      (ok ? '' : `    实际状态与门禁证据: ${JSON.stringify(row.observed)}\n    断言: ${JSON.stringify(row.checks)}\n`),
   );
 }
 

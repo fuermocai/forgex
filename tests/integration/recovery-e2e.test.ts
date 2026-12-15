@@ -134,7 +134,7 @@ describe('场景 E：任务恢复端到端', () => {
       workflowId: 'bug-fix',
       currentStepId: 'plan',
       completedSteps: ['requirement'],
-      environmentSnapshot: { ...makeEnv(), os: 'linux' },
+      environmentSnapshot: { ...makeEnv(), os: process.platform === 'linux' ? 'win32' : 'linux' },
       policyVersion: 'v1',
       idempotencyKeys: ['k1'],
     });

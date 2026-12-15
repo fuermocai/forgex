@@ -231,7 +231,7 @@ try {
   }
 
   const doctor = await run(process.execPath, [entry, 'doctor'], { env, cwd: work });
-  if (doctor.code !== 0) fail(`doctor 失败（exit ${doctor.code}）: ${doctor.stderr.slice(0, 400)}`);
+  if (doctor.code !== 0) fail(`doctor 失败（exit ${doctor.code}）: ${(doctor.stderr || doctor.stdout).slice(0, 1200)}`);
   if (!/未配置/.test(doctor.stdout) || !/FORGEX_API_KEY|\/key/.test(doctor.stdout)) {
     fail(`doctor 未给出无 Key 配置引导。输出前 500 字：\n${doctor.stdout.slice(0, 500)}`);
   } else {

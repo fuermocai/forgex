@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -95,7 +95,7 @@ describe('DesktopSshService remote Git reads', () => {
 
 describe('DesktopGitService after sharing the status parser', () => {
   it('still reads a real local repository status and tracked-file diff', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'forgex-desktop-git-'));
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'forgex-desktop-git-')));
     const git = (args: string[]) => execFileSync('git', args, { cwd: root, stdio: 'ignore' });
     try {
       git(['init', '--quiet', '-b', 'main']);

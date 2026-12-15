@@ -229,7 +229,10 @@ export async function doctorCommand(args: ParsedArgs, options: { cwd: string }):
     checks.push({ name: '工具注册', status: 'fail', detail: err instanceof Error ? err.message : String(err) });
   }
 
-  // 9. 系统诊断能力（真实调用）
+  // 9. 系统诊断能力（真实调用）；目前本机诊断仅支持 Linux / Windows。
+  if (process.platform !== 'linux' && process.platform !== 'win32') {
+    checks.push({ name: '系统诊断', status: 'warn', detail: `${process.platform} 暂不支持本机 DevOps 诊断；不影响基础编码功能` });
+  } else {
   try {
     const processes = await listProcesses();
     checks.push({ name: '进程诊断', status: 'ok', detail: `可读取 ${processes.length} 个进程` });
@@ -245,6 +248,8 @@ export async function doctorCommand(args: ParsedArgs, options: { cwd: string }):
     });
   } catch (err) {
     checks.push({ name: '内存诊断', status: 'fail', detail: err instanceof Error ? err.message : String(err) });
+  }
+
   }
 
   if (full && loaded) {

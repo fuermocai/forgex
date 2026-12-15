@@ -139,7 +139,7 @@ function detectGradle(cwd: string): Detection | undefined {
   if (!hasAny(cwd, ['build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts'])) return undefined;
   const wrapperName = isWin32() ? 'gradlew.cmd' : 'gradlew';
   const program = existsSync(join(cwd, wrapperName))
-    ? wrapperName
+    ? (isWin32() ? wrapperName : './gradlew')
     : isWin32() ? 'gradle.bat' : 'gradle';
   return { tests: { program, args: ['test'] } };
 }

@@ -9,7 +9,7 @@
  *   - 子模块 / sparse-checkout / 非默认 `core.worktree` 配置：未覆盖；
  *   - 网络文件系统下的 realpath 语义：未覆盖。
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { realpathSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -53,7 +53,7 @@ function git(cwd: string, args: string[]): string {
 }
 
 function tmp(prefix = 'forgex-wt-'): string {
-  const dir = mkdtempSync(join(tmpdir(), prefix));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
   dirs.push(dir);
   return dir;
 }

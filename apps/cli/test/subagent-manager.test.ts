@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createLogger, type AgentEvent, type ToolContext } from '@forgex/shared';
@@ -54,7 +54,7 @@ async function startFakeModel(responder: (index: number, prompt: string) => Prom
 }
 
 function git(args: string[]): void {
-  execFileSync('git.exe', args, { cwd: root, stdio: 'ignore' });
+  execFileSync(process.platform === 'win32' ? 'git.exe' : 'git', args, { cwd: root, stdio: 'ignore' });
 }
 
 function createManager(onEvent?: (event: AgentEvent) => void): SubagentManager {
@@ -92,7 +92,7 @@ function waitFor(predicate: () => boolean, timeoutMs = 8000): Promise<void> {
 }
 
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), 'forgex-worker-manager-'));
+  root = await realpath(await mkdtemp(join(tmpdir(), 'forgex-worker-manager-')));
   await mkdir(join(root, '.forgex'), { recursive: true });
   await writeFile(join(root, 'tracked.txt'), 'baseline\n', 'utf8');
   git(['init', '--quiet']);
@@ -191,7 +191,7 @@ describe('SubagentManager worker lifecycle', () => {
     await batch;
 
     expect(manager.getWorker('parent-one', worker.id).status).toBe('cancelled');
-    const worktrees = execFileSync('git.exe', ['worktree', 'list', '--porcelain'], { cwd: root, encoding: 'utf8' });
+    const worktrees = execFileSync(process.platform === 'win32' ? 'git.exe' : 'git', ['worktree', 'list', '--porcelain'], { cwd: root, encoding: 'utf8' });
     expect(worktrees.trim().split(/\r?\n/).filter((line) => line.startsWith('worktree '))).toHaveLength(1);
   });
 
@@ -207,7 +207,7 @@ describe('SubagentManager worker lifecycle', () => {
     await manager.close();
 
     expect(manager.getWorker('parent-one', worker.id).status).toBe('cancelled');
-    const worktrees = execFileSync('git.exe', ['worktree', 'list', '--porcelain'], { cwd: root, encoding: 'utf8' });
+    const worktrees = execFileSync(process.platform === 'win32' ? 'git.exe' : 'git', ['worktree', 'list', '--porcelain'], { cwd: root, encoding: 'utf8' });
     expect(worktrees.trim().split(/\r?\n/).filter((line) => line.startsWith('worktree '))).toHaveLength(1);
     await batch;
   });

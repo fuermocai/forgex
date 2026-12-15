@@ -16,7 +16,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createServer, type Server, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -147,7 +147,7 @@ let store: SessionStore;
 let fake: FakeModel | null = null;
 
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), 'forgex-core-'));
+  root = await realpath(await mkdtemp(join(tmpdir(), 'forgex-core-')));
   await writeFile(join(root, 'a.ts'), 'export const answer = 42;\n// 中文注释\n', 'utf8');
   settings = createDefaultPolicySettings({
     workspaceRoots: [root],

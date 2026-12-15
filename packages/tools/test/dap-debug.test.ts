@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { PolicySettings, ToolContext } from '@forgex/shared';
@@ -19,7 +19,7 @@ process.stdin.on('data',chunk=>{buffer=Buffer.concat([buffer,chunk]);for(;;){con
 `;
 
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), 'forgex-dap-'));
+  root = await realpath(await mkdtemp(join(tmpdir(), 'forgex-dap-')));
   await writeFile(join(root, 'sample.py'), 'print("hello")\n', 'utf8');
   settings = createDefaultPolicySettings({ workspaceRoots: [root], mode: 'standard' });
   manager = new DapSessionManager();

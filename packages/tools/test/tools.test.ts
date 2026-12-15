@@ -2,7 +2,7 @@
  * 工具层测试：使用真实文件系统与真实子进程，不使用 mock。
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { PolicySettings, ToolContext, ToolOutcome } from '@forgex/shared';
@@ -26,7 +26,7 @@ let root: string;
 let settings: PolicySettings;
 
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), 'forgex-tools-'));
+  root = await realpath(await mkdtemp(join(tmpdir(), 'forgex-tools-')));
   await mkdir(join(root, 'src'), { recursive: true });
   await mkdir(join(root, 'logs'), { recursive: true });
   await writeFile(join(root, 'src', 'a.ts'), 'export const answer = 42;\n// 中文注释\n', 'utf8');
@@ -383,7 +383,11 @@ describe('run_command', () => {
 });
 
 describe('inspect_memory', () => {
-  it('返回真实内存数据', async () => {
+  it.skipIf(process.platform === 'linux' || process.platform === 'win32')('未支持的平台返回工具错误', async () => {
+    const outcome = await createInspectMemoryTool().execute({}, makeCtx());
+    expect(outcome.ok).toBe(false);
+  });
+  it.skipIf(process.platform !== 'linux' && process.platform !== 'win32')('返回真实内存数据', async () => {
     const outcome = expectOk(await createInspectMemoryTool().execute({}, makeCtx()));
     expect((outcome.data as { totalBytes: number }).totalBytes).toBeGreaterThan(0);
   }, 20_000);
