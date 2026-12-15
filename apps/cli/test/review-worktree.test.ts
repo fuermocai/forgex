@@ -53,7 +53,7 @@ function git(cwd: string, args: string[]): string {
 }
 
 function tmp(prefix = 'forgex-wt-'): string {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
   dirs.push(dir);
   return dir;
 }

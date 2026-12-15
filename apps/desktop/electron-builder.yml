@@ -7,7 +7,8 @@ files:
   - package.json
 asar: true
 npmRebuild: false
-electronDist: node_modules/electron/dist
+# Let electron-builder fetch the pinned Electron version on clean CI runners.
+# A local electron/dist directory is not guaranteed with pnpm installations.
 win:
   target:
     - target: nsis
