@@ -1,0 +1,56 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { parseCodex } from './adapters.mjs';
+import { localEnv, runProcess, processFailure } from './process.mjs';
+import { runCase } from './runner.mjs';
+import { summarize, writeReport } from './report.mjs';
+
+test('Codex JSONL parser counts unique tool-like items and usage without transcript',()=>{
+  const events=[
+    {type:'thread.started',thread_id:'secret'},
+    {type:'item.completed',item:{id:'a',type:'command_execution',command:'private command'}},
+    {type:'item.completed',item:{id:'a',type:'command_execution'}},
+    {type:'item.completed',item:{id:'b',type:'agent_message',text:'private text'}},
+    {type:'turn.completed',usage:{input_tokens:100,cached_input_tokens:30,output_tokens:20}}
+  ];
+  const r=parseCodex(events.map(x=>JSON.stringify(x)).join('\n'));
+  assert.equal(r.status,'turn_completed');assert.equal(r.toolCalls,1);
+  assert.deepEqual(r.usage,{inputTokens:100,outputTokens:20,cachedInputTokens:30,totalTokens:120});
+  assert.ok(!JSON.stringify(r).includes('private'));assert.equal(parseCodex('not json').usage,null);
+  assert.equal(parseCodex('{"type":"turn.failed"}').status,'turn_failed');
+});
+test('environment does not inherit API keys, access tokens or arbitrary configuration',()=>{
+  const env=localEnv({PATH:'/bin',HOME:'/home/test',OPENAI_API_KEY:'fake',CODEX_API_KEY:'fake',FORGEX_API_KEY:'fake',GH_TOKEN:'fake',OTHER_SECRET:'fake'});
+  assert.deepEqual(env,{PATH:'/bin',HOME:'/home/test'});
+});
+test('process runner observes actual exits and timeout',async()=>{
+  const r=await runProcess(process.execPath,['-e','process.stdout.write("ok")'],{timeoutMs:10000});
+  assert.equal(r.code,0);assert.equal(r.stdout,'ok');assert.equal(processFailure(r),null);
+  const t=await runProcess(process.execPath,['-e','setInterval(()=>{},1000)'],{timeoutMs:250});
+  assert.equal(processFailure(t),'timeout');assert.equal(t.timedOut,true);
+});
+const task={id:'TEST01',name:'Synthetic acceptance test',target:'src.mjs',prompt:'test',hidden:'assert.equal(m.add(1,2),3); assert.equal(m.add(-2,1),-1);'};
+const files={'src.mjs':'export const add=(a,b)=>a-b;\n','package.json':'{"type":"module"}\n','public-test.mjs':'// public test placeholder\n'};
+const signal=new AbortController().signal;
+function adapter(action,status='completed'){return {async run(t,ws){action(ws);return {exitCode:0,durationMs:1,status,usage:null,toolCalls:0,failure:null};}}}
+test('grader verifies a real source edit with separate acceptance program',async()=>{
+  const row=await runCase(task,files,adapter(ws=>writeFileSync(join(ws,'src.mjs'),'export const add=(a,b)=>a+b;\n')),'forgex',1,signal);
+  assert.equal(row.solved,true);assert.equal(row.integrity,true);assert.equal(row.falseCompleted,false);
+});
+test('grader detects false completion and public test tampering',async()=>{
+  const failed=await runCase(task,files,adapter(()=>{}),'forgex',1,signal);
+  assert.equal(failed.solved,false);assert.equal(failed.falseCompleted,true);
+  const tampered=await runCase(task,files,adapter(ws=>{writeFileSync(join(ws,'src.mjs'),'export const add=(a,b)=>a+b;\n');writeFileSync(join(ws,'public-test.mjs'),'// changed');}),'forgex',1,signal);
+  assert.equal(tampered.integrity,false);assert.equal(tampered.solved,false);assert.equal(tampered.failure,'fixture_tampering');
+});
+test('report separates missing token data, first attempts and failed completion',()=>{
+  const rows=[{agent:'forgex',caseId:'A',repeat:1,solved:true,durationMs:10,usage:{totalTokens:200},toolCalls:2},{agent:'forgex',caseId:'A',repeat:2,solved:false,durationMs:20,usage:null,falseCompleted:true}];
+  const [s]=summarize(rows,['forgex']);
+  assert.equal(s.passAt1,1);assert.equal(s.solved,1);assert.equal(s.meanTotalTokens,200);assert.equal(s.tokenCoverage,1);assert.equal(s.falseCompleted,1);
+  const dir=mkdtempSync(join(tmpdir(),'forgex-bench-report-test-'));
+  try{writeReport(dir,{dataset:'test',commit:'test',status:'running',plannedRuns:2,agents:{forgex:{model:'test'}}},rows,['forgex']);assert.equal(JSON.parse(readFileSync(join(dir,'report.json'),'utf8')).summary[0].passAt1,1);assert.match(readFileSync(join(dir,'report.md'),'utf8'),/100\.0%/);}
+  finally{rmSync(dir,{recursive:true,force:true});}
+});

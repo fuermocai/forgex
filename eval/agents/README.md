@@ -1,0 +1,54 @@
+# 本地 ForgeX / Codex Agent Benchmark
+
+## 先运行离线自检（不会调用模型）
+
+建议 Linux 或 WSL2，Node >=22.13、Git、pnpm 和 Codex CLI 已安装。使用完整 Git clone（数据集读取固定历史提交，不读取当前未提交文件）。
+
+~~~bash
+pnpm install --frozen-lockfile
+pnpm build
+pnpm eval:benchmark:selftest
+pnpm eval:benchmark --list
+pnpm eval:benchmark --dry-run
+~~~
+
+## 使用 ChatGPT 计划额度
+
+分别使用两个客户端各自的登录流程。不要把 Codex token 当作 API key；Runner 不读取、复制或上传 token。ForgeX 读取已有全局配置中的 ChatGPT 模型名称（如需自定义路径，传 --forgex-config），使用自己的授权 Provider；Codex 使用官方 CLI 登录状态。Runner 要求 ChatGPT 登录而不是 API key 模式。订阅用量有额度限制。
+
+~~~bash
+codex login
+codex login status
+node apps/cli/dist/main.js auth login
+node apps/cli/dist/main.js auth status
+
+# 先跑两题、每题每个 Agent 一次，共 4 次真实任务。
+pnpm eval:benchmark --live --only FX01,FX02
+
+# 六题，每题每个 Agent 一次，共 12 次真实任务。
+pnpm eval:benchmark --live
+
+# 只测 ForgeX，或显式设置两个客户端均可使用的同一个模型名称。
+pnpm eval:benchmark --live --agents forgex --only FX01
+pnpm eval:benchmark --live --only FX01 --model <双方均支持的模型名称>
+~~~
+
+默认顺序执行、每次最多 8 分钟；可通过 --timeout-minutes 1..20、--repeat 1..5、--concurrency 1..2 调整。concurrency=2 只允许同一题两个不同 Agent 并行，避免多个 ForgeX 进程并发刷新同一份登录凭据。--codex-model 可以单独指定 Codex 模型；未指定时使用 Codex 自己的配置，报告不会猜测实际模型。两个客户端的推理强度、缓存策略、工具和安全策略仍可能不同，结果是端到端产品对比，不是严格隔离模型变量的实验。
+
+报告位于 eval/results/agent-benchmark/<时间>/report.json 和 report.md（或 --out 指定目录）。每完成一题就写入，Ctrl+C 或检测到认证/额度问题时停止后续任务。部分结果仍可读取。退出码 0 代表全部独立验收通过，1 代表至少一个失败或提前停止，2 代表配置/数据集错误，130 代表 Ctrl+C。没有任何自动购买额度或重试限额的逻辑。
+
+## 数据集与判分
+
+首批 6 题来自 ForgeX 真实历史源码（固定提交 8d3e59bacbbd502dbf22aa93a6c4f285cbb11471），是小型真实源码切片任务，不是完整仓库、历史 PR 复现集或 SWE-bench 成绩。包括 UTF-8 截断、会话通知、EventBus、Windows 堆栈、CJK token 估算和 Unicode ellipsis。题目包含明确新需求或可复现问题，不宣称全部是已记录的生产事故。
+
+每个 Agent/题目/重复轮次从相同 Git blob 创建新的临时 Git 仓库，源码路径保留；公开测试与独立验收用例不同。先验证原始版本必须出现预期的断言失败，再启动 Agent。Agent 退出后，在单独子进程运行独立验收脚本，同时检查公开测试和其他初始文件未被篡改、目标源码确实改动。脚本在 Agent 退出后写入独立目录，不作为任务输入；由于题库本身在评测器仓库中，这不是防恶意 Agent 的秘密测试隔离系统。
+
+Pass@1 = 每题首次尝试的独立验收成功率；另记录各轮实际 solved 数、平均运行时间、Token（缺失记 N/A）、Token 覆盖率、工具调用次数和失败分类。ForgeX 的 completed 但独立验收失败计 falseCompleted；Codex turn.completed 只代表结束，不等同于声明成功，因此单列 finishedUnsolved。两个客户端的 token 统计口径和工具计数口径并不完全一致，报告也不将 token 换算成订阅额度。报告不保存原始模型响应、命令输出、源码差异或凭证。
+
+## 安全与限制
+
+- 仅评测可信源码和自有仓库，推荐在可丢弃 VM/低权限专用用户中运行；不要在生产服务器、带生产 SSH Key/云凭据的账号下运行。
+- ForgeX 使用 trusted 模式、工作区路径校验及无交互审批，**不保证 OS 级命令隔离**；Codex 使用 workspace-write。临时 Git 仓库不是安全沙箱。独立验收会执行修改后的源码；验收进程减少继承的环境变量并使用临时 HOME，但不是 OS 沙箱。
+- Windows 目前要求原生 codex.exe 在 PATH 中，npm .cmd shim 不在本版本支持范围内；优先使用 Linux/WSL。两个客户端必须在当前账号和平台支持 ChatGPT 计划授权，Runner 不绕过平台限制。
+- 初版只提供本地真实源码切片集，暂未提供全仓库 SWE-bench 适配、完整容器沙箱、自动恢复中断任务、严格同模型/同推理强度控制或实际账单数据。
+- 离线 CI 仅运行 selftest / dry-run，不调用真实模型；真实评测由维护者在本地显式运行。

@@ -241,19 +241,19 @@ function readLiveModel() {
       process.stderr.write('配置缺少 model.baseUrl 或 model.model\n');
       process.exit(2);
     }
-    const apiKey = model.apiKeyEnv ? process.env[model.apiKeyEnv] : model.apiKey;
+    const apiKey = model.protocol === 'openai-responses' ? undefined : model.apiKeyEnv ? process.env[model.apiKeyEnv] : model.apiKey;
     return {
       baseUrl: model.baseUrl,
       model: model.model,
-      ...(model.protocol === 'anthropic-messages' || model.protocol === 'openai-compatible'
+      ...(model.protocol === 'anthropic-messages' || model.protocol === 'openai-compatible' || model.protocol === 'openai-responses'
         ? { protocol: model.protocol }
         : {}),
       ...(apiKey ? { apiKey } : {}),
-      ...(model.apiKeyEnv ? { apiKeyEnv: model.apiKeyEnv } : {}),
+      ...(model.protocol !== 'openai-responses' && model.apiKeyEnv ? { apiKeyEnv: model.apiKeyEnv } : {}),
       ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
       ...(model.maxOutputTokens ? { maxOutputTokens: model.maxOutputTokens } : {}),
       ...(model.anthropicPromptCaching === true ? { anthropicPromptCaching: true } : {}),
-      ...(model.headers && typeof model.headers === 'object' ? { headers: model.headers } : {}),
+      ...(model.protocol !== 'openai-responses' && model.headers && typeof model.headers === 'object' ? { headers: model.headers } : {}),
     };
   }
   const baseUrl = process.env.FORGEX_BASE_URL;

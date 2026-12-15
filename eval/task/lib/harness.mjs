@@ -366,7 +366,7 @@ function writeConfig(art, baseUrl, scenario, liveModel) {
     ...(scenario.config ?? {}),
   };
   const model = liveModel
-    ? { ...liveModel, stream: false, maxRetries: 0, temperature: 0 }
+    ? { ...liveModel, stream: liveModel.protocol === 'openai-responses', maxRetries: 0, temperature: 0 }
     : {
         baseUrl,
         model: 'forgex-eval-fake',
