@@ -11,7 +11,7 @@ const verifyFast = ctx => {
   return [
     {name:'Fast path does not request LLM planning',pass:ctx.requests.length > 0 && ctx.requests.every(r=>r.kind==='agent'),actual:ctx.requests.map(r=>r.kind)},
     {name:'Fast path persists exactly one step',pass:ctx.db.steps.length===1,actual:ctx.db.steps.length},
-    {name:'Response usage reconciles with task metrics',pass:Array.isArray(run?.model_usage_trace) && run.model_usage_trace.length===run.model_calls && run.model_usage_trace.every(x=>x.phase==='agent') && run.model_usage_trace.reduce((s,x)=>s+x.totalTokens,0)===run.total_tokens}
+    {name:'Response usage reconciles with task metrics',pass:Array.isArray(run?.model_usage_trace) && run.model_usage_trace.length===run.model_calls && run.model_usage_trace.every(x=>x.phase==='agent' && Number.isFinite(x.requestContext?.estimatedInput) && Number.isFinite(x.requestContext?.admissionEstimate)) && run.model_usage_trace.reduce((s,x)=>s+x.totalTokens,0)===run.total_tokens}
   ];
 };
 export const fastScenarios = [

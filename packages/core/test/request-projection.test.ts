@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatMessage } from '@forgex/shared';
 import { projectCodingMessages, measureRequest, calibratePromptFactor } from '../src/context/request-projection.js';
+import { ContextManager } from '../src/context/context-manager.js';
 
 const read = (id: string, content: string, truncated = false): ChatMessage => ({
   role:'tool',name:'read_file',tool_call_id:id,
@@ -33,6 +34,19 @@ describe('model-only context projection',()=>{
     expect(data(projected[1]!).diffOmitted).toBe(true);
     expect(data(edit).diff).toHaveLength(4000);
     expect(measureRequest(projected,[],[error,edit]).projectedSavings).toBeGreaterThan(0);
+  });
+  it('checks projected input before destructively compacting original history',()=>{
+    const manager = new ContextManager({systemPrompt:'system',contextWindow:2048,maxOutputTokens:256,safetyMarginTokens:128});
+    const msg = read('a','small source');
+    const original=JSON.parse(msg.content!);
+    original.data.lineHashes=Array.from({length:400},(_,line)=>({line,hash:'123456789012'}));
+    msg.content=JSON.stringify(original);
+    manager.appendAll([{role:'user',content:'read'},msg]);
+    expect(manager.needsCompaction()).toBe(true);
+    const request={projectMessages:(messages: readonly ChatMessage[])=>projectCodingMessages(messages,false),estimateFactor:1.15};
+    expect(manager.needsCompaction(request)).toBe(false);
+    expect(manager.build(request).compressed).toBe(false);
+    expect(data(manager.raw[1]!).lineHashes).toHaveLength(400);
   });
   it('calibrates up against observed actual usage, not down',()=>{
     expect(calibratePromptFactor(1.15,100,180)).toBeCloseTo(1.98);

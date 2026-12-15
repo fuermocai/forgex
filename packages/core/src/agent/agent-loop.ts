@@ -222,6 +222,7 @@ export class AgentLoop {
     const compact = options.contextProfile === 'compact';
     const hashlineAvailable = toolSpecs.some(spec => spec.function.name === 'edit_file_hashline');
     let promptFactor = 1.15;
+    const projectMessages = compact ? (messages: readonly ChatMessage[]) => projectCodingMessages(messages, hashlineAvailable) : undefined;
 
     for (let iteration = 1; ; iteration += 1) {
       if (options.budgetLedger && !options.budgetLedger.recordIteration()) {
@@ -274,11 +275,12 @@ export class AgentLoop {
 
       // 2. 上下文接近预算：只走确定性压缩，不再为摘要额外调用模型。
       //    会话轮换由 Agent 在本轮正常结束后按 90% 阈值执行，不打断这里的工具调用。
-      if (!compactionAttempted && this.context.needsCompaction({ additionalMessages: contextMessages, tools: toolSpecs })) {
+      const contextRequest = { additionalMessages: contextMessages, tools: toolSpecs, ...(projectMessages ? { projectMessages, estimateFactor: promptFactor } : {}) };
+      if (!compactionAttempted && this.context.needsCompaction(contextRequest)) {
         compactionAttempted = true;
         const sourceMessages = this.context.raw.length;
         this.onDeterministicCompaction?.({
-          usageRatio: this.context.usageRatio({ additionalMessages: contextMessages, tools: toolSpecs }),
+          usageRatio: this.context.usageRatio(contextRequest),
           sourceMessages,
         });
         this.events.emit({
@@ -290,7 +292,7 @@ export class AgentLoop {
       }
 
       // 3. 构建上下文（必要时确定性兜底压缩）并做协议修复
-      const built = this.context.build({ additionalMessages: contextMessages, tools: toolSpecs });
+      const built = this.context.build(contextRequest);
       if (built.compressed) {
         this.events.emit({
           type: 'notice',
@@ -311,7 +313,7 @@ export class AgentLoop {
         this.context.replace(repaired.messages.filter((message) => message.role !== 'system'));
       }
       const originalMessages = insertContextMessages(repaired.messages, contextMessages);
-      const requestMessages = compact ? projectCodingMessages(originalMessages, hashlineAvailable) : originalMessages;
+      const requestMessages = projectMessages ? projectMessages(originalMessages) : originalMessages;
       const requestContext = measureRequest(requestMessages, toolSpecs, originalMessages);
 
       if (!built.withinBudget) {

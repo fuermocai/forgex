@@ -50,6 +50,7 @@ export function projectCodingMessages(messages: readonly ChatMessage[], hashline
     if (message.name === 'edit_file' && payload.truncated !== true && typeof data.diff === 'string' && data.diff.length > 1600) {
       const next = { ...data };
       const chars = Array.from(data.diff);
+      if (chars.length <= 1600) return message;
       delete next.diff;
       next.diffPreview = chars.slice(0, 800).join('') + '\n[model-only diff preview; middle omitted]\n' + chars.slice(-400).join('');
       next.diffOmitted = true;

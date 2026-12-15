@@ -67,7 +67,7 @@ API Key 模式默认只运行 ForgeX；不能与 Codex 混跑或回退至订阅�
 
 ## Context profile A/B
 
---execution fast --context-profile compact 显式开启模型请求层优化：去掉不可用 Hashline 工具的行哈希；相同路径、范围、内容和文件尺寸的完整重复读取只引用仍在本次请求中的前文；大 edit_file diff 使用带标记的预览。每次读取仍真实执行，原始结果、审计、验收证据不变。请求前估算按本轮供应商真实输入用量高水位校准；不保证账单硬上限。每次模型响应记录 requestContext 分项本地估算（system/user/assistant/toolResults/toolSchemas 等），不是供应商精确分项。standard 默认不变。数据集和测试完全相同。
+--execution fast --context-profile compact 显式开启模型请求层优化：去掉不可用 Hashline 工具的行哈希；相同路径、范围、内容和文件尺寸的完整重复读取只引用仍在本次请求中的前文；大 edit_file diff 使用带标记的预览。每次读取仍真实执行，原始结果、审计、验收证据不变。请求前估算按本轮供应商真实输入用量高水位校准；不保证账单硬上限。ContextManager 先按投影后的请求估算窗口用量，避免未精简的历史导致不必要的截断；实际输入用量的校准系数也参与窗口判断。每次模型响应记录 requestContext 分项本地估算（system/user/assistant/toolResults/toolSchemas 等），不是供应商精确分项。standard 默认不变。数据集和测试完全相同。
 
 ## 数据集与判分
 
