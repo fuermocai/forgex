@@ -70,6 +70,7 @@ export class BudgetLedger implements TaskBudgetController {
       maxToolCalls: Math.min(this.limits.maxToolCalls, limits.maxToolCalls ?? this.limits.maxToolCalls),
       maxIterations: Math.min(this.limits.maxIterations, limits.maxIterations ?? this.limits.maxIterations),
       maxConcurrentWorkers: Math.min(this.limits.maxConcurrentWorkers, limits.maxConcurrentWorkers ?? this.limits.maxConcurrentWorkers),
+      maxTotalWorkers: Math.min(this.limits.maxTotalWorkers, limits.maxTotalWorkers ?? this.limits.maxTotalWorkers),
     }, this.shared);
   }
 
@@ -93,6 +94,8 @@ export class BudgetLedger implements TaskBudgetController {
   tryAcquireWorker(): boolean {
     this.checkDuration();
     if (this.exceededReason || this.shared.activeWorkers >= this.shared.limits.maxConcurrentWorkers) return false;
+    // 累计名额与并发名额是两个维度：releaseWorker 只恢复并发，workersStarted 永不回退
+    if (this.shared.usage.workersStarted >= this.shared.limits.maxTotalWorkers) return false;
     this.shared.activeWorkers += 1;
     this.shared.usage.workersStarted += 1;
     this.changed();
@@ -101,7 +104,8 @@ export class BudgetLedger implements TaskBudgetController {
 
   async acquireWorker(signal?: AbortSignal): Promise<boolean> {
     if (this.tryAcquireWorker()) return true;
-    if (this.exceededReason || signal?.aborted) return false;
+    // 累计名额耗尽时必须立即失败：workersStarted 只增不减，入队等待永远不会成功
+    if (this.exceededReason || this.shared.usage.workersStarted >= this.shared.limits.maxTotalWorkers || signal?.aborted) return false;
     return new Promise<boolean>((resolve) => {
       const waiter = (): void => {
         signal?.removeEventListener('abort', abort);

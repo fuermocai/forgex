@@ -56,6 +56,8 @@ export interface ForgeXTaskBudgetLimits {
   maxToolCalls: number;
   maxIterations: number;
   maxConcurrentWorkers: number;
+  /** Cumulative cap on workers started over the whole task; releases only free concurrency slots. */
+  maxTotalWorkers: number;
 }
 
 /** Budget operations available to host tools that coordinate child work. */

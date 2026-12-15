@@ -126,6 +126,8 @@ const AgentSchema = z.object({
     maxToolCalls: z.number().int().min(1).default(500),
     maxIterations: z.number().int().min(1).default(120),
     maxConcurrentWorkers: z.number().int().min(1).max(32).default(4),
+    /** 任务生命周期内累计启动 Worker 总数上限（含重试）；防止一批跑完再无限开新批。 */
+    maxTotalWorkers: z.number().int().min(1).max(1024).default(64),
   }).nullable().default(null),
 });
 
@@ -262,7 +264,7 @@ export interface ResolvedConfig {
     remoteHosts: RemoteHostConfig[];
   };
   session: { dbPath: string };
-  agent: { maxIterations?: number; autoRepositoryContext: boolean; maxConcurrency: number; subagentMaxConcurrency: number; taskBudget: { maxDurationMs: number; maxTokens: number; maxToolCalls: number; maxIterations: number; maxConcurrentWorkers: number } | null };
+  agent: { maxIterations?: number; autoRepositoryContext: boolean; maxConcurrency: number; subagentMaxConcurrency: number; taskBudget: { maxDurationMs: number; maxTokens: number; maxToolCalls: number; maxIterations: number; maxConcurrentWorkers: number; maxTotalWorkers: number } | null };
   advisor: {
     enabled: boolean;
     modelId?: string;

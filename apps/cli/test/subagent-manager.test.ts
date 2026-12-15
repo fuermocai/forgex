@@ -129,6 +129,7 @@ describe('SubagentManager worker lifecycle', () => {
         maxToolCalls: 10,
         maxIterations: 10,
         maxConcurrentWorkers: 1,
+        maxTotalWorkers: 4,
       }),
     };
 

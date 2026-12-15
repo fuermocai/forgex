@@ -84,6 +84,7 @@ const UNLIMITED_TASK_BUDGET = {
   maxToolCalls: Number.MAX_SAFE_INTEGER,
   maxIterations: Number.MAX_SAFE_INTEGER,
   maxConcurrentWorkers: 32,
+  maxTotalWorkers: Number.MAX_SAFE_INTEGER,
 } as const;
 
 export interface RunCommandHost {
@@ -588,7 +589,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
     }
     const resetBudget = flagBool(args.flags, 'reset-budget');
     const taskBudgetLimits = budgetProfile === 'extended'
-      ? { maxDurationMs: 4 * 60 * 60 * 1000, maxTokens: 1_000_000, maxToolCalls: 2_000, maxIterations: 480, maxConcurrentWorkers: 6 }
+      ? { maxDurationMs: 4 * 60 * 60 * 1000, maxTokens: 1_000_000, maxToolCalls: 2_000, maxIterations: 480, maxConcurrentWorkers: 6, maxTotalWorkers: 96 }
       : loaded.config.agent.taskBudget ?? UNLIMITED_TASK_BUDGET;
     const priorBudget = store.loadBudgetSnapshot(runId!);
     if (priorBudget && resetBudget) throw new ForgeError('CONFIG_INVALID', '--reset-budget 仅用于没有预算快照的旧任务');

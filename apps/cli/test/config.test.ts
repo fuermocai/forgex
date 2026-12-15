@@ -46,7 +46,7 @@ describe('loadConfig', () => {
 
   it('loads explicit task budget limits from project config', async () => {
     await writeFile(join(dir, 'forgex.config.json'), JSON.stringify({
-      agent: { taskBudget: { maxDurationMs: 180_000, maxTokens: 8_000, maxToolCalls: 40, maxIterations: 20, maxConcurrentWorkers: 2 } },
+      agent: { taskBudget: { maxDurationMs: 180_000, maxTokens: 8_000, maxToolCalls: 40, maxIterations: 20, maxConcurrentWorkers: 2, maxTotalWorkers: 16 } },
     }), 'utf8');
 
     const loaded = loadConfig({ cwd: dir, env: {}, skipGlobal: true, skipCredentials: true, logger: silent });
@@ -56,6 +56,7 @@ describe('loadConfig', () => {
       maxToolCalls: 40,
       maxIterations: 20,
       maxConcurrentWorkers: 2,
+      maxTotalWorkers: 16,
     });
   });
 

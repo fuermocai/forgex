@@ -96,7 +96,8 @@ forgex task resume <runId>
       "maxTokens": 250000,
       "maxToolCalls": 500,
       "maxIterations": 120,
-      "maxConcurrentWorkers": 4
+      "maxConcurrentWorkers": 4,
+      "maxTotalWorkers": 64
     }
   }
 }

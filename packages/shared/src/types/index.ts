@@ -148,6 +148,8 @@ export interface TaskBudgetLimits {
   maxToolCalls: number;
   maxIterations: number;
   maxConcurrentWorkers: number;
+  /** 任务生命周期内累计启动的 Worker 总数上限（释放只恢复并发名额，累计计数永不回退） */
+  maxTotalWorkers: number;
 }
 
 export interface TaskBudgetController {

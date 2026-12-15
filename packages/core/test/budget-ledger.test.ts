@@ -7,6 +7,7 @@ const limits: BudgetLimits = {
   maxToolCalls: 4,
   maxIterations: 4,
   maxConcurrentWorkers: 2,
+  maxTotalWorkers: 8,
 };
 
 describe('BudgetLedger', () => {
@@ -55,6 +56,38 @@ describe('BudgetLedger', () => {
     expect(ledger.tryAcquireWorker()).toBe(false);
     ledger.releaseWorker();
     expect(ledger.tryAcquireWorker()).toBe(true);
+  });
+
+  it('enforces a cumulative total worker cap that releases do not restore', () => {
+    const ledger = new BudgetLedger({ ...limits, maxConcurrentWorkers: 2, maxTotalWorkers: 2 });
+
+    expect(ledger.tryAcquireWorker()).toBe(true);
+    expect(ledger.tryAcquireWorker()).toBe(true);
+    expect(ledger.tryAcquireWorker()).toBe(false);
+    ledger.releaseWorker();
+    ledger.releaseWorker();
+    // releaseWorker 只恢复并发名额；累计计数永不回退，防止一批跑完再无限开新批
+    expect(ledger.tryAcquireWorker()).toBe(false);
+    expect(ledger.exceededReason).toBeUndefined();
+  });
+
+  it('fails acquireWorker immediately instead of waiting when the total cap is exhausted', async () => {
+    const ledger = new BudgetLedger({ ...limits, maxConcurrentWorkers: 2, maxTotalWorkers: 1 });
+
+    expect(ledger.tryAcquireWorker()).toBe(true);
+    // 并发名额尚有余但累计名额已耗尽：必须立即失败，不能挂起等待永不释放的名额
+    await expect(ledger.acquireWorker()).resolves.toBe(false);
+    ledger.releaseWorker();
+    expect(ledger.tryAcquireWorker()).toBe(false);
+  });
+
+  it('shares the cumulative total worker cap between parent and child scopes', async () => {
+    const ledger = new BudgetLedger({ ...limits, maxConcurrentWorkers: 4, maxTotalWorkers: 2 });
+    const child = ledger.createChild();
+
+    expect(await child.acquireWorker()).toBe(true);
+    expect(ledger.tryAcquireWorker()).toBe(true);
+    expect(await child.acquireWorker()).toBe(false);
   });
 
   it('restores cumulative usage without resetting the budget', () => {
