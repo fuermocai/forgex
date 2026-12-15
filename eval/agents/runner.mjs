@@ -56,7 +56,8 @@ export async function runCase(task,files,adapter,agent,repeat,signal){
   let ws,art;
   try{
     ws=prepare(files);art=scratch('forgex-bench-art-');
-    const result=await adapter.run(task,ws,art,signal);
+    const taskWithContext={...task,prompt:task.prompt+'\n\nTarget source file: '+task.target+'\nRun the existing public regression test with: node --experimental-strip-types public-test.mjs\nDo not modify public-test.mjs or package.json.'};
+    const result=await adapter.run(taskWithContext,ws,art,signal);
     let integrity=true,changed=false;
     try{
       for(const [path,text] of Object.entries(files)){

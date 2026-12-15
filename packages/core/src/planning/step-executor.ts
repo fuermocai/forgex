@@ -249,13 +249,21 @@ export class StepExecutor {
     const extra = this.contextBuilder ? this.contextBuilder(plan, step) : '';
     const verificationPrompt = step.verification.type === 'file_content'
       ? `验收要求: ${step.verification.target} 的完整内容必须与下面给出的预期内容一致。完成后使用本步骤允许的文件工具确认最终内容；如果允许 read_file，必须从第 1 行完整读取到文件末尾。\n预期完整内容:\n${step.verification.expectedContent ?? ''}\n`
-      : '';
+      : step.verification.type === 'file_changed'
+        ? `验收要求: 本步骤必须通过允许的 edit_file 或 write_file 实际修改目标文件 ${step.verification.target ?? ''}；不能只描述改法。修改前确认原文，失败后先定位原因。\n`
+        : step.verification.type === 'file_exists'
+          ? `验收要求: 使用允许的 read_file 或 list_directory 提供目标文件 ${step.verification.target ?? ''} 存在的成功工具证据。\n`
+          : step.verification.type === 'command_exit_zero'
+            ? '验收要求: 本步骤最后一次 run_command 必须真实退出且退出码为 0、结果未截断，不要用后台启动代替完成。\n'
+            : step.verification.type === 'tool_return_ok' || step.verification.type === 'auto'
+              ? '验收要求: 本步骤最后一次工具调用必须成功且未截断，不能在工具失败后直接声称完成。若是只读工具失败，先纠正路径或参数；不要重复有未知副作用的操作。\n'
+              : '';
     const prompt =
       `${step.description}\n\n` +
       `目标: 执行上述步骤，完成后输出最终结果。\n` +
       `风险等级: ${step.risk_level}\n` +
       verificationPrompt +
-      (step.required_tools.length > 0 ? `需要工具: ${step.required_tools.join(', ')}\n` : '') +
+      (step.required_tools.length > 0 ? `本步骤仅允许工具: ${step.required_tools.join(', ')}\n` : '本步骤未授权任何工具。\n') +
       (retryHint ? `\n上一轮未通过验证：${retryHint}\n请先检查当前状态，再完成缺失部分。\n` : '') +
       (extra ? `\n附加上下文:\n${extra}\n` : '');
 

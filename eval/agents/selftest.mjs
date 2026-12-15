@@ -50,6 +50,18 @@ test('failed task diagnostics distinguish observed budget overrun and explicit b
   const s=summarize([{agent:'forgex',repeat:1,solved:true,status:'failed',budgetOverrunTokens:8428}],['forgex'])[0];
   assert.equal(s.solvedNonCompleted,1);assert.equal(s.agentCompleted,0);assert.equal(s.budgetOverruns,1);
 });
+test('execution trace preserves failed tool metadata without raw result bodies',()=>{
+  const db={steps:[{run_id:'r',step_id:'s2',final_status:'failed',verification_passed:0,verification_reason:'last tool failed'}],gates:[]};
+  const run={run_id:'r',status:'failed',metrics_source:'recorded',total_tokens:100};
+  const json={plan:{steps:[{step_id:'s2',required_tools:['read_file','edit_file'],verification:{type:'tool_return_ok'}}]},execution:{results:[{step_id:'s2',final_status:'failed',execution_result:{toolResults:[{toolName:'edit_file',ok:false,truncated:false,error:{code:'TOOL_FAILED',message:'oldText mismatch fake-secret',details:{path:'private.txt'}},data:{content:'private body'}}]}}]}};
+  const d=forgeDiagnostics(db,run,json,'fake-secret',50000);
+  assert.equal(d.stepTrace[0].requiredTools[1],'edit_file');
+  assert.equal(d.stepTrace[0].tools[0].errorCode,'TOOL_FAILED');
+  assert.match(d.diagnostic,/edit_file: TOOL_FAILED: oldText mismatch/);
+  assert.ok(!JSON.stringify(d).includes('fake-secret'));
+  assert.ok(!JSON.stringify(d).includes('private body'));
+  assert.ok(!JSON.stringify(d).includes('private.txt'));
+});
 test('process runner observes actual exits and timeout',async()=>{
   const r=await runProcess(process.execPath,['-e','process.stdout.write("ok")'],{timeoutMs:10000});
   assert.equal(r.code,0);assert.equal(r.stdout,'ok');assert.equal(processFailure(r),null);

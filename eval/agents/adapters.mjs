@@ -74,8 +74,36 @@ export function forgeDiagnostics(database, run, json, key, limit) {
   const budgetOverrunTokens=tokens===null?null:Math.max(0,tokens-limit);
   const budgetExceeded=failures.some(s=>s.failureReason?.includes('BUDGET_EXCEEDED'));
   const gateVerdict=database?.gates?.filter(g=>g.run_id===run?.run_id).at(-1)?.final_message??null;
-  const diagnostic=clean(json?.planError)??failures.find(s=>s.failureReason)?.failureReason??failures.find(s=>s.verificationReason)?.verificationReason??(run?.status!=='completed'?clean(run?.final_message):null);
-  return {diagnostic,stepFailures:failures,gateVerdict:clean(gateVerdict),modelCalls:Number.isFinite(run?.model_calls)?run.model_calls:null,budgetOverrunTokens,budgetExceeded};
+  // Read actual execution evidence before the disposable workspace is removed.
+  // Do not retain tool arguments, model text, source bodies or command output.
+  const planSteps=Array.isArray(json?.plan?.steps)?json.plan.steps:[];
+  const executionResults=Array.isArray(json?.execution?.results)?json.execution.results:[];
+  const stepTrace=executionResults.slice(0,30).map(step=>{
+    const planStep=planSteps.find(p=>p.step_id===step.step_id);
+    const tools=Array.isArray(step.execution_result?.toolResults)?step.execution_result.toolResults:[];
+    const projectTool=t=>({
+      name:clean(t.toolName),ok:t.ok===true,truncated:t.truncated===true,
+      executionState:clean(t.executionState),errorCode:clean(t.error?.code),errorMessage:clean(t.error?.message),
+      exitCode:Number.isInteger(t.data?.exitCode??t.data?.code)?(t.data.exitCode??t.data.code):null
+    });
+    return {
+      stepId:clean(step.step_id),status:clean(step.final_status),
+      verificationType:clean(planStep?.verification?.type??step.verification_result?.type),
+      requiredTools:Array.isArray(planStep?.required_tools)?planStep.required_tools.slice(0,20).map(clean):[],
+      verificationPassed:step.verification_result?.passed??null,
+      verificationReason:clean(step.verification_result?.reason),
+      tools:tools.slice(-20).map(projectTool),
+      toolResultCount:tools.length
+    };
+  });
+  const failedStep=stepTrace.find(s=>s.status==='failed');
+  const lastTool=failedStep?.tools.at(-1);
+  const lastToolDiagnostic=lastTool&&(!lastTool.ok||lastTool.truncated)
+    ? [lastTool.name,lastTool.errorCode,lastTool.errorMessage,lastTool.truncated?'truncated':null].filter(Boolean).join(': ')
+    : null;
+  const reason=clean(json?.planError)??failures.find(s=>s.failureReason)?.failureReason??failures.find(s=>s.verificationReason)?.verificationReason??(run?.status!=='completed'?clean(run?.final_message):null);
+  const diagnostic=[reason,lastToolDiagnostic].filter(Boolean).join(' | ')||null;
+  return {diagnostic,stepFailures:failures,stepTrace,gateVerdict:clean(gateVerdict),modelCalls:Number.isFinite(run?.model_calls)?run.model_calls:null,budgetOverrunTokens,budgetExceeded};
 }
 
 export async function createAdapters(options, repo) {

@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 
-export const DATASET_VERSION = 'forgex-source-v1';
+export const DATASET_VERSION = 'forgex-source-v2';
 export const BASE_COMMIT = '8d3e59bacbbd502dbf22aa93a6c4f285cbb11471';
 
 // Real, pinned ForgeX source slices. Public tests are deliberately weaker than

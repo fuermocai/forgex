@@ -38,7 +38,10 @@ const PLAN_PROMPT = `你是任务拆解器。根据下方用户请求，输出�
 - 验收本步骤创建或修改文件时必须用 file_changed；新建文件用 write_file，修改已有文件用 edit_file；file_exists 仅用于只要求文件已存在的步骤。
 - 需要验证文件内容时使用 file_content，并提供 target 与 expected_content（目标文件的完整预期内容）。
 - 每个 step 的 dependencies 必须引用前面已声明的 step_id，不能悬空。
-- 至少 2 个步骤；即使是简单修复也拆成读取现有代码、修改和验证。
+- 至少 2 个步骤。简单修复优先合并读取和修改，再执行验证，避免将同一文件重复拆成多轮探索。
+- required_tools 是本步骤唯一可调用的工具白名单，不是建议清单。修改已有文件时必须包含 read_file 与 edit_file；不假设此前步骤已经取得可直接使用的完整原文。
+- 对明确指定的路径使用 read_file，不需要先进行全仓库搜索。不要生成仅要求模型口头分析、却需要工具成功证据的步骤。
+- 若需要执行测试，使用用户明确提供的测试命令，不猜测其他构建工具。
 - file_changed / file_exists / file_content 必须提供 target（工作区相对路径）；不要省略 target。
 - 执行命令验证用 command_exit_zero，required_tools 包含 run_command。`;
 
