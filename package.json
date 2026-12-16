@@ -6,7 +6,7 @@
   "description": "ForgeX - TUI-first coding & DevOps agent runtime",
   "license": "MIT",
   "engines": {
-    "node": ">=22.0.0",
+    "node": ">=22.13.0",
     "pnpm": ">=9.0.0"
   },
   "packageManager": "pnpm@11.20.0",
@@ -32,6 +32,8 @@
     "eval:task:ci": "node --no-warnings eval/task/run.mjs --ci --out eval/results/task-eval-ci.json",
     "eval:task:selftest": "node --no-warnings eval/task/selftest.mjs",
     "eval:task:live": "node --no-warnings eval/task/live.mjs",
+    "eval:benchmark": "node --no-warnings eval/agents/benchmark.mjs",
+    "eval:benchmark:selftest": "node --test eval/agents/selftest.mjs",
     "cargo:build": "cargo build --release --manifest-path crates/executor/Cargo.toml",
     "cargo:test": "cargo test --manifest-path crates/executor/Cargo.toml"
   },

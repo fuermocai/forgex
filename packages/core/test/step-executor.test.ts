@@ -267,6 +267,23 @@ describe('StepExecutor 状态机合规性', () => {
 /* ==================================================================== */
 
 describe('StepExecutor P3 — allowedTools 强制约束', () => {
+  it('forwards plan verification ownership without granting model command access', async () => {
+    const mgr = new PlanManager();
+    const step = createStep({task_id:'t',description:'edit',required_tools:['read_file','edit_file'],risk_level:'modify',verification:{type:'file_changed',target:'src/a.ts'}});
+    const plan = mgr.createPlan({user_request:'test',steps:[step]});
+    mgr.updateStepStatus(plan.plan_id,step.step_id,'ready');
+    const observed: unknown[] = [];
+    const executor = new StepExecutor({
+      planManager: mgr,
+      deterministicVerification: (p,s) => p.plan_id === plan.plan_id && s.step_id === step.step_id,
+      agent: {run: async (_prompt, opts) => {
+        observed.push([opts?.runtimeOwnsVerification, opts?.allowedTools?.has('run_command'), opts?.stepReviewTarget]);
+        return okResult('done');
+      }},
+    });
+    await executor.executeStep(plan.plan_id, step.step_id);
+    expect(observed).toEqual([['plan',false,'src/a.ts']]);
+  });
   it('step.required_tools=["read_file"] → agent.run 收到 allowedTools Set 仅含 read_file', async () => {
     const mgr = new PlanManager();
     const step = createStep({
@@ -382,5 +399,22 @@ describe('StepExecutor P3 — allowedTools 强制约束', () => {
     expect([...receivedAllowedTools!]).toEqual(['read_file']);
     // ToolDispatcher 层会确保即使 agent 尝试调用 edit_file 也会被拒绝——
     // 这个拦截逻辑在 ToolDispatcher 的 execute() 函数里独立测试。
+  });
+});
+
+describe('incomplete source step redline',()=>{
+  it('does not upgrade a token admission stop into file_changed success even with confirmed edit',async()=>{
+    const mgr=new PlanManager();
+    const step=createStep({task_id:'t',description:'edit a.ts',required_tools:['edit_file'],verification:{type:'file_changed',target:'a.ts'}});
+    const plan=mgr.createPlan({user_request:'Fix a.ts',steps:[step]});
+    const executor=new StepExecutor({planManager:mgr,agent:{run:async()=>({
+      text:'',reason:'error',stopCause:'token_admission',iterations:2,toolCalls:1,
+      error:{code:'BUDGET_EXCEEDED',message:'admission'},
+      toolResults:[{toolName:'edit_file',result:{ok:true,summary:'changed',truncated:false,durationMs:1,bytes:1,auditId:'a',executionState:'completed',data:{path:'a.ts',changed:true,contentHash:'a'.repeat(64)}}}]
+    })}});
+    const result=await executor.executeStep(plan.plan_id,step.step_id);
+    expect(result.final_status).toBe('failed');
+    expect(result.execution_result).toMatchObject({success:false,terminationReason:'token_admission',safeStopForVerification:true});
+    expect(result.execution_result?.evidenceRecovered).not.toBe(true);
   });
 });

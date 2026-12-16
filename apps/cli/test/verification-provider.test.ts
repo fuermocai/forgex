@@ -144,9 +144,9 @@ describe('resolveVerificationStages', () => {
 
     const gradle = workspace({
       'build.gradle': 'plugins { id "java" }\n',
-      [win ? 'gradlew.cmd' : 'gradlew']: 'wrapper\n',
+      [win ? 'gradlew.bat' : 'gradlew']: 'wrapper\n',
     });
-    expect(resolveVerificationStages(gradle)[0]?.command).toBe(`${win ? 'gradlew.cmd' : './gradlew'} test`);
+    expect(resolveVerificationStages(gradle)[0]?.command).toBe(`${win ? join(gradle, 'gradlew.bat') : './gradlew'} test`);
   });
 
   it('Docker 与 Kubernetes 用配置校验命令填 build 阶段且不产生测试命令', () => {

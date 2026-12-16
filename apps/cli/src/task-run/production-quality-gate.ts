@@ -19,6 +19,7 @@
  *     gate-repair.ts 与 run.ts 的调用契约不受影响。
  */
 import type { ToolDispatcher } from '@forgex/core';
+import { redactText } from '@forgex/shared';
 import type { VerificationConfig } from '../config/verification.js';
 import type { ForgeRuntime } from '../runtime/create-runtime.js';
 import { resolveVerificationStages, type VerificationStage } from './verification-provider.js';
@@ -135,7 +136,7 @@ export class ProductionQualityGate {
     if (result.ok && result.data && typeof result.data === 'object' && !Array.isArray(result.data)) {
       const d = result.data as Record<string, unknown>;
       exitCode = typeof d.code === 'number' ? d.code : typeof d.exitCode === 'number' ? d.exitCode : null;
-      truncated = typeof d.truncated === 'boolean' ? d.truncated : Boolean(result.truncated);
+      truncated = Boolean(result.truncated) || d.truncated === true;
       if (exitCode !== 0) {
         failureSummary = pickFailureSummary(d);
       }
@@ -169,21 +170,18 @@ export class ProductionQualityGate {
  * 阶段的崩溃栈，关键错误在头部。PowerShell 会把子进程错误序列化成 CLIXML，
  * 这里丢弃 XML 行，避免摘要被序列化噪音占满。
  */
-function pickFailureSummary(data: Record<string, unknown>): string | undefined {
+export function pickFailureSummary(data: Record<string, unknown>): string | undefined {
   const text = (value: unknown): string => (typeof value === 'string' ? value : '');
   const stdout = text(data.stdout);
   const stderr = text(data.stderr);
-  const source = stdout.trim().length > 0
-    ? stdout
-    : stderr.trim().length > 0
-      ? stderr
-      : text(data.output);
-  const lines = source
-    .split(/\r?\n/)
-    .map((line) => line.trimEnd())
-    .filter((line) => line.trim().length > 0)
-    .filter((line) => !line.startsWith('<') && !line.startsWith('#< CLIXML'));
-  if (lines.length === 0) return undefined;
-  const picked = stdout.trim().length > 0 ? lines.slice(-8) : lines.slice(0, 8);
-  return picked.join('\n').slice(0, 500);
+  const clean=(source:string)=>source.split(/\r?\n/).map(line=>line.trimEnd())
+    .filter(line=>line.trim()&&!line.startsWith('<')&&!line.startsWith('#< CLIXML'));
+  const err=clean(stderr), out=clean(stdout);
+  const parts:string[]=[];
+  // Assertion values and exception type are often on stderr even when stdout
+  // contains test progress. Keep both channels, with a bounded redacted summary.
+  if(err.length)parts.push('stderr:\n'+err.slice(0,12).join('\n').slice(0,1200));
+  if(out.length)parts.push('stdout:\n'+out.slice(-10).join('\n').slice(-1000));
+  if(!parts.length){const fallback=clean(text(data.output));if(fallback.length)parts.push(fallback.slice(-10).join('\n').slice(-1000));}
+  return parts.length ? redactText(parts.join('\n')).slice(0,2400) : undefined;
 }

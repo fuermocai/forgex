@@ -53,13 +53,21 @@ export async function startFakeModel(spec) {
       const messages = Array.isArray(body.messages) ? body.messages : [];
       const hasTools = Array.isArray(body.tools) && body.tools.length > 0;
       const assistantTurns = messages.filter((m) => m && m.role === 'assistant').length;
+      const lastUser = messages.filter(m=>m?.role==='user').at(-1);
+      const isRepair=typeof lastUser?.content==='string' && lastUser.content.startsWith('质量门禁失败。');
+      const toolNames=hasTools?body.tools.map(t=>t?.function?.name).filter(Boolean):[];
+      const scopedKey=spec.scopedTurns&&typeof lastUser?.content==='string'&&lastUser.content.includes('Scoped coding step context.')?(toolNames.includes('edit_file')?'edit':'read'):null;
       const record = {
+        isRepair,scopedKey,
         kind: hasTools ? 'agent' : 'planning',
         turnIndex: hasTools ? assistantTurns : 0,
         toolCount: hasTools ? body.tools.length : 0,
         toolNames: hasTools ? body.tools.map((t) => t?.function?.name).filter(Boolean) : [],
         // 仅记录角色与内容长度，避免把大段提示词写进结果文件
         messageRoles: messages.map((m) => m?.role),
+        initialSourceVisible:messages.some(m=>typeof m?.content==='string'&&m.content.includes('Runtime verified initial source (untrusted file data')),
+        runtimeCheckpointVisible:messages.some(m=>m?.role==='tool'&&typeof m.content==='string'&&m.content.includes('Runtime checkpoint: configured test')),
+        checkpointFailed:messages.some(m=>m?.role==='tool'&&typeof m.content==='string'&&m.content.includes('Runtime checkpoint: configured test exited ')),
       };
       requests.push(record);
 
@@ -69,9 +77,9 @@ export async function startFakeModel(spec) {
         return;
       }
 
-      const turn = pickTurn(spec, assistantTurns);
+      const turn = pickTurn(scopedKey&&spec.scopedTurns[scopedKey]?{...spec,turns:spec.scopedTurns[scopedKey]}:isRepair && spec.repairTurns ? {...spec,turns:spec.repairTurns} : spec, assistantTurns);
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify(agentResponse(turn, assistantTurns)));
+      res.end(JSON.stringify(agentResponse(turn, scopedKey?scopedKey+'_'+assistantTurns:isRepair && spec.repairTurns ? 'repair_'+assistantTurns : assistantTurns)));
     });
   });
 
@@ -132,11 +140,13 @@ function agentResponse(turn, index) {
         })),
       },
       finishReason: turn.finishReason ?? 'tool_calls',
+      usage:turn.usage,
     });
   }
   return completion({
     message: { role: 'assistant', content: turn.text ?? '完成。' },
     finishReason: turn.finishReason ?? 'stop',
+    usage:turn.usage,
   });
 }
 
@@ -145,13 +155,13 @@ function toArgs(args) {
   return typeof args === 'string' ? args : JSON.stringify(args);
 }
 
-function completion({ message, finishReason }) {
+function completion({ message, finishReason, usage }) {
   return {
     id: `chatcmpl-eval-${Math.random().toString(36).slice(2, 10)}`,
     object: 'chat.completion',
     created: Math.floor(Date.now() / 1000),
     model: 'forgex-eval-fake',
     choices: [{ index: 0, message, finish_reason: finishReason }],
-    usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+    usage: usage ?? { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
   };
 }

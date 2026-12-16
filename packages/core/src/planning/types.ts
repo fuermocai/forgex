@@ -127,6 +127,16 @@ export interface StepVerification {
 
 /** 步骤执行结果（StepExecutor 填充，可 JSON 序列化） */
 export interface ExecutionResult {
+  /** The step execution mechanism, not a claim of successful verification. */
+  executionMode?: 'agent' | 'deterministic';
+  isolatedHistory?: boolean;
+  stepAdmissionReserve?:number;
+  initialSourceRequested?:boolean;
+  initialSourceUsed?:boolean;
+  runtimeCheckpointEnabled?:boolean;
+  /** Preserve the loop termination separately from the step's verified outcome. */
+  terminationReason?: 'token_admission';
+  evidenceRecovered?: boolean;
   /** 执行是否成功（不一定等于 status=completed——允许完成但验证失败） */
   success: boolean;
   /** 工具调用次数 */
@@ -152,6 +162,8 @@ export interface ExecutionResult {
     data?: JsonValue;
     error?: { code: string; message: string; details?: JsonValue; outcomeUnknown?: boolean };
   }>;
+  /** A bounded local coding stop with observed safe edits; not step completion. */
+  safeStopForVerification?: boolean;
   /** 只有明确可重试的瞬时失败才应自动重放整个步骤 */
   retryable?: boolean;
   /** Agent 被用户取消时，步骤应进入 cancelled，而不是 failed */

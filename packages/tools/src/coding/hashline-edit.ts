@@ -7,10 +7,11 @@ import { atomicWriteText, readWholeText, toWorkspaceRelative } from './fs-utils.
 
 const inputSchema = z.object({
   path: z.string().min(1),
-  line: z.number().int().min(1),
-  lineHash: z.string().regex(/^[a-f0-9]{12}$/),
-  newText: z.string().refine((value) => !/[\r\n]/.test(value), 'newText must contain exactly one line'),
-});
+  line: z.number().int().min(1).describe('First line, 1-based'),
+  lineHash: z.string().regex(/^[a-f0-9]{12}$/).describe('Exact hash of first line from read_file'),
+  followingHashes: z.array(z.string().regex(/^[a-f0-9]{12}$/)).max(199).optional().describe('Hashes of each subsequent consecutive line to replace, in order. Omit for single line.'),
+  newText: z.string().describe('Replacement text without final newline; multiline requires followingHashes (empty array allowed for expanding one line)'),
+}).strict().refine(value => value.followingHashes !== undefined || !/[\r\n]/.test(value.newText), 'Multiline replacement requires followingHashes');
 
 type Input = z.infer<typeof inputSchema>;
 const MAX_EDIT_BYTES = 2 * 1024 * 1024;
@@ -18,7 +19,7 @@ const MAX_EDIT_BYTES = 2 * 1024 * 1024;
 export function createHashlineEditTool(): ToolDefinition<Input> {
   return {
     name: 'edit_file_hashline',
-    description: 'Replace one complete line using the line number and hash returned by read_file. Stale hashes are rejected before writing.',
+    description: 'Fallback when exact edit_file is difficult: replace one line or a contiguous range using fresh exact hashes from read_file. Supply line and lineHash, plus followingHashes for every subsequent line in the range. For multiline replacement provide followingHashes (empty array to expand one line). Stale anchors fail before writing; no fuzzy matching.',
     parameters: inputSchema as unknown as ToolDefinition<Input>['parameters'],
     riskLevel: 'write',
     timeoutMs: 15_000,
@@ -31,17 +32,36 @@ export function createHashlineEditTool(): ToolDefinition<Input> {
         const original = await readWholeText(absPath, MAX_EDIT_BYTES);
         const lines = splitLinesPreservingEndings(original);
         const index = input.line - 1;
-        const currentLine = lines[index]?.text;
-        if (currentLine === undefined || hashLine(currentLine) !== input.lineHash) {
-          return toolError('TOOL_FAILED', 'Hashline anchor is stale or does not match. Read the current line and retry.', {
-            details: { path: input.path, line: input.line },
+        const expected = [input.lineHash, ...(input.followingHashes ?? [])];
+        const end = index + expected.length;
+        const range = lines.slice(index,end);
+        if (range.length !== expected.length || range.some((line,i) => hashLine(line.text) !== expected[i])) {
+          return toolError('TOOL_FAILED', 'Hashline anchor is stale or does not match. Read the current range and retry.', {
+            details: {
+              path: toWorkspaceRelative(ctx.workspaceRoot, absPath), mismatch: 'stale_hashline',
+              line: input.line, offset: input.line, limit: expected.length,
+              suggestedRead: {offset: Math.min(input.line, Math.max(1,lines.length)), limit: expected.length},
+            },
           });
         }
-
-        const updatedLines = [...lines];
-        updatedLines[index] = { ...updatedLines[index]!, text: input.newText };
-        const updated = updatedLines.map((line) => line.text + line.ending).join('');
-        if (updated === original) return toolOk('Line is unchanged', { path: input.path, changed: false });
+        if (input.followingHashes === undefined && /[\r\n]/.test(input.newText)) {
+          return toolError('TOOL_INVALID_INPUT','Multiline replacement requires followingHashes');
+        }
+        // Preserve existing separators for unchanged line counts, and the final
+        // original separator for changed counts (including EOF without newline).
+        const replacement = input.newText.split(/\r\n|\n|\r/);
+        const separator = range.find(line=>line.ending)?.ending ?? lines.find(line=>line.ending)?.ending ?? '\n';
+        const lastEnding = range.at(-1)!.ending;
+        const updatedLines = replacement.map((text,i)=>({
+          text,
+          ending: i===replacement.length-1 ? lastEnding :
+            replacement.length===range.length ? range[i]!.ending : separator,
+        }));
+        const updated = [...lines.slice(0,index),...updatedLines,...lines.slice(end)].map(line=>line.text+line.ending).join('');
+        if (Buffer.byteLength(updated,'utf8') > MAX_EDIT_BYTES) return toolError('TOOL_FAILED','Edited file exceeds size limit');
+        // Reject an external change observed before the atomic write.
+        if (await readWholeText(absPath, MAX_EDIT_BYTES) !== original) return toolError('TOOL_FAILED','File changed during edit; read again');
+        if (updated === original) return toolOk('Range is unchanged', { path: toWorkspaceRelative(ctx.workspaceRoot,absPath), changed: false, contentHash: hashContent(original) });
 
         const rel = toWorkspaceRelative(ctx.workspaceRoot, absPath);
         const diff = createUnifiedDiff(original, updated, rel);
@@ -49,6 +69,7 @@ export function createHashlineEditTool(): ToolDefinition<Input> {
         return fileChangeOk(`Updated ${rel}`, {
           path: rel,
           line: input.line,
+          endLine: input.line+expected.length-1,
           changed: true,
           contentHash: hashContent(await readWholeText(absPath, MAX_EDIT_BYTES)),
           added: diff.stat.added,

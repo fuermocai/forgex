@@ -10,7 +10,7 @@
  *  - 审计脱敏与 sink 失败隔离。
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mkdir, mkdtemp, rm, symlink, writeFile, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile, readFile, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { ApprovalRequest, PolicySettings } from '@forgex/shared';
@@ -210,7 +210,7 @@ describe('WorkspaceGuard 文件边界', () => {
   let outside: string;
 
   beforeEach(async () => {
-    root = await mkdtemp(join(tmpdir(), 'forgex-ws-'));
+    root = await realpath(await mkdtemp(join(tmpdir(), 'forgex-ws-')));
     outside = await mkdtemp(join(tmpdir(), 'forgex-out-'));
     await mkdir(join(root, 'src'), { recursive: true });
     await mkdir(join(root, '.git'), { recursive: true });

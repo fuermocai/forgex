@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -13,7 +13,7 @@ let settings: PolicySettings;
 let store: WorkspaceEditPreviewStore;
 
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), 'forgex-workspace-edit-'));
+  root = await realpath(await mkdtemp(join(tmpdir(), 'forgex-workspace-edit-')));
   await writeFile(join(root, 'a.ts'), 'const a = "😀";\r\n', 'utf8');
   await writeFile(join(root, 'b.ts'), 'const b = 2;\n', 'utf8');
   settings = createDefaultPolicySettings({ workspaceRoots: [root], mode: 'standard' });

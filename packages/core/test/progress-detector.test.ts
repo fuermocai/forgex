@@ -164,6 +164,23 @@ describe('ProgressDetector', () => {
     expect(detector.observeResults(failure)?.dimension).toBe('repeated_error');
   });
 
+  it('novel confirmed ranges/versions reset cycles, repeated versions do not',()=>{
+    const detector=new ProgressDetector();
+    const evidence=(data:ToolResult['data']):ToolResult=>({...okResult(),executionState:'completed',data});
+    const read=(line:number,content:string)=>evidence({path:'a.ts',startLine:line,endLine:line,content});
+    expect(detector.observeFileEvidence('read_file',read(1,'one'))).toBe(true);
+    expect(detector.observeFileEvidence('read_file',read(2,'two'))).toBe(true);
+    expect(detector.observeFileEvidence('read_file',read(1,'one'))).toBe(false);
+    const edit=(hash:string)=>evidence({path:'a.ts',changed:true,contentHash:hash.repeat(64)});
+    for(const hash of ['a','b','c']){
+      expect(detector.observeCalls(callSample({signatures:['edit'],shapeSignatures:['edit']}))).toBeNull();
+      expect(detector.observeFileEvidence('edit_file',edit(hash))).toBe(true);
+    }
+    expect(detector.observeFileEvidence('edit_file',edit('a'))).toBe(false);
+    expect(detector.observeCalls(callSample({signatures:['edit'],shapeSignatures:['edit']}))).toBeNull();
+    expect(detector.observeCalls(callSample({signatures:['edit'],shapeSignatures:['edit']}))).toBeNull();
+    expect(detector.observeCalls(callSample({signatures:['edit'],shapeSignatures:['edit']}))?.dimension).toBe('exact_repeat');
+  });
   it('Token 与时间预算超限时在下一次检查返回停滞', () => {
     const detector = new ProgressDetector({ maxTokens: 10, maxDurationMs: 1000 }, 1000);
     expect(detector.checkBudget(1000)).toBeNull();

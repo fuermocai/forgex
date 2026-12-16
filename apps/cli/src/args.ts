@@ -15,6 +15,8 @@ const VALUE_FLAGS = new Set([
   'limit',
   'mode',
   'budget',
+  'execution',
+  'context-profile',
   'workspace',
   'model',
   'base-url',

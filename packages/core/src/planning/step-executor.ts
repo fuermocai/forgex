@@ -21,15 +21,27 @@
 import type { LoopResult } from '../agent/agent-loop.js';
 import type { JsonValue, RunMetrics } from '@forgex/shared';
 import type { PlanManager } from './plan-manager.js';
-import type { TaskBudgetController } from '@forgex/shared';
-import { verifyStep } from './task-verifier.js';
+import type { TaskBudgetController, CodingVerificationCommand } from '@forgex/shared';
+import { verifyStep, isSuccessfulToolEvidence } from './task-verifier.js';
+import { safeStopForVerification } from './safe-stop.js';
 import type { ExecutionResult, TaskPlan, TaskStep } from './types.js';
 
 export interface StepExecutorOptions {
   planManager: PlanManager;
   /** Agent 实例——用于执行单个步骤（可选，不传时 StepExecutor 只做状态推进测试用） */
-  agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: TaskBudgetController }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
+  agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: TaskBudgetController; contextProfile?: 'standard' | 'compact'; verificationCommands?: readonly CodingVerificationCommand[]; runtimeOwnsVerification?: boolean | 'plan'; stepReviewTarget?: string; isolateHistory?: boolean; projectSourceHistory?: boolean; initialSource?:{path:string;expectedHash:string}; runtimeCheckpoint?:CodingVerificationCommand & {target:string} }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
+  /** Optional deterministic execution, selected by the caller from trusted configuration. */
+  executeDeterministic?: (plan:TaskPlan,step:TaskStep)=>Promise<ExecutionResult|undefined>;
+  isolateHistory?: (plan:TaskPlan,step:TaskStep)=>boolean;
+  /** Model-only source history projection for a scoped local coding step. */
+  projectSourceHistory?: (plan:TaskPlan,step:TaskStep)=>boolean;
   budgetLedger?: TaskBudgetController;
+  deterministicVerification?: (plan: TaskPlan, step: TaskStep) => boolean;
+  stepAdmission?: (plan:TaskPlan,step:TaskStep)=>{ledger:TaskBudgetController;reserve:number}|undefined;
+  initialSource?: (plan:TaskPlan,step:TaskStep)=>{path:string;expectedHash:string}|undefined;
+  runtimeCheckpoint?: (plan:TaskPlan,step:TaskStep)=>(CodingVerificationCommand & {target:string})|undefined;
+  contextProfile?: 'standard' | 'compact';
+  verificationCommands?: readonly CodingVerificationCommand[];
   /** 最大重试次数上限（默认 2，每个 step 的 max_attempts 覆盖） */
   globalMaxAttempts?: number;
   /** 全局 AbortSignal（用户取消整个计划） */
@@ -57,8 +69,17 @@ export interface StepExecResult {
 }
 
 export class StepExecutor {
-  private readonly agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: TaskBudgetController }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
+  private readonly agent?: StepExecutorOptions['agent'];
+  private readonly executeDeterministic?: StepExecutorOptions['executeDeterministic'];
+  private readonly isolateHistory?: StepExecutorOptions['isolateHistory'];
+  private readonly projectSourceHistory?: StepExecutorOptions['projectSourceHistory'];
   private readonly budgetLedger?: TaskBudgetController;
+  private readonly deterministicVerification?: StepExecutorOptions['deterministicVerification'];
+  private readonly stepAdmission?:StepExecutorOptions['stepAdmission'];
+  private readonly initialSource?:StepExecutorOptions['initialSource'];
+  private readonly runtimeCheckpoint?:StepExecutorOptions['runtimeCheckpoint'];
+  private readonly contextProfile?: 'standard' | 'compact';
+  private readonly verificationCommands?: readonly CodingVerificationCommand[];
   private readonly planManager: PlanManager;
   private readonly globalMaxAttempts: number;
   private readonly signal?: AbortSignal;
@@ -67,7 +88,16 @@ export class StepExecutor {
 
   constructor(options: StepExecutorOptions) {
     this.agent = options.agent;
+    this.executeDeterministic=options.executeDeterministic;
+    this.isolateHistory=options.isolateHistory;
+    this.projectSourceHistory=options.projectSourceHistory;
     this.budgetLedger = options.budgetLedger;
+    this.deterministicVerification = options.deterministicVerification;
+    this.stepAdmission=options.stepAdmission;
+    this.initialSource=options.initialSource;
+    this.runtimeCheckpoint=options.runtimeCheckpoint;
+    this.contextProfile = options.contextProfile;
+    this.verificationCommands = options.verificationCommands;
     this.planManager = options.planManager;
     this.globalMaxAttempts = options.globalMaxAttempts ?? 2;
     this.signal = options.signal;
@@ -234,6 +264,15 @@ export class StepExecutor {
    */
   private async runAttempt(plan: TaskPlan, step: TaskStep, retryHint?: string): Promise<ExecutionResult> {
     const startedAt = Date.now();
+    // A deterministic step still runs inside the ordinary running/verify/checkpoint lifecycle.
+    if(this.executeDeterministic){
+      try {
+        const deterministic=await this.executeDeterministic(plan,step);
+        if(deterministic!==undefined)return deterministic;
+      }catch(err){
+        return {success:false,toolCallCount:0,durationMs:Date.now()-startedAt,verificationPassed:false,retryable:false,failureReason:err instanceof Error?err.message:String(err)};
+      }
+    }
     if (!this.agent) {
       return {
         success: false,
@@ -249,13 +288,21 @@ export class StepExecutor {
     const extra = this.contextBuilder ? this.contextBuilder(plan, step) : '';
     const verificationPrompt = step.verification.type === 'file_content'
       ? `验收要求: ${step.verification.target} 的完整内容必须与下面给出的预期内容一致。完成后使用本步骤允许的文件工具确认最终内容；如果允许 read_file，必须从第 1 行完整读取到文件末尾。\n预期完整内容:\n${step.verification.expectedContent ?? ''}\n`
-      : '';
+      : step.verification.type === 'file_changed'
+        ? `验收要求: 本步骤必须通过允许的 edit_file、edit_file_hashline 或 write_file 实际修改目标文件 ${step.verification.target ?? ''}；不能只描述改法。修改前确认原文；同一文件多处独立修改优先用 edit_file 的 edits 数组一次提交（不能与单处参数混用）。失败后先定位原因。\n`
+        : step.verification.type === 'file_exists'
+          ? `验收要求: 使用允许的 read_file 或 list_directory 提供目标文件 ${step.verification.target ?? ''} 存在的成功工具证据。\n`
+          : step.verification.type === 'command_exit_zero'
+            ? '验收要求: 本步骤最后一次 run_command 必须真实退出且退出码为 0、结果未截断，不要用后台启动代替完成。\n'
+            : step.verification.type === 'tool_return_ok' || step.verification.type === 'auto'
+              ? '验收要求: 本步骤最后一次工具调用必须成功；完整的请求分页读取允许文件还有后续内容，但实际输出截断不算成功。不能在工具失败后直接声称完成。若是只读工具失败，先纠正路径或参数；不要重复有未知副作用的操作。\n'
+              : '';
     const prompt =
       `${step.description}\n\n` +
       `目标: 执行上述步骤，完成后输出最终结果。\n` +
       `风险等级: ${step.risk_level}\n` +
       verificationPrompt +
-      (step.required_tools.length > 0 ? `需要工具: ${step.required_tools.join(', ')}\n` : '') +
+      (step.required_tools.length > 0 ? `本步骤仅允许工具: ${step.required_tools.join(', ')}\n` : '本步骤未授权任何工具。\n') +
       (retryHint ? `\n上一轮未通过验证：${retryHint}\n请先检查当前状态，再完成缺失部分。\n` : '') +
       (extra ? `\n附加上下文:\n${extra}\n` : '');
 
@@ -266,7 +313,29 @@ export class StepExecutor {
         ? new Set(step.required_tools)
         : new Set<string>();
 
-      const result = await this.agent.run(prompt, { signal: this.signal, allowedTools, ...(this.budgetLedger ? { budgetLedger: this.budgetLedger } : {}) });
+      // Keep full prompts for operational/noncoding steps. Compact remains scoped to local coding tools.
+      const codingTools = new Set(['read_file','list_directory','grep_search','edit_file','edit_file_hashline','write_file','git_status','git_diff','run_command']);
+      const profile = this.contextProfile === 'compact' && (!allowedTools.size || [...allowedTools].some(name=>!codingTools.has(name))) ? 'standard' : this.contextProfile;
+      const admission=this.stepAdmission?.(plan,step);
+      const stepBudget=admission?.ledger??this.budgetLedger;
+      const initialSource=this.initialSource?.(plan,step);
+      const runtimeCheckpoint=this.runtimeCheckpoint?.(plan,step);
+      const repair = plan.metadata?.execution_path === 'repair';
+      const boundPlan = !repair && this.deterministicVerification?.(plan,step);
+      const stepReviewTarget = boundPlan && step.risk_level === 'modify' && step.verification.type === 'file_changed'
+        ? step.verification.target : undefined;
+      const result = await this.agent.run(prompt, {
+        signal: this.signal, allowedTools,
+        ...(initialSource ? {initialSource} : {}),
+        ...(runtimeCheckpoint ? {runtimeCheckpoint} : {}),
+        ...(this.isolateHistory?.(plan,step) ? {isolateHistory:true} : {}),
+        ...(this.projectSourceHistory?.(plan,step) ? {projectSourceHistory:true} : {}),
+        ...(profile ? {contextProfile:profile} : {}),
+        ...(repair ? {runtimeOwnsVerification:true} : boundPlan ? {runtimeOwnsVerification:'plan'} : {}),
+        ...(stepReviewTarget ? {stepReviewTarget} : {}),
+        ...(this.verificationCommands ? {verificationCommands:this.verificationCommands} : {}),
+        ...(stepBudget ? {budgetLedger:stepBudget} : {}),
+      });
       const toolCalls = result.toolCalls;
       const durationMs = result.metrics?.totalMs ?? Date.now() - startedAt;
       const modelCallCount = result.metrics?.modelCalls;
@@ -291,31 +360,37 @@ export class StepExecutor {
       const success = result.reason === 'completed' && !hasUnknownOutcome;
       // Agent 正常结束只是模型轮次结束，不等于工作已完成。
       // auto 验证至少要求有工具执行证据，且没有失败或被截断的结果。
-      const finalToolResult = toolResults.at(-1)?.result;
-      const hasVerifiedToolEvidence = Boolean(finalToolResult?.ok && !finalToolResult.truncated && finalToolResult.executionState !== 'outcome_unknown');
+      const projectedTools = toolResults.map(({toolName,result:toolResult})=>({
+        toolName,ok:toolResult.ok,truncated:toolResult.truncated,
+        ...(toolResult.executionState ? {executionState:toolResult.executionState} : {}),
+        ...(toolResult.data!==undefined ? {data:projectVerificationData(toolName,toolResult.data)} : {}),
+        ...(toolResult.error ? {error:toolResult.error} : {}),
+      }));
+      const hasVerifiedToolEvidence = isSuccessfulToolEvidence(projectedTools.at(-1));
 
-      return {
+      const attempt:ExecutionResult = {
         success,
+        executionMode:'agent',
+        ...(admission?{stepAdmissionReserve:admission.reserve}:{}),
+        ...(initialSource?{initialSourceRequested:true,initialSourceUsed:toolResults.some(t=>t.sourceHandoffUsed===true)}:{}),
+        ...(runtimeCheckpoint?{runtimeCheckpointEnabled:true}:{}),
+        ...(result.stopCause==='token_admission'?{terminationReason:'token_admission'}:{}),
+        ...(this.isolateHistory?.(plan,step) ? {isolatedHistory:true} : {}),
         toolCallCount: toolCalls,
         durationMs,
         ...(modelCallCount !== undefined ? { modelCallCount } : {}),
         ...(tokenUsage !== undefined ? { tokenUsage } : {}),
         verificationPassed: success && hasVerifiedToolEvidence,
+        ...(!success && safeStopForVerification(result) ? { safeStopForVerification:true } : {}),
         summary: result.text,
-        ...(success ? {} : { failureReason: hasUnknownOutcome ? '工具副作用结果未知，需核对后再继续' : `AgentLoop 终止原因: ${result.reason}` }),
+        ...(success ? {} : { failureReason: hasUnknownOutcome ? '工具副作用结果未知，需核对后再继续' : `AgentLoop 终止原因: ${result.reason}${result.error?.code === 'BUDGET_EXCEEDED' ? ' (BUDGET_EXCEEDED)' : ''}` }),
         retryable:
           result.reason === 'error' &&
           result.error?.retryable === true &&
           (result.toolResults?.length ?? 0) === 0,
-        toolResults: toolResults.map(({ toolName, result: toolResult }) => ({
-          toolName,
-          ok: toolResult.ok,
-          truncated: toolResult.truncated,
-          ...(toolResult.executionState ? { executionState: toolResult.executionState } : {}),
-          ...(toolResult.data !== undefined ? { data: projectVerificationData(toolName, toolResult.data) } : {}),
-          ...(toolResult.error ? { error: toolResult.error } : {}),
-        })),
+        toolResults: projectedTools,
       };
+      return attempt;
     } catch (err) {
       return {
         success: false,
@@ -343,15 +418,21 @@ function projectVerificationData(toolName: string, raw: JsonValue): JsonValue {
         ? {
             path: data.path,
             ...(typeof data.contentHash === 'string' ? { contentHash: data.contentHash } : {}),
+            ...(typeof data.startLine==='number'?{startLine:data.startLine}:{}),
+            ...(typeof data.endLine==='number'?{endLine:data.endLine}:{}),
+            ...(typeof data.totalLines==='number'?{totalLines:data.totalLines}:{}),
+            requestedRangeComplete: data.requestedRangeComplete===true,
             contentComplete: data.truncated !== true && data.startLine === 1 && typeof data.totalLines === 'number' && data.endLine === data.totalLines,
           }
         : {};
     case 'edit_file':
+    case 'edit_file_hashline':
     case 'write_file':
       return typeof data.path === 'string'
         ? {
             path: data.path,
             changed: data.changed === true,
+            ...(toolName==='edit_file'&&data.batch===true&&typeof data.editCount==='number'&&Number.isInteger(data.editCount)&&data.editCount>=1&&data.editCount<=32?{batch:true,editCount:data.editCount}:{}),
             ...(typeof data.contentHash === 'string' ? { contentHash: data.contentHash } : {}),
             contentComplete: true,
           }

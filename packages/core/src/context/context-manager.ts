@@ -57,6 +57,10 @@ export interface BuildResult {
 export interface RequestContext {
   additionalMessages?: ReadonlyArray<ChatMessage>;
   tools?: ReadonlyArray<unknown>;
+  /** Pure request-only projection; original history and evidence stay intact. */
+  projectMessages?: (messages: ReadonlyArray<ChatMessage>) => ReadonlyArray<ChatMessage>;
+  /** Provider-calibrated input estimate multiplier, for opt-in contexts. */
+  estimateFactor?: number;
 }
 
 const DEFAULT_SAFETY_MARGIN = 512;
@@ -274,7 +278,7 @@ export class ContextManager {
   }
 
   needsCompaction(request: RequestContext = {}): boolean {
-    return this.estimatedTokens(request) > this.budgetTokens();
+    return this.estimatedTokens(request) > this.requestBudget(request);
   }
 
   /**
@@ -287,8 +291,14 @@ export class ContextManager {
     return Math.max(512, this.contextWindow - this.maxOutputTokens - this.safetyMargin);
   }
 
+  private requestBudget(request: RequestContext): number {
+    const factor = request.estimateFactor;
+    return factor !== undefined && Number.isFinite(factor) && factor >= 1 ? Math.floor(this.budgetTokens() / factor) : this.budgetTokens();
+  }
+
   estimatedTokens(request: RequestContext = {}): number {
-    const messageTokens = estimateMessagesTokens([this.systemMessage, ...this.history, ...(request.additionalMessages ?? [])]);
+    const messages = [this.systemMessage, ...this.history, ...(request.additionalMessages ?? [])];
+    const messageTokens = estimateMessagesTokens(request.projectMessages?.(messages) ?? messages);
     const toolTokens = request.tools && request.tools.length > 0 ? estimateTokens(JSON.stringify(request.tools)) : 0;
     return messageTokens + toolTokens;
   }
@@ -298,7 +308,7 @@ export class ContextManager {
    * 注意：本方法会就地压缩内部历史，避免上下文无限增长。
    */
   build(request: RequestContext = {}): BuildResult {
-    const budget = this.budgetTokens();
+    const budget = this.requestBudget(request);
     let working = this.history.map((message) => ({ ...message }));
     let compressed = false;
     let dropped = 0;
@@ -311,8 +321,11 @@ export class ContextManager {
       compressed = true;
     }
 
-    const total = (): number => estimateMessagesTokens([this.systemMessage, ...working, ...(request.additionalMessages ?? [])])
-      + (request.tools && request.tools.length > 0 ? estimateTokens(JSON.stringify(request.tools)) : 0);
+    const toolTokens = request.tools && request.tools.length > 0 ? estimateTokens(JSON.stringify(request.tools)) : 0;
+    const total = (): number => {
+      const messages = [this.systemMessage, ...working, ...(request.additionalMessages ?? [])];
+      return estimateMessagesTokens(request.projectMessages?.(messages) ?? messages) + toolTokens;
+    };
 
     // 记录压缩前的峰值占用：会话轮换用它判断是否达到 90% 阈值。
     this.peakTokens = Math.max(this.peakTokens, total());

@@ -220,6 +220,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
       max_tokens: request.maxOutputTokens ?? this.config.maxOutputTokens,
       stream,
     };
+    if (this.config.deepseekThinking === 'disabled') body.thinking = { type: 'disabled' };
     if (this.config.promptCacheKey) body.prompt_cache_key = this.config.promptCacheKey;
     if (request.tools && request.tools.length > 0) {
       body.tools = request.tools;

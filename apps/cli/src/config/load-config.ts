@@ -39,6 +39,7 @@ const ModelSchema = z.object({
   maxRetries: z.number().int().min(0).max(5).default(2),
   stream: z.boolean().default(true),
   headers: z.record(z.string()).optional(),
+  deepseekThinking: z.literal('disabled').optional(),
   promptCacheKey: z.string().trim().min(1).max(256).optional(),
   anthropicPromptCaching: z.boolean().optional(),
   name: z.string().optional(),
@@ -445,6 +446,7 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
 
   const model: ModelConfig = {
     protocol: value.model.protocol,
+    ...(value.model.deepseekThinking ? { deepseekThinking: value.model.deepseekThinking } : {}),
     baseUrl: normalizeBaseUrl(value.model.baseUrl),
     model: value.model.model,
     contextWindow: value.model.contextWindow,

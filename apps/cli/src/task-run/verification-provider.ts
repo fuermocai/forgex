@@ -16,7 +16,7 @@
  * 命令一律以 program + args 数组返回，由门禁走 ToolDispatcher（无 shell 拼接）。
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import type { VerificationConfig } from '../config/verification.js';
 
 export type VerificationStageName = 'tests' | 'typecheck' | 'build';
@@ -137,9 +137,11 @@ function detectMaven(cwd: string): Detection | undefined {
 
 function detectGradle(cwd: string): Detection | undefined {
   if (!hasAny(cwd, ['build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts'])) return undefined;
-  const wrapperName = isWin32() ? 'gradlew.cmd' : 'gradlew';
-  const program = existsSync(join(cwd, wrapperName))
-    ? wrapperName
+  const wrapperName = (isWin32() ? ['gradlew.bat', 'gradlew.cmd'] : ['gradlew'])
+    .find((name) => existsSync(join(cwd, name)));
+  // Windows shims need an absolute path: resolving a bare name via PATH can miss the project wrapper.
+  const program = wrapperName
+    ? (isWin32() ? resolve(cwd, wrapperName) : './gradlew')
     : isWin32() ? 'gradle.bat' : 'gradle';
   return { tests: { program, args: ['test'] } };
 }

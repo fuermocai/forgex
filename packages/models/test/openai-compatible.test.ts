@@ -112,6 +112,16 @@ describe('OpenAICompatibleProvider', () => {
     expect(requests[0]?.headers.authorization).toBe('Bearer sk-test-SECRETVALUE-1234567890');
   });
 
+  it('only sends explicit non-thinking mode when configured', async () => {
+    await listen((_req, _body, res) => {
+      sse(res, [{ choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] }, { choices: [], usage: { prompt_tokens: 10, completion_tokens: 1, total_tokens: 11 } }]);
+    });
+    await new OpenAICompatibleProvider({ config: config({ deepseekThinking: 'disabled' }) }).chat({ messages: [userMessage] });
+    await new OpenAICompatibleProvider({ config: config() }).chat({ messages: [userMessage] });
+    expect(requests[0]?.body.thinking).toEqual({ type: 'disabled' });
+    expect(requests[1]?.body.thinking).toBeUndefined();
+  });
+
   it('多个并行工具调用按 index 排序', async () => {
     await listen((_req, _body, res) => {
       sse(res, [

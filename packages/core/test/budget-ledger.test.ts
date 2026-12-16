@@ -32,6 +32,31 @@ describe('BudgetLedger', () => {
     expect(parent.recordTokens(20)).toBe(true);
   });
 
+  it('reports shared and local admission headroom without consuming it', () => {
+    const parent = new BudgetLedger(limits);
+    const child = parent.createChild({ maxTokens: 60 });
+    expect(child.remainingTokens()).toBe(60);
+    expect(parent.remainingTokens()).toBe(100);
+    expect(child.recordTokens(25)).toBe(true);
+    expect(child.remainingTokens()).toBe(35);
+    expect(parent.remainingTokens()).toBe(75);
+    expect(parent.recordTokens(50)).toBe(true);
+    expect(child.remainingTokens()).toBe(25);
+  });
+
+  it('reserves only admission headroom without dropping actual token usage',()=>{
+    const parent=new BudgetLedger(limits);
+    const first=parent.reserveAdmissionTokens(30);
+    expect(first.remainingTokens?.()).toBe(70);
+    expect(first.recordTokens(60)).toBe(true);
+    expect(first.remainingTokens?.()).toBe(10);
+    // Real provider usage can exceed the estimated admission reserve.
+    expect(first.recordTokens(15)).toBe(true);
+    expect(first.remainingTokens?.()).toBe(0);
+    expect(parent.remainingTokens()).toBe(25);
+    expect(parent.snapshot().tokensUsed).toBe(75);
+    expect(parent.recordTokens(20)).toBe(true);
+  });
   it('starts a child duration budget when the child is created', () => {
     const parent = new BudgetLedger(limits);
     const child = parent.createChild({ maxDurationMs: 0 });

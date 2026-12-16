@@ -58,6 +58,8 @@ export interface ModelConfig {
   stream: boolean;
   /** 额外请求头（企业网关常见需求） */
   headers?: Record<string, string>;
+  /** Explicit DeepSeek Chat Completions non-thinking mode; omitted for other providers. */
+  deepseekThinking?: 'disabled';
   /** Optional OpenAI-compatible prompt cache routing key; only sent when configured. */
   promptCacheKey?: string;
   /** Enable Anthropic's native ephemeral prompt caching for Messages API requests. */

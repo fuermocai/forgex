@@ -19,6 +19,9 @@ import { maskKey } from '../runtime/connect-core.js';
 
 type Status = 'ok' | 'warn' | 'fail';
 
+/** Optional local DevOps probes do not determine baseline coding readiness. */
+export function optionalDiagnosticStatus(full:boolean):Status { return full?'fail':'warn'; }
+
 interface Check {
   name: string;
   status: Status;
@@ -30,11 +33,12 @@ export async function doctorCommand(args: ParsedArgs, options: { cwd: string }):
   const full = flagBool(args.flags, 'full');
 
   // 1. Node 版本
-  const major = Number(process.versions.node.split('.')[0] ?? '0');
+  const [major = 0, minor = 0] = process.versions.node.split('.').map(Number);
+  const supportedNode = major > 22 || (major === 22 && minor >= 13);
   checks.push({
     name: 'Node.js',
-    status: major >= 22 ? 'ok' : 'fail',
-    detail: `${process.version}${major >= 22 ? '' : '（需要 >= 22）'}`,
+    status: supportedNode ? 'ok' : 'fail',
+    detail: `${process.version}${supportedNode ? '' : '（需要 >= 22.13）'}`,
   });
 
   // 2. 平台
@@ -229,12 +233,15 @@ export async function doctorCommand(args: ParsedArgs, options: { cwd: string }):
     checks.push({ name: '工具注册', status: 'fail', detail: err instanceof Error ? err.message : String(err) });
   }
 
-  // 9. 系统诊断能力（真实调用）
+  // 9. 系统诊断能力（真实调用）；目前本机诊断仅支持 Linux / Windows。
+  if (process.platform !== 'linux' && process.platform !== 'win32') {
+    checks.push({ name: '系统诊断', status: 'warn', detail: `${process.platform} 暂不支持本机 DevOps 诊断；不影响基础编码功能` });
+  } else {
   try {
     const processes = await listProcesses();
-    checks.push({ name: '进程诊断', status: 'ok', detail: `可读取 ${processes.length} 个进程` });
+    checks.push({ name: '进程诊断', status: processes.length>0?'ok':optionalDiagnosticStatus(full), detail: processes.length>0?`可读取 ${processes.length} 个进程`:'未返回进程，无法确认诊断能力' });
   } catch (err) {
-    checks.push({ name: '进程诊断', status: 'fail', detail: err instanceof Error ? err.message : String(err) });
+    checks.push({ name: '进程诊断', status: optionalDiagnosticStatus(full), detail: '本机进程诊断不可用：'+(err instanceof Error ? err.message : String(err)) });
   }
   try {
     const memory = await getMemory();
@@ -244,7 +251,9 @@ export async function doctorCommand(args: ParsedArgs, options: { cwd: string }):
       detail: `总量 ${formatBytes(memory.totalBytes)}，可用 ${formatBytes(memory.freeBytes)}`,
     });
   } catch (err) {
-    checks.push({ name: '内存诊断', status: 'fail', detail: err instanceof Error ? err.message : String(err) });
+    checks.push({ name: '内存诊断', status: optionalDiagnosticStatus(full), detail: '本机内存诊断不可用：'+(err instanceof Error ? err.message : String(err)) });
+  }
+
   }
 
   if (full && loaded) {

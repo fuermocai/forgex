@@ -49,7 +49,7 @@ import { ForgeError, JsonlEventStore, createLogger, type FileChangePreview, type
 import { watchTaskFileChanges } from '../ui/file-changes.js';
 import { createProvider } from '@forgex/models';
 import { RequirementTraceStore } from '@forgex/requirement-engine';
-import { BudgetLedger, PlanManager, StepExecutor, TaskPlanner, type CheckpointRecord, type PlanManagerOptions, type StepExecResult, type TaskPlan } from '@forgex/core';
+import { BudgetLedger, hasSafeLocalEditEvidence, safeStopForVerification, PlanManager, StepExecutor, TaskPlanner, type CheckpointRecord, type PlanManagerOptions, type StepExecResult, type TaskPlan } from '@forgex/core';
 import type { ApprovalHandler } from '@forgex/security';
 import { flagBool, flagString, type ParsedArgs } from '../args.js';
 import { loadConfig } from '../config/load-config.js';
@@ -57,6 +57,8 @@ import { modelSetupHint } from '../config/setup-hint.js';
 import { createRuntime, type CreateRuntimeOptions, type ForgeRuntime } from '../runtime/create-runtime.js';
 import { createChatGptAccessTokenProvider } from '../runtime/chatgpt-auth.js';
 import { TaskPlanGenerator, TaskPlanGeneratorError } from '../task-run/task-plan-generator.js';
+import { createFastStep, createRepairStep, REPAIR_TOOLS, resolveExecutionRoute } from '../task-run/execution-router.js';
+import { configuredTest, isScopedCodingPlan, isLocalCodingPlan, isLocalSourceStep, buildScopedStepContext, executeConfiguredTestStep, scopedAdmissionReserve, scopedInitialSource, canCheckpointSource } from '../task-run/plan-step-execution.js';
 import { getWorkflow } from '../task-run/workflow-catalog.js';
 import { deriveWorkflowPlan, preflightWorkflow, toRunnerDefinition } from '../task-run/workflow-plan.js';
 import { WorkflowNodeExecutor } from '../task-run/workflow-node-executor.js';
@@ -124,6 +126,16 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
   const useWorktree = flagBool(args.flags, 'worktree');
   const workflowId = flagString(args.flags, 'workflow');
   const useRequirements = flagBool(args.flags, 'requirements');
+  const requestedExecution = flagString(args.flags, 'execution');
+  const specialMode = Boolean(resumeRunId || planOnly || workflowId || useRequirements);
+  const configuredTests = loaded.config.verification.auto === false && loaded.config.verification.commands.some(c => c.name === 'tests');
+  const route = resolveExecutionRoute(requestedExecution, specialMode, prompt, configuredTests);
+  const executionPath = route.path;
+  const explicitPlanTest=executionPath==='plan'&&!specialMode?configuredTest(loaded.config.verification):undefined;
+  const requestedProfile = flagString(args.flags, 'context-profile') ?? 'standard';
+  if (requestedProfile !== 'standard' && requestedProfile !== 'compact') throw new ForgeError('CONFIG_INVALID', '--context-profile must be standard or compact');
+  const contextProfile = specialMode ? 'standard' : requestedProfile;
+  if (requestedExecution === 'auto') emitText(stderr,json,`Auto route: ${executionPath}, reason: ${route.reason}, context: ${contextProfile}\n`);
   const workflow = workflowId ? getWorkflow(workflowId) : undefined;
   if (workflowId && !workflow) {
     throw new ForgeError('CONFIG_INVALID', `没有找到工作流 ${workflowId}；运行 forgex workflows 查看可用项`);
@@ -175,6 +187,13 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
   const taskStartedAt = Date.now();
   let priorDurationMs = 0;
   let taskMetrics = { toolCalls: 0, modelCalls: 0, totalTokens: 0 };
+  // Numeric response telemetry only; not a transcript. Bounded and scoped to this invocation.
+  const modelUsageTrace: Array<{ phase: string; promptTokens: number; completionTokens: number; totalTokens: number; cachedPromptTokens?: number; cacheCreationPromptTokens?: number; durationMs: number; requestContext?: import('@forgex/shared').RequestTokenBreakdown }> = [];
+  const convergenceTrace: import('@forgex/shared').ConvergenceRecord[] = [];
+  let stopModelUsage: (() => void) | undefined;
+  const recordUsage = (phase: string, usage: Omit<(typeof modelUsageTrace)[number], 'phase'>): void => {
+    if (modelUsageTrace.length < 1000) modelUsageTrace.push({ phase, ...usage });
+  };
   let requirementReport: RequirementReport | undefined;
   let requirementTraceId: string | undefined;
   const updateRequirementTrace = (status: 'in-progress' | 'implemented' | 'abandoned'): void => {
@@ -346,6 +365,9 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
         },
       });
       emitText(stderr, json, `\n🧭 工作流 ${workflow.id}：${plan.steps.length} 个节点将按依赖顺序执行\n`);
+    } else if (executionPath === 'fast' || executionPath === 'repair') {
+      plan = planManager.createPlan({ user_request: prompt, steps: [executionPath==='repair'?createRepairStep(prompt):createFastStep(prompt)], metadata: { execution_path: executionPath, context_profile: contextProfile, generated_at: new Date().toISOString() } });
+      emitText(stderr, json, executionPath==='repair'?'Repair Path：源码修改 → 确定性测试 → 最多一次失败修复\n':'⚡ Fast Path：单步执行，保留工具策略和质量门禁\n');
     } else {
       emitText(stderr, json, '🔎 正在让模型拆解任务...\n');
       // [P1 加固] 用 provider 直连模型生成计划，完全绕开 AgentLoop 和 ToolDispatcher
@@ -357,13 +379,17 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
       }), planManager);
 
       try {
-        const { plan: generatedPlan, adjustments, modelCallCount, tokenUsage } = await generator.generate(prompt, {
+        const { plan: generatedPlan, adjustments } = await generator.generate(prompt, {
           signal: abort.signal,
+          ...(explicitPlanTest?{configuredTest:explicitPlanTest}:{}),
+          onResponse: ({ totalTokens, usage, durationMs }) => {
+            taskMetrics.modelCalls += 1;
+            taskMetrics.totalTokens += totalTokens;
+            recordUsage('planner', { ...usage, durationMs });
+          },
         });
         if (abort.signal.aborted) throw abort.signal.reason;
         plan = generatedPlan;
-        taskMetrics.modelCalls += modelCallCount;
-        taskMetrics.totalTokens += tokenUsage;
         if (!json && adjustments.length > 0) {
           emitText(stderr, false, `\n⚠️  已自动调整 ${adjustments.length} 个步骤的 risk_level（不信任模型的风险评估）\n`);
         }
@@ -383,8 +409,8 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
           });
           options.onRunCreated?.(runId);
           // 立即更新为 invalid_plan，不让它停在 planned
-          store.updateRun(runId, { status: 'invalid_plan', final_message: err.message });
-          emitResult({ runId, planError: err.message }, json, 'invalid_plan', 2);
+          store.updateRun(runId, { status: 'invalid_plan', final_message: err.message, exit_code: 2, duration_ms: Date.now() - taskStartedAt, model_calls: taskMetrics.modelCalls, total_tokens: taskMetrics.totalTokens, tool_calls: 0 });
+          emitResult({ runId, planError: err.message, planErrorCode: err.code }, json, 'invalid_plan', 2);
           return 2;
         }
         throw err;
@@ -546,6 +572,10 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
       ownsRuntime = true;
     }
     stopFileChanges = watchTaskFileChanges(runtime.agent.events, json, options.onFileChanges);
+    stopModelUsage = runtime.agent.events.on(event => {
+      if (event.type === 'convergence' && convergenceTrace.length < 100) convergenceTrace.push(event.record);
+      if (event.type === 'model:response' && event.usage && event.durationMs !== undefined) recordUsage('agent', { ...event.usage, durationMs: event.durationMs, ...(event.requestContext ? { requestContext: event.requestContext } : {}) });
+    });
     store.updateRun(runId, { session_id: runtime.agent.sessionId });
 
     // 工作流的第二次预检：工具是条件注册的，只有运行时建好才知道实际注册了哪些。
@@ -613,13 +643,56 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
       budgetLedger.recordIteration(taskMetrics.modelCalls);
     }
     persistBudget(budgetLedger.snapshot());
+    // Repair's first pass must leave room for one fresh feedback turn. This is
+    // an admission reservation on the same ledger, not a new token allowance.
+    const repairAdmissionReserve=executionPath==='repair' ? Math.min(30000,Math.floor(budgetLedger.remainingTokens()*0.3)) : 0;
+    if(repairAdmissionReserve)store.updateRun(runId!,{repair_admission_reserve:repairAdmissionReserve});
+    // Capture the initialized runtime before constructing deferred callbacks.
+    const stepRuntime=runtime;
+    const scopedPlan=explicitPlanTest!==undefined&&isScopedCodingPlan(plan,explicitPlanTest);
+    const repairRequested = executionPath === 'repair' || flagBool(args.flags, 'repair');
+    const terminalRepairSummary:GateRepairSummary={requested:repairRequested,eligible:false,attempted:false,first_verdict:'unverified',reason:'No eligible failed configured terminal test'};
+    const isolatedCodingPlan=explicitPlanTest!==undefined&&isLocalCodingPlan(plan.steps);
+    const tunedPlan=scopedPlan&&contextProfile==='compact'&&!specialMode;
+    if(isolatedCodingPlan)store.updateRun(runId!,{scoped_coding_plan:true});
+    if(executionPath==='plan'&&!specialMode)store.updateRun(runId!,{plan_compilation:plan.metadata.plan_compilation??null});
     const executor = new StepExecutor({
       planManager,
       agent: runtime.agent,
-      budgetLedger,
+      ...(isolatedCodingPlan?{
+        isolateHistory:(p,s)=>isLocalCodingPlan(p.steps)&&isLocalSourceStep(s),
+        projectSourceHistory:(p,s)=>isLocalCodingPlan(p.steps)&&isLocalSourceStep(s),
+      }:{}),
+      ...(tunedPlan&&explicitPlanTest?{
+        stepAdmission:(p,s)=>{const reserve=scopedAdmissionReserve(p,s,budgetLedger.remainingTokens());return {ledger:reserve?budgetLedger.reserveAdmissionTokens(reserve):budgetLedger,reserve};},
+        deterministicVerification: (p,s) => isScopedCodingPlan(p,explicitPlanTest) && isLocalSourceStep(s),
+        initialSource:scopedInitialSource,
+        runtimeCheckpoint:(p,s)=>canCheckpointSource(p,s,explicitPlanTest)?{program:explicitPlanTest.program,args:explicitPlanTest.args,target:s.verification.target!}:undefined,
+      }:{}),
+      ...(scopedPlan&&explicitPlanTest?{
+        executeDeterministic:(p,s)=>executeConfiguredTestStep(p,s,explicitPlanTest,{
+          dispatcher:stepRuntime.agent.dispatcher,budgetLedger,sessionId:stepRuntime.agent.sessionId,signal:abort.signal,
+          ...(repairRequested&&!specialMode?{repair:{summary:terminalRepairSummary,run:async(gate,target)=>{
+            const decision=assessGateRepair(gate,{enabled:true,aborted:abort.signal.aborted});
+            const originalStep=p.steps.find(x=>x.verification.type==='file_changed'&&x.verification.target===target);
+            const tools=new Set(['read_file',...(originalStep?.required_tools.filter(t=>t==='edit_file'||t==='edit_file_hashline')??[])]);
+            if(tools.size<2||!decision.eligible)return {ok:false,reason:'ineligible',toolCalls:0,modelCalls:0,tokens:0};
+            const repaired=await stepRuntime.agent.run(buildGateRepairPrompt(decision,{task:prompt,workspace:stepRuntime.settings.workspaceRoots[0]??options.cwd})+'\nOnly modify this approved source file: '+target,{
+              signal:abort.signal,budgetLedger,allowedTools:tools,allowedWritePaths:new Set([target]),contextProfile,isolateHistory:true,projectSourceHistory:true,runtimeOwnsVerification:true,
+            });
+            return {ok:repaired.reason==='completed'&&!abort.signal.aborted&&!budgetLedger.exceededReason&&hasSafeLocalEditEvidence(repaired),reason:repaired.reason,toolCalls:repaired.toolCalls,modelCalls:repaired.metrics?.modelCalls??0,tokens:repaired.metrics?.totalTokens??0};
+          }}}:{}),
+        }),
+      }:{}),
+      budgetLedger: repairAdmissionReserve ? budgetLedger.reserveAdmissionTokens(repairAdmissionReserve) : budgetLedger,
+      contextProfile,
+      ...(contextProfile === 'compact' ? { verificationCommands: loaded.config.verification.commands.filter(c=>c.name==='tests').map(c=>({program:c.program,args:c.args})) } : {}),
       signal: abort.signal,
       // 每步 Agent.run() 前注入计划上下文
       contextBuilder: (p, step) => {
+        if(isolatedCodingPlan&&isLocalCodingPlan(p.steps)&&isLocalSourceStep(step))return buildScopedStepContext(p,step);
+        if (executionPath === 'repair') return 'Only edit the source. The runtime owns tests and may feed one failed gate back. Do not invoke tests or alter their configuration. Keep changes minimal and report uncertainty.';
+        if (executionPath === 'fast' && contextProfile === 'compact') return 'Read the exact target and relevant ranges. Before editing, check all requested behavior and edge cases. Keep edits minimal. After a passing test, only edit for a concrete unmet requirement; retest after every subsequent edit. Finish if satisfied, avoiding redundant status/diff calls. Budget is reserved for verification; report uncertainty instead of speculative edits.';
         const completedSteps = p.steps.filter((s) => s.status === 'completed').map((s) => `  ✓ ${s.description}`).join('\n');
         const failedSteps = p.steps.filter((s) => s.status === 'failed').map((s) => `  ✗ ${s.description}`).join('\n');
         return `\n\n当前计划进度：\n${completedSteps || '  (无)'}\n${failedSteps || ''}\n请只执行步骤「${step.description}」，完成后自然结束回合即可。`;
@@ -664,7 +737,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
     let gateResult: QGResult | undefined;
     let initialGateResult: QGResult | undefined;
     let repairAgentReason: string | undefined;
-    const repairRequested = flagBool(args.flags, 'repair');
+    let safeStopGateMode: 'diagnostic' | 'repair' | undefined;
     const harness = new UnifiedHarness<TaskPlan, Awaited<ReturnType<TaskPlanner['runSingle']>> & { total: number }, QGResult>({
       generatePlan: async () => plan,
       executePlan: async () => {
@@ -713,27 +786,41 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
         execResult = result;
         return { ...result, total: result.total_steps, durationMs: Date.now() - startedAt };
       },
+      incompleteGateMode: (execution) => {
+        if(specialMode || !configuredTests || execution.cancelled || execution.truncated || budgetLedger.exceededReason || abort.signal.aborted) return undefined;
+        // Only an observed, explicitly bounded local edit stop can reach a new gate.
+        const failures=execution.results.filter(r=>r.final_status==='failed');
+        if(failures.length!==1 || failures[0]?.execution_result?.safeStopForVerification!==true) return undefined;
+        // No earlier step may have invoked commands, remote operations or unknown effects.
+        if(execution.results.some(r=>r.execution_result?.toolResults?.some(t=>!['read_file','list_directory','grep_search','edit_file','edit_file_hashline','write_file','git_status','git_diff'].includes(t.toolName)||t.executionState==='outcome_unknown'||t.executionState==='timed_out'||t.executionState==='cancelled'||t.error?.outcomeUnknown||(!t.ok&&r.final_status==='completed'))))return undefined;
+        safeStopGateMode=executionPath==='repair'&&execution.total_steps===1?'repair':'diagnostic';
+        return safeStopGateMode;
+      },
       runGate: async () => {
         const result = await new ProductionQualityGate(taskRuntime).run(gateOptions);
+        if(safeStopGateMode && result.verdict==='passed' && (result.stages.some(s=>s.note===undefined&&(s.truncated||s.executionState!=='completed'||s.exit_code!==0))||!result.stages.some(s=>s.name==='tests'&&s.note===undefined&&s.passed))) result.verdict='failed';
         initialGateResult ??= result;
         gateResult = result;
         taskMetrics.toolCalls += result.run_count;
         return result;
       },
-      assessRepair: (result) => assessGateRepair(result, { enabled: repairRequested, aborted: abort.signal.aborted }),
+      assessRepair: (result) => assessGateRepair(result, { enabled: repairRequested && !budgetLedger.exceededReason && (executionPath!=='repair'||budgetLedger.remainingTokens()>4096), aborted: abort.signal.aborted }),
       repair: async ({ gate: result }) => {
         const assessment = assessGateRepair(result, { enabled: repairRequested, aborted: abort.signal.aborted });
         const startedAt = Date.now();
         const repaired = await taskRuntime.agent.run(
           buildGateRepairPrompt(assessment, { task: prompt, workspace: gateOptions.cwd }),
-          { signal: abort.signal, budgetLedger },
+          { signal: abort.signal, budgetLedger, ...(executionPath === 'repair' ? { allowedTools: new Set<string>(REPAIR_TOOLS), contextProfile, isolateHistory:true, runtimeOwnsVerification:true } : {}) },
         );
         taskMetrics.toolCalls += repaired.toolCalls;
         taskMetrics.modelCalls += repaired.metrics?.modelCalls ?? 0;
         taskMetrics.totalTokens += repaired.metrics?.totalTokens ?? 0;
         store.saveBudgetSnapshot(runId!, budgetLedger.snapshot());
         repairAgentReason = repaired.reason;
-        return { ok: !abort.signal.aborted && repaired.reason === 'completed', reason: `Agent ${repaired.reason}, ${Date.now() - startedAt}ms` };
+        const ok = !abort.signal.aborted && (executionPath !== 'repair'
+          ? repaired.reason === 'completed'
+          : !budgetLedger.exceededReason && ((repaired.reason==='completed' && hasSafeLocalEditEvidence(repaired)) || safeStopForVerification(repaired)));
+        return { ok, reason: `Agent ${repaired.reason}, ${Date.now() - startedAt}ms${executionPath==='repair'&&!ok?' (no safe verified repair edit)':''}` };
       },
       persistSnapshot: async (snapshot) => store.saveHarnessSnapshot(runId!, snapshot),
     });
@@ -741,7 +828,8 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
       goal: prompt,
       workspace: gateOptions.cwd,
       signal: abort.signal,
-      repairEnabled: repairRequested,
+      // Scoped plan repairs at the failed configured terminal step, at most once.
+      repairEnabled: repairRequested&&!scopedPlan,
       ...(resumed ? { resumeFrom: store.loadHarnessSnapshot<HarnessSnapshot<TaskPlan, QGResult>>(runId!) ?? undefined } : {}),
       emit: (event) => {
         options.onHarnessEvent?.(event);
@@ -756,7 +844,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
     emitText(stderr, json, `\n✅ 执行完成：${execResult.completed}/${execResult.total_steps} 步成功，${execResult.failed} 失败，${execResult.cancelled} 取消（${execDurationMs}ms）\n`);
 
     // 计划未全部完成 → 不跑 QualityGate，直接标 blocked / failed
-    if (execResult.plan_status !== 'completed' || execResult.failed > 0 || execResult.cancelled > 0 || execResult.truncated) {
+    if (!safeStopGateMode && (execResult.plan_status !== 'completed' || execResult.failed > 0 || execResult.cancelled > 0 || execResult.truncated)) {
       const status: TaskRunStatus = execResult.failed > 0 ? 'failed'
         : execResult.cancelled > 0 || execResult.plan_status === 'cancelled' ? 'aborted'
         : 'blocked';
@@ -778,6 +866,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
           plan,
           execution: execResult,
           gateResult: null,
+          ...(scopedPlan&&repairRequested?{repair:terminalRepairSummary}:{}),
           ...(worktree ? { worktree: worktreeInfo(worktree) } : {}),
         },
         json,
@@ -822,7 +911,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
     printGateStages(gateResult);
 
     // 门禁会跑项目自定义脚本：只有用户显式 opt-in 才把失败交给 Agent 修一次。
-    const repair: GateRepairSummary = {
+    const repair: GateRepairSummary = terminalRepairSummary.attempted ? terminalRepairSummary : {
       requested: repairRequested,
       eligible: harnessResult.repair?.eligible ?? false,
       reason: harnessResult.repair?.reason ?? (repairRequested ? '门禁未触发修复' : '未启用 --repair'),
@@ -832,6 +921,8 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
       ...(harnessResult.repair?.rerunVerdict ? { rerun_verdict: harnessResult.repair.rerunVerdict } : {}),
     };
 
+    if(terminalRepairSummary.attempted&&gateResult.verdict!=='passed')repair.rerun_verdict='failed';
+    if(safeStopGateMode)store.updateRun(runId,{safe_stop_gate_mode:safeStopGateMode});
     store.insertGateResult(runId, 'production', {
       passed: gateResult.verdict === 'passed',
       stages_completed: gateResult.stages.filter((s) => s.note === undefined).map((s) => s.name),
@@ -857,13 +948,14 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
     // ==============================================================
     const finalStatus: TaskRunStatus =
       harnessResult.status === 'blocked' ? 'blocked'
+      : harnessResult.status === 'failed' ? 'failed'
       : gateResult.verdict === 'passed' ? 'completed'
       : gateResult.verdict === 'unverified' ? 'unverified'
       : 'failed';
     const exitCode = finalStatus === 'completed' ? 0 : 1;
     const finalMessage = harnessResult.status === 'blocked' ? harnessResult.reason
       : finalStatus === 'completed'
-      ? repair.attempted ? '任务完成：修复后质量门禁通过' : '任务完成，质量门禁通过'
+      ? safeStopGateMode ? harnessResult.reason : repair.attempted ? '任务完成：修复后质量门禁通过' : '任务完成，质量门禁通过'
       : finalStatus === 'unverified' ? '无可用测试/门禁脚本，结果未验证'
       : repair.attempted ? `质量门禁失败（已尝试一次修复，重跑结果 ${gateResult.verdict}）`
       : '质量门禁失败';
@@ -932,6 +1024,10 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
     throw err;
   } finally {
     stopFileChanges?.();
+    stopModelUsage?.();
+    if (runId) {
+      try { store.updateRun(runId, { selected_execution: executionPath, route_reason: route.reason, context_profile: contextProfile, ...(modelUsageTrace.length>0?{model_usage_trace:modelUsageTrace}:{}), ...(convergenceTrace.length>0?{convergence_trace:convergenceTrace}:{}) }); } catch { /* telemetry must not affect task state */ }
+    }
     // [P4] 如果 aborted 但 finally 还没走到 updateRun（比如计划生成前就 SIGINT），
     //      或者执行中途 SIGINT 但 StepExecutor 还没来得及写入 aborted 状态
     if (aborted && runId) {
@@ -967,6 +1063,7 @@ interface EmitPayload {
   gateResult?: unknown;
   repair?: unknown;
   planError?: string;
+  planErrorCode?: string;
   cancellationReason?: string;
   finalStatus?: TaskRunStatus;
   exitCode?: number;

@@ -33,7 +33,7 @@ import type { ApprovalManager, AuditLogger, WorkspaceGuard } from '@forgex/secur
 import { AgentLoop, type LoopResult } from './agent-loop.js';
 import type { Advisor } from './advisor.js';
 import { ExtensionRegistry, type ExtensionCommand, type ForgeExtension } from './extensions.js';
-import { buildSystemPrompt } from './system-prompt.js';
+import { buildSystemPrompt, buildCodingSystemPrompt } from './system-prompt.js';
 import { CONTEXT_ROTATION_THRESHOLD, ContextManager } from '../context/context-manager.js';
 import { renderRepositoryContext } from '../context/repository-context.js';
 import { EventBus } from '../events/event-bus.js';
@@ -44,7 +44,7 @@ import type { BackgroundTaskManager } from '../runtime/background/background-tas
 import type { SessionStore } from '../session/session-store.js';
 import type { MemoryManager } from '../memory/memory-manager.js';
 import type { EvidenceStore } from '../context/evidence-store.js';
-import type { TaskBudgetController, TaskBudgetLimits } from '@forgex/shared';
+import type { TaskBudgetController, TaskBudgetLimits, CodingVerificationCommand } from '@forgex/shared';
 
 const MEMORY_CONTEXT_RULE = [
   '## 项目记忆边界',
@@ -109,6 +109,15 @@ export interface AgentOptions {
 }
 
 export interface AgentRunOptions {
+  /** Isolate a bounded repair turn from previous model history, not from audit or permissions. */
+  isolateHistory?: boolean;
+  projectSourceHistory?: boolean;
+  initialSource?: {path:string;expectedHash:string};
+  runtimeCheckpoint?: CodingVerificationCommand & {target:string};
+  runtimeOwnsVerification?: boolean | 'plan';
+  stepReviewTarget?: string;
+  contextProfile?: 'standard' | 'compact';
+  verificationCommands?: readonly CodingVerificationCommand[];
   signal?: AbortSignal;
   budgetLedger?: TaskBudgetController;
   /**
@@ -117,6 +126,7 @@ export interface AgentRunOptions {
    * 不传 = 不做过滤（默认行为，全 registry 可见）。
    */
   allowedTools?: ReadonlySet<string>;
+  allowedWritePaths?: ReadonlySet<string>;
 }
 
 export interface QueuedAgentInput {
@@ -164,6 +174,7 @@ export class Agent {
   private readonly settings: PolicySettings;
   /** 未叠加计划模式提示词的基础系统提示（切换计划模式时用于还原） */
   private readonly baseSystemPrompt: string;
+  private readonly codingPrompt?: (allowed: ReadonlySet<string>) => string;
   private readonly context: ContextManager;
   private readonly loop: AgentLoop;
   /** 公共只读：CLI 层质量门禁等需要直接走 ToolDispatcher 执行工具（绕开 AgentLoop，保持确定性） */
@@ -266,6 +277,7 @@ export class Agent {
       options.memory ? MEMORY_CONTEXT_RULE : undefined,
     ].filter((part): part is string => Boolean(part)).join('\n\n');
 
+    if (options.systemPrompt === undefined) this.codingPrompt = allowed => [buildCodingSystemPrompt({workspaceRoot,permissionMode:this.settings.mode,toolNames:options.registry.names().filter(name=>allowed.has(name)),platform:process.platform}),options.systemPromptSuffix,options.memory ? MEMORY_CONTEXT_RULE : undefined].filter((part):part is string=>Boolean(part)).join('\n\n');
     this.context = new ContextManager({
       systemPrompt: this.baseSystemPrompt,
       contextWindow: options.provider.config.contextWindow,
@@ -354,6 +366,7 @@ export class Agent {
     const signal = options.signal ?? new AbortController().signal;
     const budgetLedger = options.budgetLedger
       ?? (this.defaultTaskBudget ? new BudgetLedger(this.defaultTaskBudget) : undefined);
+    const historyBefore = options.isolateHistory ? [...this.context.raw] : undefined;
     const userMessageBaseline = this.store?.listUserMessageEntries(this.sessionId).length ?? this.context.raw.length;
     let result: LoopResult;
     let nextText = userText;
@@ -361,6 +374,7 @@ export class Agent {
     let totalToolCalls = 0;
     let allToolResults: NonNullable<LoopResult['toolResults']> = [];
     try {
+      if(historyBefore) this.context.reset();
       for (;;) {
         const retrieval = await this.retrieveRepositoryContext(nextText, {
           signal,
@@ -372,13 +386,22 @@ export class Agent {
           totalToolCalls += 1;
           allToolResults.push({ toolName: 'hybrid_search', result: retrieval.result });
         }
-        this.context.setSystemPrompt(this.activeSystemPrompt());
+        const codingTools = options.allowedTools ?? this.defaultAllowedTools;
+        this.context.setSystemPrompt(options.contextProfile === 'compact' && !this.planMode && codingTools && this.codingPrompt ? this.codingPrompt(codingTools) : this.activeSystemPrompt());
         try {
           result = await this.loop.run(nextText, {
             signal,
             metrics,
             budgetLedger,
+            ...(options.contextProfile ? { contextProfile: options.contextProfile } : {}),
+            ...(options.projectSourceHistory ? {projectSourceHistory:true}:{}),
+            ...(options.initialSource?{initialSource:options.initialSource}:{}),
+            ...(options.runtimeCheckpoint?{runtimeCheckpoint:options.runtimeCheckpoint}:{}),
+            ...(options.verificationCommands ? { verificationCommands: options.verificationCommands } : {}),
+            ...(options.stepReviewTarget ? {stepReviewTarget:options.stepReviewTarget} : {}),
+            ...(options.runtimeOwnsVerification ? { runtimeOwnsVerification:options.runtimeOwnsVerification } : {}),
             allowedTools: options.allowedTools ?? this.defaultAllowedTools,
+            ...(options.allowedWritePaths?{allowedWritePaths:options.allowedWritePaths}:{}),
           });
         } finally {
           this.repositoryContextMessages = [];
@@ -397,8 +420,10 @@ export class Agent {
         }
         nextText = queued.map((item) => item.text).join('\n\n');
       }
-      await this.proposeExplicitMemory(userMessageBaseline, signal);
+      if(!historyBefore) await this.proposeExplicitMemory(userMessageBaseline, signal);
     } finally {
+      // Session store and audit remain append-only; retain both histories after this isolated request scope.
+      if(historyBefore) this.context.replace([...historyBefore,...this.context.raw]);
       this.repositoryContextMessages = [];
       this.context.setSystemPrompt(this.activeSystemPrompt());
       this.running = false;
@@ -426,7 +451,7 @@ export class Agent {
     }
 
     // 会话轮换：只在本轮正常结束后判断，取消/失败/未完成的轮次不切换。
-    const rotation = result.reason === 'completed' && !signal.aborted
+    const rotation = !options.isolateHistory && result.reason === 'completed' && !signal.aborted
       ? this.rotateSessionIfNeeded()
       : undefined;
 

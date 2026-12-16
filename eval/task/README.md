@@ -150,3 +150,8 @@ manifest 格式、文件白名单、固定 Git commit、验证命令和限制见
   `benchmark/` 测的是各模块的确定性行为，本套件测的是 **CLI 任务闭环的状态机与副作用**。
 - 不复用 `tests/integration/`：那里是进程内打桩（模拟 NodeExecutor），
   测不到"退出码/持久化/审计"这些本套件的核心证据。
+
+
+## ForgeX vs Codex 本地对比评测
+
+新增独立入口 `pnpm eval:benchmark --dry-run` / `pnpm eval:benchmark --live`，支持 ChatGPT 计划授权、固定真实源码、独立验收与 JSON/Markdown 报告。见 [本地 Agent Benchmark 指南](../agents/README.md)。

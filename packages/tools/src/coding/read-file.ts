@@ -48,7 +48,8 @@ export function createReadFileTool(): ToolDefinition<Input> {
         if (!result.truncated && result.startLine === 1 && result.totalLines === result.endLine) {
           try {
             const completeContent = await readWholeText(absPath, MAX_VERIFIED_FILE_BYTES);
-            contentHash = createHash('sha256').update(completeContent.replace(/\r\n?/g, '\n'), 'utf8').digest('hex');
+            const normalized=completeContent.replace(/\r\n?/g,'\n');
+            if(normalized===result.text||normalized===result.text+'\n')contentHash=createHash('sha256').update(normalized,'utf8').digest('hex');
           } catch { /* 文件过大或不能完整回读时，不提供 file_content 验收证据 */ }
         }
         const total = result.totalLines === null ? '未知' : String(result.totalLines);
@@ -65,7 +66,9 @@ export function createReadFileTool(): ToolDefinition<Input> {
             endLine: result.endLine,
             totalLines: result.totalLines,
             content: result.text,
-            lineHashes: result.text.split(/\r?\n/).map((line, index) => ({
+            // A complete requested page is valid read evidence even when more lines exist.
+            requestedRangeComplete: !result.truncated || result.endLine-result.startLine+1===limit,
+            lineHashes: result.text.split(/\r?\n/).slice(0,Math.max(0,result.endLine-result.startLine+1)).map((line, index) => ({
               line: result.startLine + index,
               hash: hashLine(line),
             })),

@@ -2,7 +2,7 @@
  * 工具层测试：使用真实文件系统与真实子进程，不使用 mock。
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { PolicySettings, ToolContext, ToolOutcome } from '@forgex/shared';
@@ -26,7 +26,7 @@ let root: string;
 let settings: PolicySettings;
 
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), 'forgex-tools-'));
+  root = await realpath(await mkdtemp(join(tmpdir(), 'forgex-tools-')));
   await mkdir(join(root, 'src'), { recursive: true });
   await mkdir(join(root, 'logs'), { recursive: true });
   await writeFile(join(root, 'src', 'a.ts'), 'export const answer = 42;\n// 中文注释\n', 'utf8');
@@ -186,6 +186,19 @@ describe('read_file', () => {
 });
 
 describe('edit_file_hashline', () => {
+  it('replaces a fully anchored range and rejects a stale interior line without writing', async () => {
+    const {readFile,writeFile}=await import('node:fs/promises');
+    await writeFile(join(root,'src','range.ts'),'one\r\ntwo\r\nthree\r\n');
+    const read=expectOk(await createReadFileTool().execute({path:'src/range.ts'},makeCtx()));
+    const hashes=(read.data as {lineHashes:Array<{line:number;hash:string}>}).lineHashes;
+    const input={path:'src/range.ts',line:1,lineHash:hashes[0]!.hash,followingHashes:[hashes[1]!.hash],newText:'alpha\nbeta\ngamma'};
+    const stale=await createHashlineEditTool().execute({...input,followingHashes:['000000000000']},makeCtx());
+    expect(stale.ok).toBe(false);
+    expect(stale).toMatchObject({error:{details:{path:'src/range.ts',mismatch:'stale_hashline',offset:1,limit:2}}});
+    expect(await readFile(join(root,'src','range.ts'),'utf8')).toBe('one\r\ntwo\r\nthree\r\n');
+    expectOk(await createHashlineEditTool().execute(input,makeCtx()));
+    expect(await readFile(join(root,'src','range.ts'),'utf8')).toBe('alpha\r\nbeta\r\ngamma\r\nthree\r\n');
+  });
   it('replaces the anchored line and rejects stale anchors', async () => {
     const read = expectOk(await createReadFileTool().execute({ path: 'src/a.ts' }, makeCtx()));
     const anchor = (read.data as { lineHashes: Array<{ line: number; hash: string }> }).lineHashes[0]!;
@@ -217,6 +230,68 @@ describe('edit_file_hashline', () => {
 });
 
 describe('edit_file', () => {
+  it('batch edits unique non-overlapping ranges from one snapshot and returns one diff',async()=>{
+    const {readFile}=await import('node:fs/promises');
+    const path='src/batch.ts',original='const x = 1;\r\nconst y = 2;\r\n';
+    await writeFile(join(root,path),original,'utf8');
+    const result=expectOk(await createEditFileTool().execute({path,edits:[
+      {oldText:'const y = 2;',newText:'const y = "$&";'},
+      {oldText:'const x = 1;',newText:'const x = 3;\nconst z = 4;'},
+    ]},makeCtx()));
+    expect(result.data).toMatchObject({changed:true,batch:true,editCount:2,replacements:2});
+    expect(result.fileChanges).toHaveLength(1);
+    expect(await readFile(join(root,path),'utf8')).toBe('const x = 3;\r\nconst z = 4;\r\nconst y = "$&";\r\n');
+  });
+  it('rejects missing, ambiguous, overlapping and sequential-only matches without writing any change',async()=>{
+    const {readFile}=await import('node:fs/promises');
+    const path='src/batch.ts',original='aaa\nhello world\nlast\n';
+    await writeFile(join(root,path),original,'utf8');
+    const valid={oldText:'last',newText:'done'};
+    for(const edits of [
+      [valid,{oldText:'missing',newText:'x'}],
+      [valid,{oldText:'aa',newText:'x'}],
+      [{oldText:'hello world',newText:'x'},{oldText:'world',newText:'y'}],
+      [valid,{oldText:'done',newText:'again'}],
+      [valid,valid],
+    ]){
+      expect((await createEditFileTool().execute({path,edits},makeCtx())).ok).toBe(false);
+      expect(await readFile(join(root,path),'utf8')).toBe(original);
+    }
+  });
+  it('validates batch schema and rejects mixed modes, oversized lists and empty edits',async()=>{
+    const registry=new ToolRegistry();registry.registerAll(createBuiltinTools());
+    const tool=registry.require('edit_file');
+    const edits=[{oldText:'answer = 42',newText:'answer = 43'}];
+    expect(registry.parseInput(tool,{path:'src/a.ts',edits}).ok).toBe(true);
+    for(const raw of [
+      {path:'src/a.ts',edits,oldText:'x',newText:'y'},
+      {path:'src/a.ts',edits,replaceAll:false},
+      {path:'src/a.ts',edits:[]},
+      {path:'src/a.ts',edits:Array.from({length:33},()=>edits[0])},
+      {path:'src/a.ts',oldText:'x'},
+    ])expect(registry.parseInput(tool,raw).ok).toBe(false);
+    const spec=registry.specs().find(s=>s.function.name==='edit_file');
+    expect(spec?.function.parameters).toMatchObject({type:'object',required:['path'],properties:{edits:{type:'array'}}});
+  });
+  it('keeps no-op batch unchanged and respects protected paths and cancellation',async()=>{
+    const {readFile}=await import('node:fs/promises');
+    const path='src/a.ts',original=await readFile(join(root,path),'utf8');
+    expect(expectOk(await createEditFileTool().execute({path,edits:[{oldText:'answer = 42',newText:'answer = 42'}]},makeCtx())).data).toMatchObject({changed:false,replacements:0});
+    const cancel=new AbortController();cancel.abort();
+    expect((await createEditFileTool().execute({path,edits:[{oldText:'answer = 42',newText:'answer = 43'}]},{...makeCtx(),signal:cancel.signal})).ok).toBe(false);
+    expect((await createEditFileTool().execute({path:'.git/config',edits:[{oldText:'a',newText:'b'}]},makeCtx())).ok).toBe(false);
+    expect(await readFile(join(root,path),'utf8')).toBe(original);
+  });
+  it('writes literal dollar replacement sequences without interpreting them', async()=>{
+    const {readFile}=await import('node:fs/promises');
+    const original='const x = "old";\n';
+    const replacement='const x = "$& $$ $1 $\x60 $\x27";';
+    for(const replaceAll of [false,true]){
+      await writeFile(join(root,'src','literal.ts'),original,'utf8');
+      expectOk(await createEditFileTool().execute({path:'src/literal.ts',oldText:'const x = "old";',newText:replacement,replaceAll},makeCtx()));
+      expect(await readFile(join(root,'src','literal.ts'),'utf8')).toBe(replacement+'\n');
+    }
+  });
   it('执行替换并返回 unified diff', async () => {
     const outcome = expectOk(
       await createEditFileTool().execute(
@@ -229,6 +304,20 @@ describe('edit_file', () => {
     expect((outcome.data as { diff: string }).diff).toContain('+export const answer = 43;');
     const after = expectOk(await createReadFileTool().execute({ path: 'src/a.ts' }, makeCtx()));
     expect((after.data as { content: string }).content).toContain('answer = 43');
+  });
+
+  it('uses later matching lines to suggest a small read without writing or returning source', async () => {
+    const path = 'src/a.ts';
+    const original = await readFile(join(root,path),'utf8');
+    const change = {oldText:'wrong first line\n// 中文注释',newText:'x'};
+    for (const input of [{path,...change},{path,edits:[change]}]) {
+      const outcome = await createEditFileTool().execute(input,makeCtx());
+      expect(outcome).toMatchObject({ok:false,error:{details:{
+        path,mismatch:'old_text_missing',candidateLines:[1],suggestedRead:{path,offset:1,limit:8},
+      }}});
+      expect(JSON.stringify(outcome)).not.toContain('中文注释');
+      expect(await readFile(join(root,path),'utf8')).toBe(original);
+    }
   });
 
   it('oldText 不存在时返回明确错误', async () => {
@@ -383,7 +472,11 @@ describe('run_command', () => {
 });
 
 describe('inspect_memory', () => {
-  it('返回真实内存数据', async () => {
+  it.skipIf(process.platform === 'linux' || process.platform === 'win32')('未支持的平台返回工具错误', async () => {
+    const outcome = await createInspectMemoryTool().execute({}, makeCtx());
+    expect(outcome.ok).toBe(false);
+  });
+  it.skipIf(process.platform !== 'linux' && process.platform !== 'win32')('返回真实内存数据', async () => {
     const outcome = expectOk(await createInspectMemoryTool().execute({}, makeCtx()));
     expect((outcome.data as { totalBytes: number }).totalBytes).toBeGreaterThan(0);
   }, 20_000);

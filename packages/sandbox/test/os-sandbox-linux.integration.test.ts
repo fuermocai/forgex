@@ -86,8 +86,16 @@ describe.skipIf(skipReason !== '')('真实 bwrap 集成（Linux）', () => {
       { program: '/bin/sh', args: ['-c', 'echo pwned > /etc/forgex-sandbox-test'] },
       { workDir },
     );
-    expect(outside.code).not.toBe(0);
+    // /etc 中未挂载的文件属于沙箱的临时文件系统，允许写入，
+    // 但绝不能修改宿主机。另用真实只读挂载验证写入拒绝。
+    expect(outside.code).toBe(0);
     expect(existsSync('/etc/forgex-sandbox-test')).toBe(false);
+    const readOnly = await provider.execUntrusted(
+      { program: '/bin/sh', args: ['-c', 'echo data > /usr/forgex-sandbox-test'] },
+      { workDir },
+    );
+    expect(readOnly.code).not.toBe(0);
+    expect(existsSync('/usr/forgex-sandbox-test')).toBe(false);
   });
 
   it('默认断网（net namespace 内只有 loopback）', async () => {

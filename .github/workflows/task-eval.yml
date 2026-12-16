@@ -5,9 +5,10 @@ name: task-eval
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, 'release/**']
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 jobs:
   task-eval:

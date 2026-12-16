@@ -39,6 +39,7 @@ export * from './planning/checkpoint.js';
 export * from './planning/plan-manager.js';
 export * from './planning/dep-scheduler.js';
 export * from './planning/task-verifier.js';
+export { safeStopForVerification, hasSafeLocalEditEvidence } from './planning/safe-stop.js';
 export * from './planning/step-executor.js';
 export * from './planning/task-planner.js';
 

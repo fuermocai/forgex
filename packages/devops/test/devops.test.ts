@@ -64,7 +64,7 @@ describe('readLogTail', () => {
   });
 });
 
-describe('真实系统诊断', () => {
+describe.skipIf(process.platform !== 'linux' && process.platform !== 'win32')('真实系统诊断', () => {
   let server: Server;
   let port = 0;
 
@@ -105,4 +105,11 @@ describe('真实系统诊断', () => {
       expect(memory.usedPercent).toBeLessThanOrEqual(100);
     }
   }, 40_000);
+});
+
+// 不支持的平台应返回显式错误，而不是虚构诊断数据。
+it.skipIf(process.platform === 'linux' || process.platform === 'win32')('不支持本机诊断的平台返回明确错误', async () => {
+  for (const inspect of [listProcesses, listPorts, listDisks, getMemory]) {
+    await expect(inspect()).rejects.toMatchObject({ code: 'TOOL_FAILED' });
+  }
 });

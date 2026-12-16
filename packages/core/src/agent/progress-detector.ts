@@ -16,6 +16,9 @@
  * 文件 Hash / Git Diff（Dispatcher 目前不返回文件状态，用文件路径重复做代理）。
  */
 
+import { createHash } from 'node:crypto';
+import type { ToolResult } from '@forgex/shared';
+
 export type ProgressDimension =
   | 'exact_repeat'
   | 'cycle'
@@ -116,6 +119,7 @@ export class ProgressDetector {
   private readonly shapeSignatures: string[] = [];
   private readonly errorSignatures: string[] = [];
   private readonly seenFiles = new Set<string>();
+  private readonly observedEvidence = new Set<string>();
   private fileRereadStreak = 0;
   private totalTokens = 0;
 
@@ -193,6 +197,36 @@ export class ProgressDetector {
     }
 
     return null;
+  }
+
+  /**
+   * Actual local file evidence, not model-reported progress. A previously unseen
+   * range/content or confirmed edit version resets shape/exact stagnation history.
+   * Previously observed versions remain remembered, so toggling A/B cannot reset
+   * the detector forever. Bound memory and leave hard budgets unchanged.
+   */
+  observeFileEvidence(toolName: string, result: ToolResult): boolean {
+    if (!result.ok || result.executionState !== 'completed' || result.error?.outcomeUnknown) return false;
+    const data = result.data;
+    if (!data || typeof data !== 'object' || Array.isArray(data) || typeof data.path !== 'string') return false;
+    let evidence: string;
+    if (toolName === 'read_file') {
+      const {startLine,endLine,content}=data;
+      // A bounded read may report truncated=true simply because the requested
+      // range ends before EOF. Only count complete returned lines.
+      if (typeof startLine!=='number'||typeof endLine!=='number'||!Number.isInteger(startLine)||!Number.isInteger(endLine)||startLine<1||endLine<startLine||typeof content!=='string'||content.split('\n').length!==endLine-startLine+1) return false;
+      evidence=JSON.stringify(['read',data.path,startLine,endLine,createHash('sha256').update(content).digest('hex')]);
+    } else if (['edit_file','edit_file_hashline','write_file'].includes(toolName)) {
+      if(result.truncated||data.changed!==true||typeof data.contentHash!=='string'||!/^[a-f0-9]{64}$/i.test(data.contentHash))return false;
+      evidence=JSON.stringify(['edit',data.path,data.contentHash]);
+    } else return false;
+    if(this.observedEvidence.has(evidence)||this.observedEvidence.size>=256)return false;
+    this.observedEvidence.add(evidence);
+    this.signatures.length=0;
+    this.shapeSignatures.length=0;
+    this.errorSignatures.length=0;
+    this.fileRereadStreak=0;
+    return true;
   }
 
   /** 工具执行后观察结果；出现成功结果会清空错误历史。 */

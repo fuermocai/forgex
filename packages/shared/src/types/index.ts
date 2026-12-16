@@ -155,6 +155,8 @@ export interface TaskBudgetLimits {
 export interface TaskBudgetController {
   readonly exceededReason?: string;
   createChild(limits?: Partial<TaskBudgetLimits>): TaskBudgetController;
+  /** Estimated admission headroom; does not reserve concurrent requests. */
+  remainingTokens?(): number;
   recordTokens(count: number): boolean;
   recordToolCalls(count: number): boolean;
   recordIteration(count?: number): boolean;
@@ -400,6 +402,34 @@ export interface WorkerUsage {
   durationMs: number;
 }
 
+/** Local estimated request composition; actual provider totals remain separate. */
+export interface RequestTokenBreakdown {
+  system: number;
+  user: number;
+  assistant: number;
+  toolResults: number;
+  other: number;
+  toolSchemas: number;
+  estimatedInput: number;
+  projectedSavings: number;
+  admissionEstimate?: number;
+}
+
+/** Explicit configured foreground test, not a model-inferred command. */
+export interface CodingVerificationCommand { program: string; args: readonly string[] }
+/** Evidence-only observed revision; not a restorable source snapshot. */
+export interface ConvergenceRecord {
+  kind: 'checkpoint' | 'invalidated' | 'test_failed' | 'write_blocked'
+    | 'review_ready' | 'review_pending' | 'review_continue' | 'review_blocked' | 'review_invalid';
+  revision: number;
+  passingRevisions: number;
+  observedFileCount?: number;
+  fingerprint?: string;
+  reason?: 'verification_budget' | 'repeated_passing_revision';
+  remainingTokens?: number;
+  reservedTokens?: number;
+}
+
 export type AgentEvent =
   | { type: 'session:start'; sessionId: string; ts: number }
   /** 上下文使用达到阈值后，轮次结束时自动切换会话（旧会话与消息保持不变） */
@@ -410,8 +440,9 @@ export type AgentEvent =
   | { type: 'input:removed'; id: string; mode: 'steer' | 'followup'; ts: number }
   | { type: 'input:queue'; items: Array<{ id: string; mode: 'steer' | 'followup'; text: string }>; ts: number }
   | { type: 'context:compacted'; summary: string; sourceMessages: number; ts: number }
+  | { type: 'convergence'; record: ConvergenceRecord; ts: number }
   | { type: 'model:request'; attempt: number; messageCount: number; estimatedTokens: number; ts: number }
-  | { type: 'model:response'; modelId: string; modelName: string; role?: string; fallbackReason?: string; ts: number }
+  | { type: 'model:response'; modelId: string; modelName: string; role?: string; fallbackReason?: string; usage?: { promptTokens: number; completionTokens: number; totalTokens: number; cachedPromptTokens?: number; cacheCreationPromptTokens?: number }; durationMs?: number; requestContext?: RequestTokenBreakdown; ts: number }
   | { type: 'worker:state'; parentSessionId: string; workerId: string; name: string; status: 'queued' | 'starting' | 'running' | 'cancelling' | 'completed' | 'failed' | 'cancelled'; attempt: number; progress: string; ts: number }
   | { type: 'worker:progress'; parentSessionId: string; workerId: string; progress: string; usage?: WorkerUsage; ts: number }
   | { type: 'advisor:review'; stage: 'plan' | 'tools' | 'results' | 'final'; verdict: 'allow' | 'warn' | 'block'; reason: string; ts: number }
