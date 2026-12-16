@@ -29,7 +29,7 @@ import type { ExecutionResult, TaskPlan, TaskStep } from './types.js';
 export interface StepExecutorOptions {
   planManager: PlanManager;
   /** Agent 实例——用于执行单个步骤（可选，不传时 StepExecutor 只做状态推进测试用） */
-  agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: TaskBudgetController; contextProfile?: 'standard' | 'compact'; verificationCommands?: readonly CodingVerificationCommand[]; runtimeOwnsVerification?: boolean | 'plan'; isolateHistory?: boolean; projectSourceHistory?: boolean; initialSource?:{path:string;expectedHash:string}; runtimeCheckpoint?:CodingVerificationCommand & {target:string} }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
+  agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: TaskBudgetController; contextProfile?: 'standard' | 'compact'; verificationCommands?: readonly CodingVerificationCommand[]; runtimeOwnsVerification?: boolean | 'plan'; stepReviewTarget?: string; isolateHistory?: boolean; projectSourceHistory?: boolean; initialSource?:{path:string;expectedHash:string}; runtimeCheckpoint?:CodingVerificationCommand & {target:string} }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
   /** Optional deterministic execution, selected by the caller from trusted configuration. */
   executeDeterministic?: (plan:TaskPlan,step:TaskStep)=>Promise<ExecutionResult|undefined>;
   isolateHistory?: (plan:TaskPlan,step:TaskStep)=>boolean;
@@ -69,7 +69,7 @@ export interface StepExecResult {
 }
 
 export class StepExecutor {
-  private readonly agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: TaskBudgetController; contextProfile?: 'standard' | 'compact'; verificationCommands?: readonly CodingVerificationCommand[]; runtimeOwnsVerification?: boolean | 'plan'; isolateHistory?: boolean; projectSourceHistory?: boolean; initialSource?:{path:string;expectedHash:string}; runtimeCheckpoint?:CodingVerificationCommand & {target:string} }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
+  private readonly agent?: StepExecutorOptions['agent'];
   private readonly executeDeterministic?: StepExecutorOptions['executeDeterministic'];
   private readonly isolateHistory?: StepExecutorOptions['isolateHistory'];
   private readonly projectSourceHistory?: StepExecutorOptions['projectSourceHistory'];
@@ -320,7 +320,22 @@ export class StepExecutor {
       const stepBudget=admission?.ledger??this.budgetLedger;
       const initialSource=this.initialSource?.(plan,step);
       const runtimeCheckpoint=this.runtimeCheckpoint?.(plan,step);
-      const result = await this.agent.run(prompt, { signal: this.signal, allowedTools, ...(initialSource?{initialSource}:{}), ...(runtimeCheckpoint?{runtimeCheckpoint}:{}), ...(this.isolateHistory?.(plan,step) ? {isolateHistory:true} : {}), ...(this.projectSourceHistory?.(plan,step) ? {projectSourceHistory:true} : {}), ...(profile ? { contextProfile: profile } : {}), ...(plan.metadata?.execution_path === 'repair' ? { runtimeOwnsVerification:true } : this.deterministicVerification?.(plan,step) ? { runtimeOwnsVerification:'plan' } : {}), ...(this.verificationCommands ? { verificationCommands: this.verificationCommands } : {}), ...(stepBudget ? { budgetLedger: stepBudget } : {}) });
+      const repair = plan.metadata?.execution_path === 'repair';
+      const boundPlan = !repair && this.deterministicVerification?.(plan,step);
+      const stepReviewTarget = boundPlan && step.risk_level === 'modify' && step.verification.type === 'file_changed'
+        ? step.verification.target : undefined;
+      const result = await this.agent.run(prompt, {
+        signal: this.signal, allowedTools,
+        ...(initialSource ? {initialSource} : {}),
+        ...(runtimeCheckpoint ? {runtimeCheckpoint} : {}),
+        ...(this.isolateHistory?.(plan,step) ? {isolateHistory:true} : {}),
+        ...(this.projectSourceHistory?.(plan,step) ? {projectSourceHistory:true} : {}),
+        ...(profile ? {contextProfile:profile} : {}),
+        ...(repair ? {runtimeOwnsVerification:true} : boundPlan ? {runtimeOwnsVerification:'plan'} : {}),
+        ...(stepReviewTarget ? {stepReviewTarget} : {}),
+        ...(this.verificationCommands ? {verificationCommands:this.verificationCommands} : {}),
+        ...(stepBudget ? {budgetLedger:stepBudget} : {}),
+      });
       const toolCalls = result.toolCalls;
       const durationMs = result.metrics?.totalMs ?? Date.now() - startedAt;
       const modelCallCount = result.metrics?.modelCalls;

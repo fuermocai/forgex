@@ -50,6 +50,13 @@ test('failed task diagnostics distinguish observed budget overrun and explicit b
   const s=summarize([{agent:'forgex',repeat:1,solved:true,status:'failed',budgetOverrunTokens:8428}],['forgex'])[0];
   assert.equal(s.solvedNonCompleted,1);assert.equal(s.agentCompleted,0);assert.equal(s.budgetOverruns,1);
 });
+test('step review telemetry retains decisions without model text',()=>{
+  const convergence_trace=['review_ready','review_continue','review_blocked','review_invalid','unregistered']
+    .map(kind=>({kind,revision:1,passingRevisions:0,content:'sensitive response'}));
+  const d=forgeDiagnostics({steps:[],gates:[]},{run_id:'r',convergence_trace},null,null,50000);
+  assert.deepEqual(d.convergenceTrace.map(event=>event.kind),['review_ready','review_continue','review_blocked','review_invalid']);
+  assert.ok(!JSON.stringify(d).includes('sensitive response'));
+});
 test('execution trace preserves failed tool metadata without raw result bodies',()=>{
   const db={steps:[{run_id:'r',step_id:'s2',final_status:'failed',verification_passed:0,verification_reason:'last tool failed'}],gates:[]};
   const run={run_id:'r',status:'failed',metrics_source:'recorded',total_tokens:100};

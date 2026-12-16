@@ -39,7 +39,15 @@ import type { TaskBudgetController } from '@forgex/shared';
 import { Advisor, type AdvisorStage, type AdvisorReview } from './advisor.js';
 import { ProgressDetector, extractReadPaths } from './progress-detector.js';
 import { projectCodingMessages, projectSourceHistory, measureRequest, calibratePromptFactor } from '../context/request-projection.js';
-import { ConvergenceGuard } from './convergence-guard.js';
+import { ConvergenceGuard, nextSourcePhase } from './convergence-guard.js';
+
+const STEP_REVIEW = [
+  '当前步骤目标已确认写入。现在只核对本步骤，不调用工具。依据原始要求、实际编辑参数、工具结果检查行为和边界条件。后续文件与最终验证由计划调度。测试通过仅是局部证据。',
+  '回复必须以以下一个标记和空格开头，随后写明理由。',
+  'STEP_READY 已满足当前步骤，简述行为变化、证据和待验证项。',
+  'STEP_CONTINUE 指明具体遗漏、反例或缺失的必要证据。下一轮将恢复工具，仅解决该缺口。不要为例行重读或润色继续。',
+  'STEP_BLOCKED 无法安全完成，说明原因。',
+].join('\n');
 
 export interface AgentLoopOptions {
   provider: ModelProvider;
@@ -103,6 +111,7 @@ export interface LoopRunOptions {
   contextProfile?: 'standard' | 'compact';
   verificationCommands?: readonly CodingVerificationCommand[];
   runtimeOwnsVerification?: boolean | 'plan';
+  stepReviewTarget?: string;
   projectSourceHistory?: boolean;
   initialSource?: {path:string;expectedHash:string};
   runtimeCheckpoint?: CodingVerificationCommand & {target:string};
@@ -205,7 +214,7 @@ export class AgentLoop {
     // 运行时就是合法 JSON，这里收敛为 JsonValue 供模型层使用。
     const allowedTools = options.allowedTools ? new Set(options.allowedTools) : undefined;
     if (allowedTools && this.registry.has('read_evidence')) allowedTools.add('read_evidence');
-    const toolSpecs = this.registry.specs().filter((spec) => !allowedTools || allowedTools.has(spec.function.name)).map((spec) => ({
+    const availableTools = this.registry.specs().filter((spec) => !allowedTools || allowedTools.has(spec.function.name)).map((spec) => ({
       type: 'function' as const,
       function: {
         name: spec.function.name,
@@ -227,15 +236,26 @@ export class AgentLoop {
     let reReviewPlan = false;
     const contextMessages = this.getContextMessages?.(userText) ?? [];
     const compact = options.contextProfile === 'compact';
-    const hashlineAvailable = toolSpecs.some(spec => spec.function.name === 'edit_file_hashline');
+    const hashlineAvailable = availableTools.some(spec => spec.function.name === 'edit_file_hashline');
     let promptFactor = 1.15;
     const convergence = compact ? new ConvergenceGuard(options.verificationCommands,options.runtimeOwnsVerification,!!options.runtimeCheckpoint) : undefined;
     // Keep profile and convergence policy independent of scoped history projection.
     const sourceProjection=options.projectSourceHistory===true && !!allowedTools?.size && [...allowedTools].every(t=>['read_file','list_directory','grep_search','edit_file','edit_file_hashline','write_file','git_status','git_diff','read_evidence'].includes(t));
+    // A review replaces the usual post-edit request. It never supplies a
+    // completion itself. A concrete gap reopens the same authorized tool set.
+    const target = compact && sourceProjection && options.runtimeOwnsVerification === 'plan'
+      ? options.stepReviewTarget : undefined;
+    let phase: ReturnType<typeof nextSourcePhase> | 'continue' = 'work';
     let handoff: {original: string; injected: string; path: string} | undefined;
     const projectMessages = convergence || sourceProjection ? (messages: readonly ChatMessage[]) => {
       const projected=sourceProjection?projectSourceHistory(messages,hashlineAvailable,handoff):projectCodingMessages(messages,hashlineAvailable);
-      return convergence?convergence.project(projected):projected;
+      const request = convergence ? convergence.project(projected) : projected;
+      if ((phase === 'review' || phase === 'refresh') && request[0]?.role === 'system') {
+        const instruction = phase === 'review' ? STEP_REVIEW :
+          '上次精确替换未匹配，未写入。先用 read_file 读取目标原文。优先按 suggestedRead 小范围读取，必要时先检索定位。读取成功后恢复编辑工具，逐字复制当前唯一原文，禁止猜测。';
+        request[0] = {...request[0], content: request[0].content + '\n' + instruction};
+      }
+      return request;
     } : undefined;
 
     // Fresh read through the normal Dispatcher, not a cached filesystem bypass.
@@ -311,6 +331,9 @@ export class AgentLoop {
 
       // 2. 上下文接近预算：只走确定性压缩，不再为摘要额外调用模型。
       //    会话轮换由 Agent 在本轮正常结束后按 90% 阈值执行，不打断这里的工具调用。
+      const toolSpecs = phase === 'review' ? [] : phase === 'refresh'
+        ? availableTools.filter(spec => ['read_file','grep_search'].includes(spec.function.name))
+        : availableTools;
       const contextRequest = { additionalMessages: contextMessages, tools: toolSpecs, ...(projectMessages ? { projectMessages, estimateFactor: promptFactor } : {}) };
       if (!compactionAttempted && this.context.needsCompaction(contextRequest)) {
         compactionAttempted = true;
@@ -550,6 +573,33 @@ export class AgentLoop {
         return { text: content || lastText, reason: 'content_filtered', iterations, toolCalls: totalToolCalls, toolResults: allToolResults };
       }
 
+      if ((phase === 'review' || phase === 'refresh') && toolCalls.some(call => !toolSpecs.some(spec => spec.function.name === call.function.name))) {
+        const skipped = synthesizeResults(toolCalls, 'TOOL_NOT_ALLOWED', '当前阶段未开放该工具。');
+        this.appendToolMessages(toolCalls, skipped);
+        allToolResults.push(...toolCalls.map((call,index) => ({toolName:call.function.name,result:skipped[index]!})));
+        const error = new ForgeError('PROVIDER_ERROR', 'Unexpected tool call during step review or source refresh');
+        return {text:content,reason:'error',iterations,toolCalls:totalToolCalls,toolResults:allToolResults,error:toToolErrorInfo(error)};
+      }
+      if ((phase === 'refresh' || phase === 'continue') && !toolCalls.length && response.finishReason === 'stop') {
+        const error = new ForgeError('PLANNING_VERIFICATION_FAILED', '尚未取得继续处理所需的工具证据');
+        return {text:content,reason:'error',iterations,toolCalls:totalToolCalls,toolResults:allToolResults,error:toToolErrorInfo(error)};
+      }
+      if (phase === 'review' && convergence && response.finishReason === 'stop') {
+        const record = convergence.observeStepReview(content);
+        this.events.emit({type:'convergence',record,ts:Date.now()});
+        if (record.kind !== 'review_ready' && record.kind !== 'review_continue') {
+          const error = new ForgeError('PLANNING_VERIFICATION_FAILED',
+            record.kind === 'review_blocked' ? '模型报告当前步骤受阻' : '步骤核对缺少明确结论');
+          return {text:content,reason:'error',iterations,toolCalls:totalToolCalls,toolResults:allToolResults,error:toToolErrorInfo(error)};
+        }
+        phase = 'work';
+        if (record.kind === 'review_continue') {
+          phase = 'continue';
+          this.append([{role:'user',content:'[Runtime] 已恢复本步骤原有工具权限。请仅处理刚指出的缺口，遵守原始要求。'}]);
+          continue;
+        }
+      }
+
       // 5. 无工具调用：本轮结束（但如果还有必须等待的后台任务，先等事件再继续）
       if (toolCalls.length === 0) {
         const truncated = response.finishReason === 'length';
@@ -643,6 +693,7 @@ export class AgentLoop {
       // Bounded advisory check only after one confirmed source edit. No extra
       // model permission, no automatic completion, no cached final gate.
       const checkpoint=options.runtimeCheckpoint;
+      let checkpointFailed = false;
       const single=results[0];
       const data=single?.data;
       const onlyTargetWrites=checkpoint!==undefined&&allToolResults.every(t=>{
@@ -663,12 +714,25 @@ export class AgentLoop {
           metrics.recordTool(checked);totalToolCalls++;
           allToolResults.push({toolName:'run_command',result:checked});
           const record=convergence.observeRuntimeTest(toolCalls[0]!.id,checked);
+          checkpointFailed = record?.kind === 'test_failed';
           if(record)this.events.emit({type:'convergence',record,ts:Date.now()});
           else{
             const error=new ForgeError('PLANNING_VERIFICATION_FAILED','Runtime checkpoint had no confirmed foreground exit; refusing to continue');
             return {text:lastText,reason:signal.aborted?'aborted':'error',iterations,toolCalls:totalToolCalls,toolResults:allToolResults,error:toToolErrorInfo(error)};
           }
         }
+      }
+
+      if (target && results.some(result => result.error?.outcomeUnknown || result.executionState === 'outcome_unknown')) {
+        const error = new ForgeError('PLANNING_VERIFICATION_FAILED', '工具副作用未知，停止本步骤并等待人工核对');
+        return {text:lastText,reason:'error',iterations,toolCalls:totalToolCalls,toolResults:allToolResults,error:toToolErrorInfo(error)};
+      }
+      if (target) {
+        phase = nextSourcePhase(target, toolCalls, results, {
+          refreshing: phase === 'refresh',
+          canRead: availableTools.some(spec => spec.function.name === 'read_file'),
+          checkpointFailed,
+        });
       }
 
       // Reset stagnation only on novel, tool-confirmed local file evidence.

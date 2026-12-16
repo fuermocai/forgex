@@ -2,7 +2,7 @@
  * 工具层测试：使用真实文件系统与真实子进程，不使用 mock。
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mkdir, mkdtemp, rm, writeFile, realpath } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { PolicySettings, ToolContext, ToolOutcome } from '@forgex/shared';
@@ -303,6 +303,20 @@ describe('edit_file', () => {
     expect((outcome.data as { diff: string }).diff).toContain('+export const answer = 43;');
     const after = expectOk(await createReadFileTool().execute({ path: 'src/a.ts' }, makeCtx()));
     expect((after.data as { content: string }).content).toContain('answer = 43');
+  });
+
+  it('uses later matching lines to suggest a small read without writing or returning source', async () => {
+    const path = 'src/a.ts';
+    const original = await readFile(join(root,path),'utf8');
+    const change = {oldText:'wrong first line\n// 中文注释',newText:'x'};
+    for (const input of [{path,...change},{path,edits:[change]}]) {
+      const outcome = await createEditFileTool().execute(input,makeCtx());
+      expect(outcome).toMatchObject({ok:false,error:{details:{
+        path,mismatch:'old_text_missing',candidateLines:[1],suggestedRead:{path,offset:1,limit:8},
+      }}});
+      expect(JSON.stringify(outcome)).not.toContain('中文注释');
+      expect(await readFile(join(root,path),'utf8')).toBe(original);
+    }
   });
 
   it('oldText 不存在时返回明确错误', async () => {

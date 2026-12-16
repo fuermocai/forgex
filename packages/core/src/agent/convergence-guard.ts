@@ -13,6 +13,40 @@ function testMatches(data: Record<string, unknown>, commands: readonly CodingVer
     Array.isArray(data.args) && JSON.stringify(data.args) === JSON.stringify(command.args));
 }
 
+/** Decide which tools to offer next, without dispatching or accepting the step. */
+export function nextSourcePhase(
+  target: string,
+  calls: readonly ToolCall[],
+  results: readonly ToolResult[],
+  options: {refreshing:boolean; canRead:boolean; checkpointFailed:boolean},
+): 'work' | 'refresh' | 'review' {
+  if (options.refreshing) {
+    const refreshed = results.some((result,index) => {
+      const read = object(result.data);
+      return calls[index]?.function.name === 'read_file' && result.ok && !result.error &&
+        result.executionState === 'completed' && !result.backgroundTaskId &&
+        read?.path === target && typeof read.content === 'string' && read.content.length > 0 &&
+        typeof read.startLine === 'number' && typeof read.endLine === 'number' && read.startLine >= 1 &&
+        read.content.split(/\r?\n/).length === read.endLine - read.startLine + 1 &&
+        (!result.truncated || read.requestedRangeComplete === true);
+    });
+    return refreshed ? 'work' : 'refresh';
+  }
+  const name = calls[0]?.function.name;
+  const result = results[0];
+  if (calls.length !== 1 || !result || result.truncated || result.backgroundTaskId ||
+      result.executionState !== 'completed' || result.error?.outcomeUnknown) return 'work';
+  if (!result.ok && options.canRead && name === 'edit_file' && result.error?.code === 'TOOL_FAILED') {
+    const details = object(result.error.details);
+    if (details?.path === target && details.mismatch === 'old_text_missing') return 'refresh';
+  }
+  const data = object(result.data);
+  if (!options.checkpointFailed && (name === 'edit_file' || name === 'edit_file_hashline') &&
+      result.ok && !result.error && data?.changed === true && data.path === target &&
+      typeof data.contentHash === 'string' && /^[a-f0-9]{64}$/i.test(data.contentHash)) return 'review';
+  return 'work';
+}
+
 /**
  * Compact coding path only. Tracks observed edit evidence, not a filesystem snapshot.
  * Never declares completion, reuses gate results, runs extra commands, or rolls back.
@@ -26,6 +60,17 @@ export class ConvergenceGuard {
   private diagnostics = new Map<string,string>();
 
   constructor(private readonly tests: readonly CodingVerificationCommand[] = [], private readonly runtimeOwnsVerification: boolean | 'plan' = false, private readonly advisoryCheckpoint=false) {}
+
+  /** Only a normal, tool-free stop is eligible for this decision. */
+  observeStepReview(content: string): ConvergenceRecord {
+    const marker = /^(STEP_READY|STEP_CONTINUE|STEP_BLOCKED)\s+\S/.exec(content.trim())?.[1];
+    const unique = content.match(/\bSTEP_(?:READY|CONTINUE|BLOCKED)\b/g)?.length === 1;
+    let kind: ConvergenceRecord['kind'] = 'review_invalid';
+    if (unique && marker === 'STEP_READY') kind = 'review_ready';
+    if (unique && marker === 'STEP_CONTINUE') kind = 'review_continue';
+    if (unique && marker === 'STEP_BLOCKED') kind = 'review_blocked';
+    return {kind, revision:this.revision, passingRevisions:this.passingRevisions};
+  }
 
   checkWrites(calls: readonly ToolCall[], remaining: number | undefined, nextInput: number): ConvergenceRecord | undefined {
     if (!calls.some(call => WRITE_TOOLS.has(call.function.name))) return undefined;

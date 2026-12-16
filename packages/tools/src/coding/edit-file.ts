@@ -74,7 +74,7 @@ export function createEditFileTool(): ToolDefinition<Input> {
           return toolError(
             'TOOL_FAILED',
             'oldText 在文件中不存在。未写入文件。请按返回的候选行号小范围 read_file，原样复制原文或使用已授权的 edit_file_hashline；不要猜测或重复相同参数。',
-            { details: { path: input.path, candidateLines: findCandidateLines(original, oldText) } },
+            { details: missingTextDetails(toWorkspaceRelative(ctx.workspaceRoot, absPath), original, oldText) },
           );
         }
         if (occurrences > 1 && !input.replaceAll) {
@@ -141,7 +141,7 @@ async function executeBatch(input:Input,original:string,absPath:string,ctx:ToolC
   for(const [index,edit] of edits.entries()){
     const adapted=adaptLineEndings(original,edit.oldText,edit.newText);
     const start=original.indexOf(adapted.oldText);
-    if(start<0)return refused('第 '+(index+1)+' 项 oldText 不存在；重新读取候选位置。',{editIndex:index+1,candidateLines:findCandidateLines(original,edit.oldText)});
+    if(start<0)return refused('第 '+(index+1)+' 项 oldText 不存在；重新读取候选位置。',{editIndex:index+1,...missingTextDetails(rel,original,edit.oldText)});
     // Search from start+1 to reject even overlapping occurrences (e.g. aa in aaa).
     if(original.indexOf(adapted.oldText,start+1)>=0)return refused('第 '+(index+1)+' 项 oldText 不唯一；提供更长的精确原文。',{editIndex:index+1});
     ranges.push({start,end:start+adapted.oldText.length,text:crlfOnly?adapted.newText.replace(/\r?\n/g,'\r\n'):adapted.newText,index});
@@ -218,13 +218,32 @@ function adaptLineEndings(
 }
 
 /** Suggest bounded line positions only; never fuzzy-write or expose new source text. */
-function findCandidateLines(original: string, oldText: string): number[] {
-  const first = oldText.split(/\r\n|\n|\r/).map(s=>s.trim()).find(Boolean);
-  if (!first) return [];
-  const out: number[] = [];
+function missingTextDetails(path: string, original: string, oldText: string) {
+  // Candidates are navigation hints only. Never use them to authorize or
+  // perform a replacement, and never return file bodies via write errors.
   const lines = original.split(/\r\n|\n|\r/);
-  for (let i=0;i<lines.length && out.length<5;i++) {
-    if (lines[i]!.trim()===first || lines[i]!.includes(first)) out.push(i+1);
+  const requested = oldText.split(/\r\n|\n|\r/);
+  const anchors = requested.slice(0, 64).map((text,index) => ({text:text.trim(),index}))
+    .filter(anchor => anchor.text.length >= 4)
+    .sort((a,b) => b.text.length - a.text.length).slice(0, 3);
+  const first = requested.findIndex(line => line.trim().length > 0);
+  if (first >= 0 && !anchors.some(anchor => anchor.index === first)) {
+    anchors.push({text:requested[first]!.trim(),index:first});
   }
-  return out;
+  const votes = new Map<number,number>();
+  for (const anchor of anchors) {
+    let hits = 0;
+    for (let i = 0; i < lines.length && hits < 10; i++) {
+      if (!lines[i]!.includes(anchor.text)) continue;
+      const start = Math.max(1, i + 1 - anchor.index);
+      votes.set(start, (votes.get(start) ?? 0) + 1);
+      hits++;
+    }
+  }
+  const candidateLines = [...votes.keys()].sort((a,b) => votes.get(b)! - votes.get(a)! || a - b).slice(0,5);
+  const best = candidateLines[0];
+  return {
+    path, mismatch:'old_text_missing', candidateLines,
+    ...(best ? {suggestedRead:{path,offset:Math.max(1,best-3),limit:Math.min(80,requested.length+6)}} : {}),
+  };
 }
