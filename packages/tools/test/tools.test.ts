@@ -194,6 +194,7 @@ describe('edit_file_hashline', () => {
     const input={path:'src/range.ts',line:1,lineHash:hashes[0]!.hash,followingHashes:[hashes[1]!.hash],newText:'alpha\nbeta\ngamma'};
     const stale=await createHashlineEditTool().execute({...input,followingHashes:['000000000000']},makeCtx());
     expect(stale.ok).toBe(false);
+    expect(stale).toMatchObject({error:{details:{path:'src/range.ts',mismatch:'stale_hashline',offset:1,limit:2}}});
     expect(await readFile(join(root,'src','range.ts'),'utf8')).toBe('one\r\ntwo\r\nthree\r\n');
     expectOk(await createHashlineEditTool().execute(input,makeCtx()));
     expect(await readFile(join(root,'src','range.ts'),'utf8')).toBe('alpha\r\nbeta\r\ngamma\r\nthree\r\n');

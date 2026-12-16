@@ -13,16 +13,37 @@ function testMatches(data: Record<string, unknown>, commands: readonly CodingVer
     Array.isArray(data.args) && JSON.stringify(data.args) === JSON.stringify(command.args));
 }
 
+/** Only these tool-specific pre-write refusals prove that no write occurred. */
+export function refusedBeforeWrite(name: string, result: ToolResult, target: string): boolean {
+  if (!completedFailure(result)) return false;
+  const details = object(result.error?.details);
+  return details?.path === target && (
+    (name === 'edit_file' && details.mismatch === 'old_text_missing') ||
+    (name === 'edit_file_hashline' && details.mismatch === 'stale_hashline')
+  );
+}
+
+function completedFailure(result: ToolResult): boolean {
+  return !result.ok && !result.truncated && !result.backgroundTaskId && result.executionState === 'completed' &&
+    result.error?.code === 'TOOL_FAILED' && !result.error.outcomeUnknown;
+}
+
 /** Decide which tools to offer next, without dispatching or accepting the step. */
 export function nextSourcePhase(
   target: string,
   calls: readonly ToolCall[],
   results: readonly ToolResult[],
-  options: {refreshing:boolean; canRead:boolean; checkpointFailed:boolean},
+  options: {refreshing:boolean; canRead:boolean; checkpointFailed:boolean; staleRange?:{start:number;end:number} | undefined},
 ): 'work' | 'refresh' | 'review' {
   if (options.refreshing) {
     const refreshed = results.some((result,index) => {
       const read = object(result.data);
+      if (options.staleRange && read) {
+        const last = typeof read.totalLines === 'number' ? read.totalLines : Infinity;
+        if (typeof read.startLine !== 'number' || typeof read.endLine !== 'number' ||
+            read.startLine > Math.min(options.staleRange.start,last) ||
+            read.endLine < Math.min(options.staleRange.end,last)) return false;
+      }
       return calls[index]?.function.name === 'read_file' && result.ok && !result.error &&
         result.executionState === 'completed' && !result.backgroundTaskId &&
         read?.path === target && typeof read.content === 'string' && read.content.length > 0 &&
@@ -36,10 +57,7 @@ export function nextSourcePhase(
   const result = results[0];
   if (calls.length !== 1 || !result || result.truncated || result.backgroundTaskId ||
       result.executionState !== 'completed' || result.error?.outcomeUnknown) return 'work';
-  if (!result.ok && options.canRead && name === 'edit_file' && result.error?.code === 'TOOL_FAILED') {
-    const details = object(result.error.details);
-    if (details?.path === target && details.mismatch === 'old_text_missing') return 'refresh';
-  }
+  if (name && options.canRead && refusedBeforeWrite(name,result,target)) return 'refresh';
   const data = object(result.data);
   if (!options.checkpointFailed && (name === 'edit_file' || name === 'edit_file_hashline') &&
       result.ok && !result.error && data?.changed === true && data.path === target &&
@@ -53,6 +71,16 @@ export function nextSourcePhase(
  */
 export class ConvergenceGuard {
   private revision = 0;
+  private runtimeFailures = 0;
+  private runtimeState: 'unchecked' | 'passed' | 'failed' | 'pending' = 'unchecked';
+
+  get verificationState() { return this.runtimeState; }
+
+  // Only two consecutive confirmed failures qualify for one additional
+  // check of a distinct revision. Never retry a command with unknown outcome.
+  canCheckRevision(checked: ReadonlySet<string>, key: string): boolean {
+    return !checked.has(key) && (checked.size < 2 || (checked.size === 2 && this.runtimeFailures === 2));
+  }
   private lastPassedRevision: number | undefined;
   private passingRevisions = 0;
   private observedHashes = new Map<string,string>();
@@ -63,10 +91,11 @@ export class ConvergenceGuard {
 
   /** Only a normal, tool-free stop is eligible for this decision. */
   observeStepReview(content: string): ConvergenceRecord {
-    const marker = /^(STEP_READY|STEP_CONTINUE|STEP_BLOCKED)\s+\S/.exec(content.trim())?.[1];
-    const unique = content.match(/\bSTEP_(?:READY|CONTINUE|BLOCKED)\b/g)?.length === 1;
+    const marker = /^(STEP_READY|STEP_VERIFY|STEP_CONTINUE|STEP_BLOCKED)\s+\S/.exec(content.trim())?.[1];
+    const unique = content.match(/\bSTEP_(?:READY|VERIFY|CONTINUE|BLOCKED)\b/g)?.length === 1;
     let kind: ConvergenceRecord['kind'] = 'review_invalid';
-    if (unique && marker === 'STEP_READY') kind = 'review_ready';
+    if (unique && marker === 'STEP_READY' && (this.runtimeState === 'passed' || this.runtimeState === 'unchecked')) kind = 'review_ready';
+    if (unique && marker === 'STEP_VERIFY' && this.runtimeState === 'pending') kind = 'review_pending';
     if (unique && marker === 'STEP_CONTINUE') kind = 'review_continue';
     if (unique && marker === 'STEP_BLOCKED') kind = 'review_blocked';
     return {kind, revision:this.revision, passingRevisions:this.passingRevisions};
@@ -101,6 +130,7 @@ export class ConvergenceGuard {
     const isTest = singleCommand && completed(first) && commandData !== undefined && testMatches(commandData,this.tests);
     if (writeAttempt || (commandAttempt && !isTest)) {
       this.revision += 1;
+      if (this.runtimeState !== 'unchecked') this.runtimeState = 'pending';
       // Historical diagnostics stay visible, but no longer instruct the
       // model to finish or repair an obsolete revision.
       for (const id of this.hints.keys()) {
@@ -145,6 +175,8 @@ export class ConvergenceGuard {
     const data=object(result.data);
     if(!completed(result)||result.error||!data||data.truncated===true||!Number.isInteger(data.exitCode))return undefined;
     const code=data.exitCode as number;
+    this.runtimeState = code === 0 ? 'passed' : 'failed';
+    this.runtimeFailures = code === 0 ? 0 : this.runtimeFailures + 1;
     if(code!==0){
       this.passingRevisions=0;
       this.lastPassedRevision=undefined;

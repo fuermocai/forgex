@@ -102,7 +102,7 @@ compact 增加写入前验收预算余量估算（预留约两次当前输入规
 
 源码修改前若存在已完成前序步骤的完整目标文件读取和哈希，Runtime 经原 Dispatcher 再读取、比较哈希，只有完整且不超过 12 KiB 的相同快照才直接作为初始证据交给模型；不是文件缓存或跳过权限检查。后续写入后此证据仅是历史基线，不复用过期 hashline。报告记录 initialSourceRequested、initialSourceUsed（实际命中）和 stepAdmissionReserve。
 
-最后一个源码修改步骤在所有前序步骤正常完成后，对明确源码验收目标且所有已观察写操作均匹配对应目标的单次确认成功 edit_file / edit_file_hashline 新修订，最多自动运行两次配置测试，沿用 Dispatcher/审批/审计/预算，不给模型 run_command 权限。真实失败/通过结果作为工具响应的 model-only 提示；通过仍需模型正常结束并经过原末尾测试和最终 Quality Gate。不因测试通过强制结束或限制合法后续修改，未知执行结果不继续。仅用于可重复运行的显式配置测试，额外测试会增加执行时间。报告 convergenceTrace 保留检查点。新增 FAST19/20；此模式实际降耗待评测。
+最后一个源码修改步骤在所有前序步骤正常完成后，对明确源码验收目标且所有已观察写操作均匹配对应目标的单次确认成功 edit_file / edit_file_hashline 新修订，通常最多自动运行两次配置测试，连续两次确认失败后允许对新的内容哈希追加一次检查，沿用 Dispatcher/审批/审计/预算，不给模型 run_command 权限。真实失败/通过结果作为工具响应的 model-only 提示；通过仍需模型正常结束并经过原末尾测试和最终 Quality Gate。不因测试通过强制结束或限制合法后续修改，未知执行结果不继续。仅用于可重复运行的显式配置测试，额外测试会增加执行时间。报告 convergenceTrace 保留检查点。新增 FAST19/20；此模式实际降耗待评测。
 
 ## Plan 末尾测试单次修复（显式 opt-in）
 
@@ -110,7 +110,7 @@ compact 增加写入前验收预算余量估算（预留约两次当前输入规
 
 ## 单文件批量精确编辑
 
-compact 本地计划的 convergenceTrace 可包含 review_ready、review_continue、review_blocked、review_invalid，分别代表核对时模型报告本步就绪、要求继续、报告阻塞、回复缺少明确结论。只记录决策和对应版本计数。review_ready 不能代替独立验收。预算中断或截断可能没有核对决策，请同时检查 terminationReason、stepTrace 与 gateVerdict。
+compact 本地计划的 convergenceTrace 可包含 review_ready、review_pending、review_continue、review_blocked、review_invalid，分别代表核对时模型报告本步就绪、交给末尾测试复验、要求继续、报告阻塞、回复缺少明确结论。只记录决策和对应版本计数。review_ready 不能代替独立验收。预算中断或截断可能没有核对决策，请同时检查 terminationReason、stepTrace 与 gateVerdict。
 
 保留既有 edit_file 名称与 oldText/newText/replaceAll 参数，新增互斥的 edits:[{oldText,newText},...] 批量模式。一次最多 32 项、512 KiB 编辑文本，同一文件 2 MiB 上限。所有 oldText 均对同一原始快照唯一匹配（含重叠出现检查），编辑区间不能重叠、不能依赖前一项写入；全部验证后统一生成 diff 并原子写入，失败前不写入任何项。保留原有路径校验、工具权限、审批、审计和验收；写入前重新读取检测外部变更，不能保证跨进程 CAS。写入后无法确认内容时报告未知副作用，不自动重试。原有单处调用兼容，不扩展工具白名单。Plan、Fast、Repair 只要原先授权 edit_file 即可使用批量能力。FAST16 验证两处修改一次调用、仍需正常模型结束和真实测试通过；报告 stepTrace.tools[].batchEditCount 记录成功批量编辑的项数，不保存原文或新文本。真实模型是否主动使用批量模式及降耗效果尚未验证。
 

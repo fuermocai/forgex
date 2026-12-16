@@ -106,6 +106,24 @@ describe('scoped source version projection',()=>{
     result.content = result.content!.replace('a'.repeat(64),'b'.repeat(64));
     expect(projectSourceHistory(input,true)[2]).toEqual(edit);
   });
+  it('defers initial full-file hashes only on opt-in and retains every line and subsequent anchors', () => {
+    const content = Array.from({length:100},(_,i)=>'line '+i).join('\n');
+    const first = full('a',content);
+    const payload = JSON.parse(first.content!);
+    const hashes = Array.from({length:100},(_,i)=>({line:i+1,hash:'abc123def456'}));
+    Object.assign(payload.data,{endLine:100,totalLines:100,lineHashes:hashes});
+    first.content = JSON.stringify(payload);
+    const projected = projectSourceHistory([assistant,first],true,undefined,true);
+    expect(data(projected[1]!).content).toBe(content);
+    expect(data(projected[1]!).lineHashes).toBeUndefined();
+    expect(data(first).lineHashes).toEqual(hashes);
+    expect(measureRequest(projected,[],[assistant,first]).projectedSavings).toBeGreaterThan(500);
+    const second = {...first,tool_call_id:'b'};
+    const refreshed = projectSourceHistory([assistant,first,assistant,second],true,undefined,true);
+    expect(data(refreshed[3]!).lineHashes).toEqual(hashes);
+    const postWrite = projectSourceHistory([{...assistant,tool_calls:[call('e','edit_file')]},first],true,undefined,true);
+    expect(data(postWrite[1]!).lineHashes).toEqual(hashes);
+  });
   it('retains original distinct baseline and latest read with anchors; omits middle versions',()=>{
     const a=full('a','first\nsecond'),b=full('b','first\nthird'),z=full('z','last\nthird');
     const input=[assistant,a,assistant,b,assistant,z];

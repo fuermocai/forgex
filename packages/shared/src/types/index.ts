@@ -420,7 +420,7 @@ export interface CodingVerificationCommand { program: string; args: readonly str
 /** Evidence-only observed revision; not a restorable source snapshot. */
 export interface ConvergenceRecord {
   kind: 'checkpoint' | 'invalidated' | 'test_failed' | 'write_blocked'
-    | 'review_ready' | 'review_continue' | 'review_blocked' | 'review_invalid';
+    | 'review_ready' | 'review_pending' | 'review_continue' | 'review_blocked' | 'review_invalid';
   revision: number;
   passingRevisions: number;
   observedFileCount?: number;

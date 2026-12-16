@@ -86,6 +86,7 @@ export function projectSourceHistory(
   messages: readonly ChatMessage[],
   hashlineAvailable: boolean,
   handoff?: {original: string; injected: string; path: string},
+  deferInitialHashes = false,
 ): ChatMessage[] {
   const readOnlyBatches = new Set<number>();
   let lastWrite = -1;
@@ -192,14 +193,28 @@ export function projectSourceHistory(
   // Do not use older-reference deduplication here; latest read bodies and
   // explicit anchors must stay visible. Apply only existing diff projection
   // and remove irrelevant hashes when hashline is unavailable.
+  // An initial large full read supports exact replacement on its own.
+  // A later read (including the same full range) can request anchors.
+  const deferred = new Set<number>();
+  if (deferInitialHashes && hashlineAvailable && lastWrite < 0) {
+    for (const reads of byPath.values()) {
+      const first = reads[0];
+      if (first?.full && Array.isArray(first.data.lineHashes) && first.data.lineHashes.length > 32) {
+        deferred.add(first.index);
+      }
+    }
+  }
   return projected.map((message,index)=>{
     if(message.name==='read_file'){
-      if((hashlineAvailable && index > lastWrite)||!message.content)return message;
+      if((hashlineAvailable && index > lastWrite && !deferred.has(index))||!message.content)return message;
       let payload:RecordValue|undefined;
       try{payload=object(JSON.parse(message.content));}catch{return message;}
       const data=object(payload?.data);
       if(!payload||payload.ok!==true||!data)return message;
       const next={...data};delete next.lineHashes;
+      if (deferred.has(index) && typeof next.content === 'string') {
+        next.anchorNote = 'Complete source for edit_file. Only if exact matching is difficult, read the needed range for explicit line hashes.';
+      }
       if (index < lastWrite && typeof next.content === 'string') {
         next.sourceHistoryNote = 'Pre-write observation. Do not reuse anchors or assume unchanged content.';
       }

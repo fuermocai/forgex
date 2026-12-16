@@ -9,7 +9,7 @@ import { MetricsCollector } from '../src/runtime/metrics.js';
 import type { ToolDispatcher } from '../src/runtime/tool-dispatcher.js';
 
 const path = 'src/item.ts';
-const tools = ['read_file','edit_file'];
+const tools = ['read_file','edit_file','edit_file_hashline'];
 const usage = {promptTokens: 100, completionTokens: 20, totalTokens: 120};
 function call(name: string, id: string): ChatResponse {
   const args = name === 'read_file' ? {path} : {path,oldText:id,newText:id+'!'};
@@ -31,7 +31,7 @@ const mismatch: ToolResult = {
   ...result(null),ok:false,error:{code:'TOOL_FAILED',message:'missing',details:{path,mismatch:'old_text_missing'}},
 };
 
-async function run(replies: ChatResponse[], results: ToolResult[], exitCode?: number) {
+async function run(replies: ChatResponse[], results: ToolResult[], exitCode?: number | number[]) {
   const requests: ChatRequest[] = [];
   const provider: ModelProvider = {
     name:'test',
@@ -55,7 +55,7 @@ async function run(replies: ChatResponse[], results: ToolResult[], exitCode?: nu
     context:new ContextManager({systemPrompt:'test',contextWindow:32000,maxOutputTokens:1024}),
     dispatcher:{
       executeMany:async () => [results.shift()!],
-      execute:async () => result({exitCode:exitCode ?? 0}),
+      execute:async () => result({exitCode:Array.isArray(exitCode) ? exitCode.shift() : exitCode ?? 0}),
     } as unknown as ToolDispatcher,
   });
   const output = await loop.run('Update item', {
@@ -95,6 +95,21 @@ describe('compact source step review', () => {
     expect(trace.usage.toolCallsUsed).toBe(1);
   });
 
+  it('allows one tool-free clarification, charges both responses and refuses a second invalid decision', async () => {
+    const trace = await run([edit,answer('unclear'),answer('still unclear'),ready],[written],0);
+    expect(trace.output.reason).toBe('error');
+    expect(trace.offered).toEqual([tools,[],[]]);
+    expect(trace.kinds).toEqual(['checkpoint','review_invalid','review_invalid']);
+    expect(trace.usage.tokensUsed).toBe(360);
+  });
+
+  it('keeps checks available after registry rejection and accepts an explicit clarified review', async () => {
+    const rejected = {...mismatch,error:{code:'TOOL_INVALID_INPUT',message:'schema',details:[{code:'unrecognized_keys'}]}};
+    const trace = await run([edit,call('edit_file','corrected'),answer('unclear'),ready],[rejected,written],0);
+    expect(trace.output.reason).toBe('completed');
+    expect(trace.kinds).toEqual(['checkpoint','review_invalid','review_ready']);
+  });
+
   it('does not accept an unsupported stop after a concrete gap', async () => {
     const trace = await run([edit,answer('STEP_CONTINUE Missing empty input'),answer('done')],[written]);
     expect(trace.output.reason).toBe('error');
@@ -112,6 +127,47 @@ describe('compact source step review', () => {
     const trace = await run([edit,answer('blocked','length')],[written],1);
     expect(trace.offered).toEqual([tools,tools]);
     expect(trace.output.reason).toBe('output_truncated');
+  });
+
+  it('rechecks a new revision after two failures and a stale hashline refusal', async () => {
+    const stale = {...mismatch,error:{code:'TOOL_FAILED',message:'stale',details:{path,mismatch:'stale_hashline',offset:6,limit:2}}};
+    const trace = await run([
+      edit,call('edit_file','b'),call('edit_file_hashline','stale'),
+      call('read_file','other'),call('read_file','refresh'),call('edit_file','c'),ready,
+    ],[
+      written,result({path,changed:true,contentHash:'b'.repeat(64)}),stale,
+      result({path,content:'wrong range',startLine:1,endLine:1,totalLines:8}),
+      result({path,content:'line6\nline7',startLine:6,endLine:7,totalLines:8,requestedRangeComplete:true}),
+      result({path,changed:true,contentHash:'c'.repeat(64)}),
+    ],[1,1,0]);
+    expect(trace.offered).toEqual([tools,tools,tools,['read_file'],['read_file'],tools,[]]);
+    expect(trace.kinds).toEqual(['test_failed','test_failed','checkpoint','review_ready']);
+    expect(trace.usage.toolCallsUsed).toBe(9);
+    expect(trace.output.reason).toBe('completed');
+  });
+
+  it('keeps a failed checkpoint unresolved across reads', async () => {
+    const trace = await run([edit,call('read_file','r'),ready],[written,result({path,content:'a'})],1);
+    expect(trace.output.reason).toBe('error');
+    expect(trace.kinds).toEqual(['test_failed']);
+  });
+
+  it.each([['STEP_READY done','error'],['STEP_VERIFY corrected, final test pending','completed']])(
+    'requires explicit pending status on a fourth untested revision: %s',async (reply,reason) => {
+      const trace = await run([edit,call('edit_file','b'),call('edit_file','c'),call('edit_file','d'),answer(reply)],
+        ['a','b','c','d'].map(letter=>result({path,changed:true,contentHash:letter.repeat(64)})),[1,1,1]);
+      expect(trace.requests.at(-1)?.messages[0]?.content).toContain('STEP_VERIFY');
+      expect(trace.output.reason).toBe(reason);
+      expect(trace.usage.toolCallsUsed).toBe(7);
+      expect(trace.kinds.at(-1)).toBe(reason === 'completed' ? 'review_pending' : 'review_invalid');
+    });
+
+  it('offers an edit after identical full reads, but allows a required dependency read', async () => {
+    const read = result({path,content:'a',contentHash:'a'.repeat(64),startLine:1,endLine:1,totalLines:1});
+    const trace = await run([call('read_file','r1'),call('read_file','r2'),answer('STEP_NEED_READ imported types'),
+      call('read_file','r3'),edit,ready],[read,read,result({path:'other.ts'}),written]);
+    expect(trace.output.reason).toBe('completed');
+    expect(trace.offered).toEqual([tools,tools,['edit_file','edit_file_hashline'],tools,tools,[]]);
   });
 
   it('requires fresh target evidence after a mismatch, then permits a corrected edit', async () => {

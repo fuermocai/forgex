@@ -37,7 +37,11 @@ export function createHashlineEditTool(): ToolDefinition<Input> {
         const range = lines.slice(index,end);
         if (range.length !== expected.length || range.some((line,i) => hashLine(line.text) !== expected[i])) {
           return toolError('TOOL_FAILED', 'Hashline anchor is stale or does not match. Read the current range and retry.', {
-            details: { path: input.path, line: input.line, offset: input.line, limit: expected.length },
+            details: {
+              path: toWorkspaceRelative(ctx.workspaceRoot, absPath), mismatch: 'stale_hashline',
+              line: input.line, offset: input.line, limit: expected.length,
+              suggestedRead: {offset: Math.min(input.line, Math.max(1,lines.length)), limit: expected.length},
+            },
           });
         }
         if (input.followingHashes === undefined && /[\r\n]/.test(input.newText)) {

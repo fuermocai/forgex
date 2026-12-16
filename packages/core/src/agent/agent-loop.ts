@@ -39,15 +39,18 @@ import type { TaskBudgetController } from '@forgex/shared';
 import { Advisor, type AdvisorStage, type AdvisorReview } from './advisor.js';
 import { ProgressDetector, extractReadPaths } from './progress-detector.js';
 import { projectCodingMessages, projectSourceHistory, measureRequest, calibratePromptFactor } from '../context/request-projection.js';
-import { ConvergenceGuard, nextSourcePhase } from './convergence-guard.js';
+import { ConvergenceGuard, nextSourcePhase, refusedBeforeWrite } from './convergence-guard.js';
 
-const STEP_REVIEW = [
+function stepReviewPrompt(pending: boolean): string {
+  return [
   '当前步骤目标已确认写入。现在只核对本步骤，不调用工具。依据原始要求、实际编辑参数、工具结果检查行为和边界条件。后续文件与最终验证由计划调度。测试通过仅是局部证据。',
-  '回复必须以以下一个标记和空格开头，随后写明理由。',
-  'STEP_READY 已满足当前步骤，简述行为变化、证据和待验证项。',
+  '逐项核对原始约束，尤其检查测试未覆盖的输入和兼容性。回复只能以以下一个标记和空格开头，随后写明理由。不要标题、代码块或重复标记。',
+  pending ? 'STEP_VERIFY 当前写入尚未复验。说明修改怎样解决此前问题，明确未验证，交给计划末尾的确定性测试。仍有具体缺口时选择继续。'
+    : 'STEP_READY 已满足当前步骤，简述行为变化、证据和待验证项。',
   'STEP_CONTINUE 指明具体遗漏、反例或缺失的必要证据。下一轮将恢复工具，仅解决该缺口。不要为例行重读或润色继续。',
   'STEP_BLOCKED 无法安全完成，说明原因。',
-].join('\n');
+  ].join('\n');
+}
 
 export interface AgentLoopOptions {
   provider: ModelProvider;
@@ -245,13 +248,20 @@ export class AgentLoop {
     // completion itself. A concrete gap reopens the same authorized tool set.
     const target = compact && sourceProjection && options.runtimeOwnsVerification === 'plan'
       ? options.stepReviewTarget : undefined;
-    let phase: ReturnType<typeof nextSourcePhase> | 'continue' = 'work';
+    const deferInitialHashes = !!target && availableTools.some(spec => spec.function.name === 'edit_file');
+    let staleRange: {start:number;end:number} | undefined;
+    let phase: ReturnType<typeof nextSourcePhase> | 'continue' | 'focus' = 'work';
+    let focused = false;
+    let reviewClarified = false;
     let handoff: {original: string; injected: string; path: string} | undefined;
     const projectMessages = convergence || sourceProjection ? (messages: readonly ChatMessage[]) => {
-      const projected=sourceProjection?projectSourceHistory(messages,hashlineAvailable,handoff):projectCodingMessages(messages,hashlineAvailable);
+      const projected=sourceProjection?projectSourceHistory(messages,hashlineAvailable,handoff,deferInitialHashes):projectCodingMessages(messages,hashlineAvailable);
       const request = convergence ? convergence.project(projected) : projected;
-      if ((phase === 'review' || phase === 'refresh') && request[0]?.role === 'system') {
-        const instruction = phase === 'review' ? STEP_REVIEW :
+      if ((phase === 'review' || phase === 'refresh' || phase === 'focus') && request[0]?.role === 'system') {
+        const instruction = phase === 'focus'
+          ? '已重复读取相同源码，当前步骤已有完整目标读取证据。若证据充分，请直接按要求批量编辑。若仍缺必要信息，回复 STEP_NEED_READ 加具体缺失的文件或范围及原因，下轮恢复读取。不得为结束步骤而猜测修改。'
+          : phase === 'review' ? stepReviewPrompt(convergence?.verificationState === 'pending') :
+          staleRange ? 'Hashline 锚点已失效，未写入。用 read_file 重新读取目标文件第 '+staleRange.start+' 至 '+staleRange.end+' 行。只可使用新返回的锚点或原文。' :
           '上次精确替换未匹配，未写入。先用 read_file 读取目标原文。优先按 suggestedRead 小范围读取，必要时先检索定位。读取成功后恢复编辑工具，逐字复制当前唯一原文，禁止猜测。';
         request[0] = {...request[0], content: request[0].content + '\n' + instruction};
       }
@@ -277,7 +287,6 @@ export class AgentLoop {
     }
     this.append([{ role: 'user', content: userText }]);
     this.events.emit({type:'user:message',text:userText,ts:Date.now()});
-    let runtimeChecks=0;
     const checkedRevisions=new Set<string>();
 
     for (let iteration = 1; ; iteration += 1) {
@@ -331,7 +340,9 @@ export class AgentLoop {
 
       // 2. 上下文接近预算：只走确定性压缩，不再为摘要额外调用模型。
       //    会话轮换由 Agent 在本轮正常结束后按 90% 阈值执行，不打断这里的工具调用。
-      const toolSpecs = phase === 'review' ? [] : phase === 'refresh'
+      const toolSpecs = phase === 'focus'
+        ? availableTools.filter(spec => ['edit_file','edit_file_hashline'].includes(spec.function.name))
+        : phase === 'review' ? [] : phase === 'refresh'
         ? availableTools.filter(spec => ['read_file','grep_search'].includes(spec.function.name))
         : availableTools;
       const contextRequest = { additionalMessages: contextMessages, tools: toolSpecs, ...(projectMessages ? { projectMessages, estimateFactor: promptFactor } : {}) };
@@ -573,21 +584,33 @@ export class AgentLoop {
         return { text: content || lastText, reason: 'content_filtered', iterations, toolCalls: totalToolCalls, toolResults: allToolResults };
       }
 
-      if ((phase === 'review' || phase === 'refresh') && toolCalls.some(call => !toolSpecs.some(spec => spec.function.name === call.function.name))) {
+      if ((phase === 'review' || phase === 'refresh' || phase === 'focus') && toolCalls.some(call => !toolSpecs.some(spec => spec.function.name === call.function.name))) {
         const skipped = synthesizeResults(toolCalls, 'TOOL_NOT_ALLOWED', '当前阶段未开放该工具。');
         this.appendToolMessages(toolCalls, skipped);
         allToolResults.push(...toolCalls.map((call,index) => ({toolName:call.function.name,result:skipped[index]!})));
         const error = new ForgeError('PROVIDER_ERROR', 'Unexpected tool call during step review or source refresh');
         return {text:content,reason:'error',iterations,toolCalls:totalToolCalls,toolResults:allToolResults,error:toToolErrorInfo(error)};
       }
-      if ((phase === 'refresh' || phase === 'continue') && !toolCalls.length && response.finishReason === 'stop') {
+      if (phase === 'focus' && !toolCalls.length && response.finishReason === 'stop' && /^STEP_NEED_READ\s+\S/.test(content.trim())) {
+        phase = 'continue';
+        this.append([{role:'user',content:'[Runtime] 已恢复读取，请只获取所缺证据。'}]);
+        continue;
+      }
+      const unresolved = target && phase !== 'review' &&
+        (convergence?.verificationState === 'failed' || convergence?.verificationState === 'pending');
+      if ((phase === 'refresh' || phase === 'continue' || unresolved) && !toolCalls.length && response.finishReason === 'stop') {
         const error = new ForgeError('PLANNING_VERIFICATION_FAILED', '尚未取得继续处理所需的工具证据');
         return {text:content,reason:'error',iterations,toolCalls:totalToolCalls,toolResults:allToolResults,error:toToolErrorInfo(error)};
       }
       if (phase === 'review' && convergence && response.finishReason === 'stop') {
         const record = convergence.observeStepReview(content);
         this.events.emit({type:'convergence',record,ts:Date.now()});
-        if (record.kind !== 'review_ready' && record.kind !== 'review_continue') {
+        if (record.kind === 'review_invalid' && !reviewClarified) {
+          reviewClarified = true;
+          this.append([{role:'user',content:'[Runtime] 核对回复格式无效。请重新对照原始要求逐项检查，特别关注未被测试覆盖的行为。首行以一个允许的标记和空格开头，后接理由，不加标题、代码块或其他标记。发现遗漏请请求继续。'}]);
+          continue;
+        }
+        if (record.kind !== 'review_ready' && record.kind !== 'review_pending' && record.kind !== 'review_continue') {
           const error = new ForgeError('PLANNING_VERIFICATION_FAILED',
             record.kind === 'review_blocked' ? '模型报告当前步骤受阻' : '步骤核对缺少明确结论');
           return {text:content,reason:'error',iterations,toolCalls:totalToolCalls,toolResults:allToolResults,error:toToolErrorInfo(error)};
@@ -693,28 +716,33 @@ export class AgentLoop {
       // Bounded advisory check only after one confirmed source edit. No extra
       // model permission, no automatic completion, no cached final gate.
       const checkpoint=options.runtimeCheckpoint;
-      let checkpointFailed = false;
       const single=results[0];
       const data=single?.data;
       const onlyTargetWrites=checkpoint!==undefined&&allToolResults.every(t=>{
         if(!['edit_file','edit_file_hashline','write_file'].includes(t.toolName))return true;
+        if (refusedBeforeWrite(t.toolName,t.result,checkpoint.target)) return true;
+        // Registry schema validation failed before dispatch. Never infer
+        // this from model text, generic tool errors, or a policy rejection.
+        if (t.result.executionState === 'completed' && !t.result.ok && !t.result.truncated &&
+            !t.result.backgroundTaskId && !t.result.error?.outcomeUnknown &&
+            t.result.error?.code === 'TOOL_INVALID_INPUT' && Array.isArray(t.result.error.details) &&
+            t.result.error.details.length > 0) return true;
         const d=t.result.data;
         return t.result.ok&&!t.result.truncated&&t.result.executionState==='completed'&&!t.result.error&&d&&typeof d==='object'&&!Array.isArray(d)&&d.path===checkpoint.target;
       });
-      if(compact&&convergence&&checkpoint&&onlyTargetWrites&&runtimeChecks<2&&toolCalls.length===1&&['edit_file','edit_file_hashline'].includes(toolCalls[0]!.function.name)&&single?.ok&&!single.truncated&&single.executionState==='completed'&&!single.error&&data&&typeof data==='object'&&!Array.isArray(data)&&data.changed===true&&typeof data.path==='string'&&typeof data.contentHash==='string'&&/^[a-f0-9]{64}$/i.test(data.contentHash)&&!signal.aborted&&options.budgetLedger&&!options.budgetLedger.exceededReason){
+      if(compact&&convergence&&checkpoint&&onlyTargetWrites&&toolCalls.length===1&&['edit_file','edit_file_hashline'].includes(toolCalls[0]!.function.name)&&single?.ok&&!single.truncated&&single.executionState==='completed'&&!single.error&&data&&typeof data==='object'&&!Array.isArray(data)&&data.changed===true&&typeof data.path==='string'&&typeof data.contentHash==='string'&&/^[a-f0-9]{64}$/i.test(data.contentHash)&&!signal.aborted&&options.budgetLedger&&!options.budgetLedger.exceededReason){
         const key=data.path+':'+data.contentHash;
-        if(!checkedRevisions.has(key)){
+        if(convergence.canCheckRevision(checkedRevisions,key)){
           if(!options.budgetLedger.recordToolCalls(1)){
             const error=new ForgeError('BUDGET_EXCEEDED','Runtime checkpoint tool budget unavailable');
             return {text:lastText,reason:'error',iterations,toolCalls:totalToolCalls,toolResults:allToolResults,error:toToolErrorInfo(error)};
           }
-          checkedRevisions.add(key);runtimeChecks++;
+          checkedRevisions.add(key);
           const checked=await this.dispatcher.execute({id:'runtime_checkpoint_'+uuid(),type:'function',function:{name:'run_command',arguments:JSON.stringify({program:checkpoint.program,args:checkpoint.args,cwd:'.',runInBackground:false,timeoutMs:60000})}},
             {sessionId:this.sessionId,signal,allowedTools:new Set(['run_command']),taskBudget:options.budgetLedger});
           metrics.recordTool(checked);totalToolCalls++;
           allToolResults.push({toolName:'run_command',result:checked});
           const record=convergence.observeRuntimeTest(toolCalls[0]!.id,checked);
-          checkpointFailed = record?.kind === 'test_failed';
           if(record)this.events.emit({type:'convergence',record,ts:Date.now()});
           else{
             const error=new ForgeError('PLANNING_VERIFICATION_FAILED','Runtime checkpoint had no confirmed foreground exit; refusing to continue');
@@ -728,11 +756,36 @@ export class AgentLoop {
         return {text:lastText,reason:'error',iterations,toolCalls:totalToolCalls,toolResults:allToolResults,error:toToolErrorInfo(error)};
       }
       if (target) {
+        const beforeWrite = !focused && phase === 'work' && toolCalls.length === 1 && toolCalls[0]?.function.name === 'read_file' &&
+          availableTools.some(spec => spec.function.name === 'edit_file') &&
+          allToolResults.every(t => !['edit_file','edit_file_hashline','write_file'].includes(t.toolName));
         phase = nextSourcePhase(target, toolCalls, results, {
           refreshing: phase === 'refresh',
           canRead: availableTools.some(spec => spec.function.name === 'read_file'),
-          checkpointFailed,
+          checkpointFailed: convergence?.verificationState === 'failed',
+          staleRange,
         });
+        if (beforeWrite && single?.ok && single.executionState === 'completed' && !single.truncated &&
+            data && typeof data === 'object' && !Array.isArray(data) && data.path === target &&
+            data.startLine === 1 && data.endLine === data.totalLines && typeof data.content === 'string' &&
+            typeof data.contentHash === 'string' && /^[a-f0-9]{64}$/i.test(data.contentHash) &&
+            allToolResults.slice(0,-1).some(t => {
+              const old = t.result.data;
+              return t.toolName === 'read_file' && t.result.ok && !t.result.truncated && t.result.executionState === 'completed' &&
+                old && typeof old === 'object' && !Array.isArray(old) && old.path === target &&
+                old.contentHash === data.contentHash && old.content === data.content;
+            })) {
+          focused = true;
+          phase = 'focus';
+        }
+        if (phase !== 'refresh') staleRange = undefined;
+        else if (toolCalls[0]?.function.name === 'edit_file_hashline') {
+          const detail = single?.error?.details;
+          if (detail && typeof detail === 'object' && !Array.isArray(detail) &&
+              typeof detail.offset === 'number' && typeof detail.limit === 'number') {
+            staleRange = {start:detail.offset,end:detail.offset + detail.limit - 1};
+          }
+        }
       }
 
       // Reset stagnation only on novel, tool-confirmed local file evidence.
