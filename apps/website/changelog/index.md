@@ -1,8 +1,24 @@
 # 版本与更新日志
 
-当前版本 **0.7.2**（以仓库根目录 `package.json` 与 npm 包 `forgex-agent` 为准）。
+当前版本 **1.0.0**（以仓库根目录 `package.json` 与 npm 包 `forgex-agent` 为准）。
 
 完整发布记录、安装包与变更明细见 [GitHub Releases](https://github.com/fuermocai/forgex/releases)。
+
+## ForgeX 1.0.0
+
+- CLI 提供 TUI、交互式会话、任务运行和本地 JSONL RPC；Python 与 Go 宿主客户端可通过 `forgex rpc` 连接 Agent Runtime。
+- `forgex-agent/sdk` 提供单 Agent 嵌入接口；宿主负责模型凭据，并可注入自己的模型 Provider 和应用工具。
+- 任务运行支持结构化计划、确定性步骤验收、质量门禁、持久化恢复与显式的一次修复流程。
+- CLI 主要支持 Windows 与 Linux；macOS 基础编码功能仍为预览，macOS 本机 DevOps 诊断暂不支持。桌面端仅提供 Windows x64 预览安装包。
+- Windows SRT 沙箱仍为 Alpha。SSH 远程命令不受本机 OS 沙箱隔离；Git worktree 隔离文件与分支，不提供进程或网络隔离。
+
+升级命令：
+
+```bash
+npm install -g forgex-agent@1.0.0
+forgex doctor
+forgex sandbox
+```
 
 ## 近期能力
 

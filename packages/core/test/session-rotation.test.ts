@@ -9,7 +9,7 @@
  *  - 超长交接材料被截断，不会造成连续轮换；
  *  - 摘要不再额外调用模型，超预算请求仍由确定性压缩保护。
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -298,9 +298,11 @@ describe('会话轮换（Agent）', () => {
     const { agent, events } = createAgent({ baseUrl: fake.baseUrl });
     const before = agent.sessionId;
     const controller = new AbortController();
-    setTimeout(() => controller.abort(), 60);
 
-    const result = await agent.run(hugeInput(), { signal: controller.signal });
+    const running = agent.run(hugeInput(), { signal: controller.signal });
+    await vi.waitFor(() => expect(fake?.requests).toHaveLength(1));
+    controller.abort();
+    const result = await running;
 
     expect(result.reason).toBe('aborted');
     expect(result.rotation).toBeUndefined();

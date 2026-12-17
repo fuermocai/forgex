@@ -1,6 +1,6 @@
 {
   "name": "forgex-agent",
-  "version": "0.7.4",
+  "version": "1.0.0",
   "license": "MIT",
   "private": true,
   "type": "module",
