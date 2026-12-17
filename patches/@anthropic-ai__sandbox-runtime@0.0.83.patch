@@ -1,0 +1,222 @@
+diff --git a/dist/sandbox/decider-client.js b/dist/sandbox/decider-client.js
+index e7de502d0eb713a4dcf936fc6355a6e65fded0ca..78158bfe4b8ed5cfb54e92fd4571ae70e6e482fb 100644
+--- a/dist/sandbox/decider-client.js
++++ b/dist/sandbox/decider-client.js
+@@ -131,10 +131,10 @@ function hasControl(s) {
+ const lowerName = z.string().refine(n => TOKEN.test(n) && n === n.toLowerCase());
+ const headerValue = z.string().refine(v => !hasControl(v));
+ const nonEmptyHeaderObject = z
+-    .record(lowerName, z.array(headerValue))
++    .record(lowerName, z.array(headerValue).max(256))
+     .refine(o => Object.keys(o).length > 0);
+ const id = z.number().int().min(1).max(MAX_ID);
+-const uniqueList = (item) => z.array(item).refine(l => new Set(l).size === l.length);
++const uniqueList = (item) => z.array(item).max(4096).refine(l => new Set(l).size === l.length);
+ const helloSchema = z
+     .object({
+     t: z.literal('hello'),
+diff --git a/dist/sandbox/sandbox-config.js b/dist/sandbox/sandbox-config.js
+index 921c9801378a2c7ea99dae582a7f4298826748fb..22555167f96d72a7b2c1276cd7ea8d5cb9846e4b 100644
+--- a/dist/sandbox/sandbox-config.js
++++ b/dist/sandbox/sandbox-config.js
+@@ -12,6 +12,7 @@ import { ALLOWED_DOMAIN_ENTRY_MESSAGE, DOMAIN_PATTERN_MESSAGE, hasValidIpv6Brack
+ import { parseAddressRange } from './address.js';
+ import { containsGlobCharsForPlatform } from './sandbox-utils.js';
+ import { getPlatform } from '../utils/platform.js';
++const MAX_CONFIG_ARRAY_ITEMS = 4096;
+ /**
+  * Schema for domain patterns (e.g., "example.com", "*.npmjs.org")
+  * Validates that domain patterns are safe and don't include overly broad wildcards
+@@ -62,9 +63,7 @@ const filesystemPathEntrySchema = z.union([
+     z.object({ path: filesystemPathSchema, literal: z.literal(true) }).strict(),
+ ], {
+     errorMap: (issue, ctx) => issue.code === z.ZodIssueCode.invalid_union
+-        ? {
+-            message: 'Expected a path, or { "path": "<path>", "literal": true }',
+-        }
++        ? { message: 'Expected a path, or { "path": "<path>", "literal": true }' }
+         : { message: ctx.defaultError },
+ });
+ /**
+@@ -87,6 +86,7 @@ const MitmProxyConfigSchema = z.object({
+     domains: z
+         .array(domainPatternSchema)
+         .min(1)
++        .max(MAX_CONFIG_ARRAY_ITEMS)
+         .describe('Domains to route through the MITM proxy (e.g., ["api.example.com", "*.internal.org"])'),
+ });
+ /**
+@@ -302,6 +302,7 @@ export const CredentialFileConfigSchema = z.object({
+      */
+     maskClaims: z
+         .array(z.string().min(1))
++        .max(1024)
+         .optional()
+         .describe('Names of top-level payload claims to mask inside each decoded ' +
+         'value, instead of replacing the whole token. Each named claim ' +
+@@ -326,6 +327,7 @@ export const CredentialFileConfigSchema = z.object({
+         'or decode set; accepted but ignored otherwise.'),
+     injectHosts: z
+         .array(domainPatternSchema)
++        .max(MAX_CONFIG_ARRAY_ITEMS)
+         .optional()
+         .describe('Optional narrowing of where the proxy substitutes this credential. ' +
+         'If unset, defaults to network.allowedDomains — the credential is ' +
+@@ -445,6 +447,7 @@ export const CredentialEnvVarConfigSchema = z.object({
+      */
+     maskClaims: z
+         .array(z.string().min(1))
++        .max(1024)
+         .optional()
+         .describe('Names of top-level payload claims to mask inside the decoded ' +
+         'value, instead of replacing the whole token. Each named claim ' +
+@@ -455,6 +458,7 @@ export const CredentialEnvVarConfigSchema = z.object({
+         'mode is "mask"; accepted but ignored for "deny".'),
+     injectHosts: z
+         .array(domainPatternSchema)
++        .max(MAX_CONFIG_ARRAY_ITEMS)
+         .optional()
+         .describe('Optional narrowing of where the proxy substitutes this credential. ' +
+         'If unset, defaults to network.allowedDomains — the credential is ' +
+@@ -551,10 +555,12 @@ export const CredentialsConfigSchema = z
+     .object({
+     files: z
+         .array(CredentialFileConfigSchema)
++        .max(MAX_CONFIG_ARRAY_ITEMS)
+         .optional()
+         .describe('Credential files or directories to protect'),
+     envVars: z
+         .array(CredentialEnvVarConfigSchema)
++        .max(MAX_CONFIG_ARRAY_ITEMS)
+         .optional()
+         .describe('Environment variables to protect'),
+     allowPlaintextInject: z
+@@ -566,6 +572,7 @@ export const CredentialsConfigSchema = z
+         'for trusted-network test fixtures.'),
+     awsPairs: z
+         .array(AwsPairConfigSchema)
++        .max(MAX_CONFIG_ARRAY_ITEMS)
+         .optional()
+         .describe('Explicit groupings of masked env vars into AWS credential pairs ' +
+         'for SigV4 re-signing, for non-standard variable names. The ' +
+@@ -584,10 +591,12 @@ export const CredentialsConfigSchema = z
+ export const NetworkConfigSchema = z.object({
+     allowedDomains: z
+         .array(domainPortPatternSchema)
++        .max(MAX_CONFIG_ARRAY_ITEMS)
+         .describe('List of allowed domains (e.g., ["github.com", "*.npmjs.org", "api.example.com:443"]). ' +
+         'An optional ":port" suffix restricts the entry to that destination port.'),
+     deniedDomains: z
+         .array(deniedDomainPatternSchema)
++        .max(MAX_CONFIG_ARRAY_ITEMS)
+         .describe('List of denied domains. Unlike allowedDomains, a bare "*" is accepted here (deny-all). ' +
+         'An optional ":port" suffix (e.g., "*:22") restricts the entry to that destination port.'),
+     deniedDomainReasons: z
+@@ -602,6 +611,7 @@ export const NetworkConfigSchema = z.object({
+         .describe('If true, hosts not in allowedDomains are denied without consulting the ask callback, and a per-command allow list (registerCommandNetworkLists) is ignored. Set this when allowedDomains is policy enforcement, not a prompt-suppression hint.'),
+     deniedResolvedAddresses: z
+         .array(addressRangeSchema)
++        .max(MAX_CONFIG_ARRAY_ITEMS)
+         .optional()
+         .describe('IP addresses / CIDR ranges (IPv4 or IPv6, unbracketed) that an allowed HOSTNAME must not resolve to, ' +
+         'in addition to the built-in set (see README "Resolved-address check") and any IP literal listed in ' +
+@@ -610,6 +620,7 @@ export const NetworkConfigSchema = z.object({
+         'for connections routed through parentProxy (including one taken from HTTP_PROXY/HTTPS_PROXY) or mitmProxy (that hop resolves the name).'),
+     allowUnixSockets: z
+         .array(z.string())
++        .max(MAX_CONFIG_ARRAY_ITEMS)
+         .optional()
+         .describe('macOS only: Unix socket paths to allow. Ignored on Linux (seccomp cannot filter by path).'),
+     allowAllUnixSockets: z
+@@ -638,6 +649,7 @@ export const NetworkConfigSchema = z.object({
+     }, {
+         message: 'Wildcards are only allowed as a single trailing "*" (e.g., "com.example.*" or "*" for all services).',
+     }))
++        .max(MAX_CONFIG_ARRAY_ITEMS)
+         .optional()
+         .describe('macOS only: Additional XPC/Mach service names to allow looking up. Supports trailing-wildcard prefix matching (e.g., "2BUA8C4S2C.com.1password.*"). Needed for tools like 1Password CLI, Playwright, or the iOS Simulator that communicate via XPC.'),
+     httpProxyPort: z
+@@ -681,6 +693,7 @@ export const NetworkConfigSchema = z.object({
+         'always apply.'),
+     stripResponseHeaders: z
+         .array(z.string().min(1))
++        .max(256)
+         .optional()
+         .describe('Response headers never passed back to the sandboxed client, matched ' +
+         'case-insensitively with "-", "_" and "." folded (e.g. ["set-cookie"]).'),
+@@ -733,6 +746,7 @@ export const NetworkConfigSchema = z.object({
+             .describe('Path to the PEM-encoded private key for caCertPath.'),
+         excludeDomains: z
+             .array(domainPatternSchema)
++            .max(MAX_CONFIG_ARRAY_ITEMS)
+             .optional()
+             .describe('Domain patterns (same syntax as allowedDomains) whose HTTPS ' +
+             'connections are NOT terminated. Matching CONNECTs are opaque ' +
+@@ -748,6 +762,7 @@ export const NetworkConfigSchema = z.object({
+             'allowedDomains; this list only changes how they are tunnelled.'),
+         extraCaCertPaths: z
+             .array(z.string().min(1))
++            .max(MAX_CONFIG_ARRAY_ITEMS)
+             .optional()
+             .describe('Paths to PEM CA certificate files appended to the trust bundle ' +
+             'the sandboxed child is pointed at, after the MITM CA and the ' +
+@@ -816,17 +831,21 @@ export const FilesystemConfigSchema = z.object({
+         'still apply. On Linux, /dev is still replaced by the bwrap minimal devtmpfs.'),
+     denyRead: z
+         .array(filesystemPathEntrySchema)
++        .max(MAX_CONFIG_ARRAY_ITEMS)
+         .describe('Paths denied for reading'),
+     allowRead: z
+         .array(filesystemPathEntrySchema)
++        .max(MAX_CONFIG_ARRAY_ITEMS)
+         .optional()
+         .describe('Paths to re-allow reading within denied regions (takes precedence over denyRead). ' +
+         'Use with denyRead to deny a broad region then allow back specific subdirectories.'),
+     allowWrite: z
+         .array(filesystemPathEntrySchema)
++        .max(MAX_CONFIG_ARRAY_ITEMS)
+         .describe('Paths allowed for writing'),
+     denyWrite: z
+         .array(filesystemPathEntrySchema)
++        .max(MAX_CONFIG_ARRAY_ITEMS)
+         .describe('Paths denied for writing (takes precedence over allowWrite)'),
+     allowGitConfig: z
+         .boolean()
+@@ -838,7 +857,7 @@ export const FilesystemConfigSchema = z.object({
+  * Maps command patterns to filesystem paths to ignore violations for.
+  */
+ export const IgnoreViolationsConfigSchema = z
+-    .record(z.string(), z.array(z.string()))
++    .record(z.string(), z.array(z.string()).max(MAX_CONFIG_ARRAY_ITEMS))
+     .describe('Map of command patterns to filesystem paths to ignore violations for. Use "*" to match all commands');
+ /**
+  * Ripgrep configuration schema
+@@ -847,6 +866,7 @@ export const RipgrepConfigSchema = z.object({
+     command: z.string().describe('The ripgrep command to execute'),
+     args: z
+         .array(z.string())
++        .max(256)
+         .optional()
+         .describe('Additional arguments to pass before ripgrep args'),
+     argv0: z
+@@ -862,6 +882,7 @@ export const RipgrepConfigSchema = z.object({
+ export const GitConfigSchema = z.object({
+     safeDirectories: z
+         .array(z.string())
++        .max(MAX_CONFIG_ARRAY_ITEMS)
+         .default([])
+         .describe('Directories git should treat as safe (`safe.directory`) even though ' +
+         "they're owned by a different user inside the sandbox. Use for the " +
+diff --git a/package.json b/package.json
+index 8a0239b5fcb30211bd9bcd51be96f355f0a49195..f2bcd2c61e679a36453dbd59f2345ecfb0fa4966 100644
+--- a/package.json
++++ b/package.json
+@@ -31,7 +31,7 @@
+     "@pondwader/socks5-server": "^1.0.10",
+     "commander": "^12.1.0",
+     "node-forge": "^1.4.0",
+-    "zod": "^3.25.0"
++    "zod": "4.6.7"
+   },
+   "peerDependencies": {
+     "@microsoft/mxc-sdk": "^1.0.1"

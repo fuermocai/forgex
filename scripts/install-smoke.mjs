@@ -5,7 +5,7 @@
  *   不传路径时默认找 dist-npm-*.tgz / forgex-agent-*.tgz，或先 npm pack dist-npm。
  *
  * 做什么：
- *  1. 检查 tarball 清单：只允许 package.json / main.js / README.md / LICENSE；
+ *  1. 检查 tarball 清单：仅 CLI/SDK 文件和声明的 sandbox-runtime/Zod bundle；
  *     不含 .env、数据库、日志、测试产物；bundle 内无 workspace:*、@forgex/*、
  *     仓库绝对路径、疑似 API Key。
  *  2. 在隔离 HOME（临时目录，绝无 FORGEX_* / 厂商 Key 环境变量）下
@@ -17,7 +17,7 @@
  * 不做什么：不发布、不访问真实模型 API、不触碰用户真实 HOME。
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -33,6 +33,10 @@ const ALLOWED_FILES = new Set([
   'README.md',
   'LICENSE',
 ]);
+const BUNDLED_PACKAGE_PREFIXES = [
+  'node_modules/@anthropic-ai/sandbox-runtime/',
+  'node_modules/zod/',
+];
 /** 与 prepare-npm.mjs 声明的运行时依赖保持一致（zod 进入 SDK 声明） */
 const RUNTIME_DEPENDENCIES = ['@anthropic-ai/sandbox-runtime', 'ink', 'react', 'ssh2', 'zod'];
 
@@ -121,6 +125,10 @@ const work = join(tmpdir(), `forgex-install-smoke-${Date.now()}-${Math.random().
 const home = join(work, 'home');
 const prefix = join(work, 'prefix');
 for (const dir of [home, prefix]) mkdirSync(dir, { recursive: true });
+writeFileSync(
+  join(prefix, 'package.json'),
+  JSON.stringify({ name: 'forgex-install-smoke', version: '1.0.0', private: true }, null, 2),
+);
 
 const versionTs = /VERSION\s*=\s*['"]([^'"]+)['"]/.exec(readFileSync(join(root, 'apps/cli/src/version.ts'), 'utf8'))?.[1];
 
@@ -137,11 +145,13 @@ try {
   const packInfo = JSON.parse(packList.stdout)[0];
   const pkgDir = join(root, 'dist-npm');
   const files = packInfo.files.map((f) => f.path.replaceAll('\\', '/'));
-  const unexpected = files.filter((f) => !ALLOWED_FILES.has(f));
+  const unexpected = files.filter((f) =>
+    !ALLOWED_FILES.has(f) && !BUNDLED_PACKAGE_PREFIXES.some((prefix) => f.startsWith(prefix)),
+  );
   if (unexpected.length > 0) fail(`tarball 含未声明的文件: ${unexpected.join(', ')}`);
-  else ok(`tarball 清单干净：仅 ${[...ALLOWED_FILES].join(' / ')}（共 ${files.length} 个文件）`);
+  else ok(`tarball 清单干净：CLI/SDK 文件及 sandbox-runtime/Zod bundle（共 ${files.length} 个文件）`);
 
-  const forbiddenPatterns = /\.(env|log|db)$|(^|\/)(coverage|\.git|node_modules)(\/|$)/i;
+  const forbiddenPatterns = /\.(env|log|db)$|(^|\/)(coverage|\.git)(\/|$)/i;
   const bad = files.filter((f) => forbiddenPatterns.test(f));
   if (bad.length > 0) fail(`tarball 含疑似敏感/构建残留文件: ${bad.join(', ')}`);
   else ok('无 .env / 数据库 / 日志 / 测试产物');
@@ -161,6 +171,17 @@ try {
   if (!pkg.exports?.['./sdk']) fail('package.json 缺少 exports["./sdk"] 子路径导出');
   else if (pkg.exports['./sdk']?.import !== './sdk.js') fail(`exports["./sdk"].import = ${pkg.exports['./sdk']?.import}，应为 ./sdk.js`);
   else ok('exports["./sdk"] 指向 sdk.js（含类型声明）');
+  if (!pkg.bundledDependencies?.includes('@anthropic-ai/sandbox-runtime') || !pkg.bundledDependencies?.includes('zod')) {
+    fail('package.json 未将补丁版 sandbox-runtime 和 Zod 声明为 bundledDependencies');
+  } else {
+    const runtimePkg = JSON.parse(readFileSync(join(pkgDir, 'node_modules/@anthropic-ai/sandbox-runtime/package.json'), 'utf8'));
+    const zodPkg = JSON.parse(readFileSync(join(pkgDir, 'node_modules/zod/package.json'), 'utf8'));
+    if (runtimePkg.dependencies?.zod !== '4.6.7' || zodPkg.version !== '4.6.7') {
+      fail(`bundle 内依赖不匹配：sandbox-runtime zod=${runtimePkg.dependencies?.zod}, zod=${zodPkg.version}`);
+    } else {
+      ok('补丁版 sandbox-runtime 与 Zod 4.6.7 已打入 tarball');
+    }
+  }
   if (!['main.js', './main.js'].includes(pkg.bin?.forgex ?? '')) fail(`bin.forgex = ${pkg.bin?.forgex}，应为 main.js`);
   if (versionTs && pkg.version !== versionTs) fail(`包版本 ${pkg.version} != version.ts ${versionTs}`);
   else if (versionTs) ok(`包版本与仓库一致：${pkg.version}`);
@@ -187,6 +208,38 @@ try {
     fail(`npm install 失败（exit ${install.code}）:\n${install.stderr.slice(0, 800)}`);
   } else {
     ok(`npm install 成功 → ${prefix}`);
+  }
+
+  const zodTree = await runNpm(['ls', 'zod', '--all', '--json', '--prefix', prefix], env, work);
+  if (zodTree.code !== 0) {
+    fail(`npm ls zod 失败（exit ${zodTree.code}）: ${(zodTree.stderr || zodTree.stdout).slice(0, 500)}`);
+  } else {
+    const versions = [];
+    const collectZodVersions = (node) => {
+      for (const [name, dependency] of Object.entries(node.dependencies ?? {})) {
+        if (name === 'zod' && dependency.version) versions.push(dependency.version);
+        collectZodVersions(dependency);
+      }
+    };
+    collectZodVersions(JSON.parse(zodTree.stdout));
+    if (versions.length === 0 || versions.some((version) => version !== '4.6.7')) {
+      fail(`安装后的依赖树含非预期 Zod 版本: ${versions.join(', ') || '未找到 Zod'}`);
+    } else {
+      ok(`安装后的依赖树仅含 Zod ${[...new Set(versions)].join(', ')}`);
+    }
+  }
+
+  const audit = await runNpm(
+    ['audit', '--omit=dev', '--audit-level=high', '--registry=https://registry.npmjs.org/', '--prefix', prefix],
+    env,
+    work,
+  );
+  if (audit.code !== 0) {
+    fail(`npm audit --omit=dev 失败（exit ${audit.code}）:\n${(audit.stderr || audit.stdout).slice(0, 1200)}`);
+  } else if (!/found 0 vulnerabilities/i.test(audit.stdout)) {
+    fail(`npm audit 未确认零漏洞:\n${audit.stdout.slice(-1200)}`);
+  } else {
+    ok('安装后的生产依赖通过 npm audit（官方 registry，0 vulnerabilities）');
   }
 
   // bin shim 必须存在（npm 生成）

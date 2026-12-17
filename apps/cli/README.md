@@ -188,6 +188,8 @@ forgex rpc [--config <path>] [--mode readonly|standard|trusted|yolo] [--session 
 
 旧式 `model` 配置仍然可用。`/models check <model-id>` 可在实际任务前检查连通性；凭据只从指定环境变量或现有凭据文件读取。
 
+为限制超大数组的配置校验开销，`models`、`security.remoteHosts`、`tools.languageServers` 和 `tools.debugAdapters` 最多各 64 项；`security.workspaceRoots` / `writableRoots` 最多 32 项，`allowedPrograms` 最多 128 项。远程主机的 `aliases` 最多 64 项、`allowedPaths` 最多 128 项；verification 命令最多 32 项，每条 `args` 最多 256 项。超出上限的配置会被拒绝。
+
 ChatGPT 计划授权是本地开源工具的 Sign in with ChatGPT 流程，用户需在浏览器中同意 `chatgpt.tokens.use.direct` 权限。访问令牌到期后 ForgeX 会刷新并原子更新本机凭据。它只提供模型推理授权，不会启动 Codex Harness；ForgeX 继续使用自己的 Agent Runtime、工具权限和沙箱策略。远程托管或商业部署的授权资格应按 OpenAI 当前接入说明另行确认。
 
 ### Worker Hub 与 Advisor

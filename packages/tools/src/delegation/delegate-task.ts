@@ -10,7 +10,7 @@ const taskSchema = z.object({
 
 const inputSchema = z.object({
   context: z.string().trim().describe('所有子任务共用的背景信息'),
-  tasks: z.array(taskSchema).min(1).describe('并行委派的独立任务列表'),
+  tasks: z.array(taskSchema).min(1).max(32).describe('并行委派的独立任务列表'),
 }).strict().superRefine((input, context) => {
   const names = new Set<string>();
   input.tasks.forEach((task, index) => {

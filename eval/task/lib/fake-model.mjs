@@ -7,8 +7,9 @@
  *   - 完全离线：只监听 127.0.0.1，不发起任何外部请求
  *
  * 协议要点（见 packages/models/src/openai-compatible.ts）：
- *   - 计划生成请求**不带 tools** → 返回计划 JSON（纯文本）
- *   - Agent 轮次请求带 tools → 按"历史里的 assistant 消息条数"决定返回第几轮脚本
+ *   - 计划生成请求不带 tools → 返回计划 JSON（纯文本）
+ *   - Agent 工作请求带 tools；步骤复核请求不带 tools，但仍按 Agent 脚本返回
+ *     两类 Agent 请求都按"历史里的 assistant 消息条数"决定返回第几轮脚本
  *     用消息内容定位轮次，重试时同一请求得到同一响应，天然幂等
  */
 import { createServer } from 'node:http';
@@ -56,11 +57,14 @@ export async function startFakeModel(spec) {
       const lastUser = messages.filter(m=>m?.role==='user').at(-1);
       const isRepair=typeof lastUser?.content==='string' && lastUser.content.startsWith('质量门禁失败。');
       const toolNames=hasTools?body.tools.map(t=>t?.function?.name).filter(Boolean):[];
-      const scopedKey=spec.scopedTurns&&typeof lastUser?.content==='string'&&lastUser.content.includes('Scoped coding step context.')?(toolNames.includes('edit_file')?'edit':'read'):null;
+      const isStepReview=!hasTools&&messages.some(m=>m?.role==='system'&&typeof m.content==='string'&&m.content.includes('当前步骤目标已确认写入。现在只核对本步骤，不调用工具。'));
+      const scopedContext=messages.some(m=>m?.role==='user'&&typeof m.content==='string'&&m.content.includes('Scoped coding step context.'));
+      const historyToolNames=messages.flatMap(m=>m?.role==='assistant'&&Array.isArray(m.tool_calls)?m.tool_calls.map(call=>call?.function?.name).filter(Boolean):[]);
+      const scopedKey=spec.scopedTurns&&scopedContext?((hasTools?toolNames:historyToolNames).includes('edit_file')?'edit':'read'):null;
       const record = {
         isRepair,scopedKey,
-        kind: hasTools ? 'agent' : 'planning',
-        turnIndex: hasTools ? assistantTurns : 0,
+        kind: hasTools || isStepReview ? 'agent' : 'planning',
+        turnIndex: hasTools || isStepReview ? assistantTurns : 0,
         toolCount: hasTools ? body.tools.length : 0,
         toolNames: hasTools ? body.tools.map((t) => t?.function?.name).filter(Boolean) : [],
         // 仅记录角色与内容长度，避免把大段提示词写进结果文件
@@ -71,7 +75,7 @@ export async function startFakeModel(spec) {
       };
       requests.push(record);
 
-      if (!hasTools) {
+      if (!hasTools && !isStepReview) {
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(JSON.stringify(planningResponse(spec)));
         return;

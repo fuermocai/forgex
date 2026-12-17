@@ -8,7 +8,7 @@ import { execFileText } from '../exec.js';
 import type { ProcessInfo } from '../types.js';
 
 export async function listWindowsProcesses(): Promise<ProcessInfo[]> {
-  const result = await execFileText('tasklist', ['/FO', 'CSV', '/NH'], { timeoutMs: 15_000 });
+  const result = await execFileText('tasklist', ['/FO', 'CSV', '/NH'], { timeoutMs: 45_000 });
   if (result.code !== 0) return [];
 
   const processes: ProcessInfo[] = [];

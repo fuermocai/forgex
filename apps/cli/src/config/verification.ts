@@ -13,14 +13,14 @@ export const VerificationCommandSchema = z.object({
   /** 阶段名；tests / typecheck / build 会覆盖同名自动探测阶段 */
   name: z.string().trim().min(1).max(64),
   program: z.string().trim().min(1),
-  args: z.array(z.string()).default([]),
+  args: z.array(z.string()).max(256).default([]),
 }).strict();
 
 export const VerificationConfigSchema = z.object({
   /** 是否运行自动探测出的项目命令，默认 true */
   auto: z.boolean().default(true),
   /** 自定义验收命令列表；与自动阶段同名时覆盖后者 */
-  commands: z.array(VerificationCommandSchema).default([]),
+  commands: z.array(VerificationCommandSchema).max(32).default([]),
   /**
    * 交互式聊天（plain/TUI）一轮改动了源码后是否验证：
    *  - off：不验证；
@@ -30,7 +30,7 @@ export const VerificationConfigSchema = z.object({
   chat: z.enum(['off', 'confirm', 'auto']).default('confirm'),
   /** 交互式验证通过后是否再跑一次只读代码审查补刀（默认关闭，避免额外模型开销） */
   reviewOnPass: z.boolean().default(false),
-}).strict().default({});
+}).strict().prefault({});
 
 export type VerificationCommand = z.infer<typeof VerificationCommandSchema>;
 export type VerificationConfig = z.infer<typeof VerificationConfigSchema>;

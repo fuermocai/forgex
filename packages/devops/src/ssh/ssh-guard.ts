@@ -129,7 +129,7 @@ const hostConfigSchema = z.object({
   username: z.string().min(1).max(64).regex(/^[a-zA-Z0-9._-]+$/),
   privateKeyPath: z.string().min(1).max(4096),
   hostKeyFingerprint: z.string().min(16).max(128).optional(),
-  allowedAliases: z.array(z.string().min(1).max(253)).optional(),
+  allowedAliases: z.array(z.string().min(1).max(253)).max(64).optional(),
 });
 
 /* ------------------------------------------------------------------ */

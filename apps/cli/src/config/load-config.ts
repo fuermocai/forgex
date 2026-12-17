@@ -38,7 +38,7 @@ const ModelSchema = z.object({
   timeoutMs: z.number().int().min(1000).max(600_000).default(120_000),
   maxRetries: z.number().int().min(0).max(5).default(2),
   stream: z.boolean().default(true),
-  headers: z.record(z.string()).optional(),
+  headers: z.record(z.string(), z.string()).optional(),
   deepseekThinking: z.literal('disabled').optional(),
   promptCacheKey: z.string().trim().min(1).max(256).optional(),
   anthropicPromptCaching: z.boolean().optional(),
@@ -60,7 +60,7 @@ const ModelCatalogEntrySchema = z.object({
   promptCacheKey: z.string().trim().min(1).max(256).optional(),
   anthropicPromptCaching: z.boolean().optional(),
   name: z.string().optional(),
-  capabilities: z.array(z.enum(MODEL_CAPABILITIES)).min(1).default(['chat']),
+  capabilities: z.array(z.enum(MODEL_CAPABILITIES)).min(1).max(MODEL_CAPABILITIES.length).default(['chat']),
   costTier: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]).default(3),
   speedTier: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]).default(3),
 }).strict().superRefine((entry, context) => {
@@ -83,8 +83,8 @@ const RemoteHostSchema = z.object({
   username: z.string().min(1).max(64).regex(/^[a-zA-Z0-9._-]+$/),
   privateKeyPath: z.string().min(1).max(4096),
   hostKeyFingerprint: z.string().min(16).max(128),
-  aliases: z.array(z.string().min(1).max(253)).default([]),
-  allowedPaths: z.array(z.string().min(1)).default([]),
+  aliases: z.array(z.string().min(1).max(253)).max(64).default([]),
+  allowedPaths: z.array(z.string().min(1)).max(128).default([]),
   /**
    * 远端工作目录（绝对路径）。配置后 Agent 才获得该主机上的命令执行与
    * 文件读写能力；留空则只开放只读诊断。不允许 . / .. 段（会进入远端 shell 与 SFTP）。
@@ -95,17 +95,17 @@ const RemoteHostSchema = z.object({
 const SecuritySchema = z.object({
   mode: z.enum(['readonly', 'standard', 'trusted', 'yolo']).default('standard'),
   windowsSandboxBackend: z.enum(['srt', 'wsl-bubblewrap']).default('srt'),
-  toolPolicies: z.record(z.enum(['allow', 'ask', 'deny'])).default({}),
-  workspaceRoots: z.array(z.string().min(1)).min(1).default(['.']),
-  writableRoots: z.array(z.string().min(1)).optional(),
+  toolPolicies: z.record(z.string(), z.enum(['allow', 'ask', 'deny'])).default({}),
+  workspaceRoots: z.array(z.string().min(1)).min(1).max(32).default(['.']),
+  writableRoots: z.array(z.string().min(1)).max(32).optional(),
   requireApprovalForWrite: z.boolean().default(false),
   requireApprovalForExecute: z.boolean().default(true),
   commandTimeoutMs: z.number().int().min(1000).max(600_000).default(60_000),
-  allowedPrograms: z.array(z.string()).default([]),
+  allowedPrograms: z.array(z.string()).max(128).default([]),
   approvalTimeoutMs: z.number().int().min(1000).max(3_600_000).default(120_000),
   auditLogPath: z.string().optional(),
   /** v0.2.0：SSH 远程诊断授权主机（默认空 = 禁用） */
-  remoteHosts: z.array(RemoteHostSchema).default([]),
+  remoteHosts: z.array(RemoteHostSchema).max(64).default([]),
 });
 
 const SessionSchema = z.object({
@@ -135,25 +135,25 @@ const AgentSchema = z.object({
 const AdvisorSchema = z.object({
   enabled: z.boolean().default(false),
   modelId: z.string().trim().min(1).optional(),
-  stages: z.array(z.enum(['plan', 'tools', 'results', 'final'])).min(1).default(['plan', 'tools', 'results', 'final']),
+  stages: z.array(z.enum(['plan', 'tools', 'results', 'final'])).min(1).max(4).default(['plan', 'tools', 'results', 'final']),
   timeoutMs: z.number().int().min(100).max(60_000).default(5_000),
   maxChecksPerTurn: z.number().int().min(1).max(32).default(4),
   maxInterventionsPerTurn: z.number().int().min(1).max(8).default(1),
-}).default({});
+}).prefault({});
 
 const MemorySchema = z.object({
   enabled: z.boolean().default(true),
   path: z.string().trim().min(1).optional(),
   autoRecall: z.boolean().default(true),
   autoSave: z.boolean().default(false),
-}).default({});
+}).prefault({});
 
 const LanguageServerSchema = z.object({
   id: z.string().min(1).max(64),
-  extensions: z.array(z.string().startsWith('.')).min(1),
+  extensions: z.array(z.string().startsWith('.')).min(1).max(128),
   languageId: z.string().min(1).max(64),
   command: z.string().min(1),
-  args: z.array(z.string()).default([]),
+  args: z.array(z.string()).max(256).default([]),
 });
 
 const CodeExecutionSchema = z.object({
@@ -166,18 +166,18 @@ const CodeExecutionSchema = z.object({
 
 const DebugAdapterSchema = z.object({
   id: z.string().min(1).max(64),
-  extensions: z.array(z.string().startsWith('.')).min(1),
+  extensions: z.array(z.string().startsWith('.')).min(1).max(128),
   command: z.string().min(1),
-  args: z.array(z.string()).default([]),
-  launchArgs: z.record(z.unknown()).default({}),
-  attachArgs: z.record(z.unknown()).default({}),
+  args: z.array(z.string()).max(256).default([]),
+  launchArgs: z.record(z.string(), z.unknown()).default({}),
+  attachArgs: z.record(z.string(), z.unknown()).default({}),
 });
 
 const BrowserAutomationSchema = z.object({
   enabled: z.boolean().default(false),
   command: z.string().min(1).optional(),
-  args: z.array(z.string()).default([]),
-  allowedHosts: z.array(z.string().min(1).max(253)).default([]),
+  args: z.array(z.string()).max(256).default([]),
+  allowedHosts: z.array(z.string().min(1).max(253)).max(256).default([]),
   timeoutMs: z.number().int().min(1000).max(60_000).default(20_000),
 }).superRefine((value, ctx) => {
   if (!value.enabled) return;
@@ -186,10 +186,10 @@ const BrowserAutomationSchema = z.object({
 });
 
 const ToolsSchema = z.object({
-  languageServers: z.array(LanguageServerSchema).default([]),
-  codeExecution: CodeExecutionSchema.default({}),
-  debugAdapters: z.array(DebugAdapterSchema).default([]),
-  browserAutomation: BrowserAutomationSchema.default({}),
+  languageServers: z.array(LanguageServerSchema).max(64).default([]),
+  codeExecution: CodeExecutionSchema.prefault({}),
+  debugAdapters: z.array(DebugAdapterSchema).max(64).default([]),
+  browserAutomation: BrowserAutomationSchema.prefault({}),
 });
 
 /**
@@ -204,16 +204,16 @@ const WorktreeSchema = z.object({
 });
 
 const ConfigSchema = z.object({
-  model: ModelSchema.default({}),
-  models: z.array(ModelCatalogEntrySchema).min(1).optional(),
+  model: ModelSchema.prefault({}),
+  models: z.array(ModelCatalogEntrySchema).min(1).max(64).optional(),
   modelRoles: ModelRolesSchema,
-  security: SecuritySchema.default({}),
-  session: SessionSchema.default({}),
-  agent: AgentSchema.default({}),
-  worktree: WorktreeSchema.default({}),
+  security: SecuritySchema.prefault({}),
+  session: SessionSchema.prefault({}),
+  agent: AgentSchema.prefault({}),
+  worktree: WorktreeSchema.prefault({}),
   advisor: AdvisorSchema,
   memory: MemorySchema,
-  tools: ToolsSchema.default({}),
+  tools: ToolsSchema.prefault({}),
   /** 质量门禁验收命令：自动探测 + 自定义覆盖 */
   verification: VerificationConfigSchema,
 }).superRefine((value, ctx) => {

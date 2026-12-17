@@ -4,6 +4,8 @@ packages:
 
 overrides:
   "@electron/get": 5.1.0
+  zod: 4.6.7
+  ws: 8.23.2
 
 allowBuilds:
   cpu-features: true
@@ -15,3 +17,7 @@ allowBuilds:
 onlyBuiltDependencies:
   - electron
   - esbuild
+
+patchedDependencies:
+  '@anthropic-ai/sandbox-runtime@0.0.83': patches/@anthropic-ai__sandbox-runtime@0.0.83.patch
+  zod@4.6.7: patches/zod@4.6.7.patch

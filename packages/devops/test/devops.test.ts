@@ -87,7 +87,7 @@ describe.skipIf(process.platform !== 'linux' && process.platform !== 'win32')('�
     const processes: ProcessInfo[] = await listProcesses();
     expect(processes.length).toBeGreaterThan(0);
     expect(processes.some((p) => p.pid === process.pid)).toBe(true);
-  }, 20_000);
+  }, 60_000);
 
   it('能发现本进程监听的端口', async () => {
     const ports: PortInfo[] = await listPorts({ listeningOnly: true });

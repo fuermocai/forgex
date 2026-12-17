@@ -7,6 +7,7 @@ const files = {'src/math.js': buggy, 'test.js': test};
 const read = {toolCalls:[{name:'read_file',arguments:{path:'src/math.js'}}]};
 const edit = {toolCalls:[{name:'edit_file',arguments:{path:'src/math.js',oldText:'a - b',newText:'a + b'}}]};
 const done = {text:'已完成。'};
+const stepReady = {text:'STEP_READY 已运行最终测试，且本步骤目标已满足。'};
 const hashlineEdit = {toolCalls:[{name:'edit_file_hashline',arguments:{path:'src/math.js',line:1,lineHash:createHash('sha256').update(buggy.trimEnd()).digest('hex').slice(0,12),newText:'module.exports = (a, b) => a + b;'}}]};
 const runTest={toolCalls:[{name:'run_command',arguments:{program:'node',args:['test.js']}}]};
 const explicitTest={auto:false,commands:[{name:'tests',program:'node',args:['test.js']}]};
@@ -39,7 +40,7 @@ export const fastScenarios = [
   {
     id:'FAST19',name:'Compact Plan: fresh source handoff, runtime failure feedback and normal completion',tags:['plan','context','gate'],critical:true,
     prompt:'Fix src/math.js and run node test.js',files,verification:explicitTest,
-    model:{plan:scopedPlan,scopedTurns:{read:[read,done],edit:[wrongEdit,repairEdit,done]}},
+    model:{plan:scopedPlan,scopedTurns:{read:[read,done],edit:[wrongEdit,repairEdit,stepReady]}},
     cliArgs:['--yes','--execution','plan','--context-profile','compact'],
     expect:{taskStatus:'completed',exitCode:0,dbStatus:'completed',gateVerdict:'passed',files:{'src/math.js':fixed,'test.js':test},toolsExecuted:['read_file','edit_file','run_command']},
     verify:ctx=>[

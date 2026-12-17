@@ -1,0 +1,32 @@
+diff --git a/v3/types.cjs b/v3/types.cjs
+index 7c3fa90509fe0149fde8ad5e647b9657014c538f..2759a9d20ebc598504100776ab8a65fbb15d42a9 100644
+--- a/v3/types.cjs
++++ b/v3/types.cjs
+@@ -1821,6 +1821,11 @@ class ZodArray extends ZodType {
+                 status.dirty();
+             }
+         }
++        // Backport the container-size guard to the v3 compatibility entrypoint.
++        if ((def.exactLength !== null && ctx.data.length > def.exactLength.value) ||
++            (def.maxLength !== null && ctx.data.length > def.maxLength.value)) {
++            return INVALID;
++        }
+         if (ctx.common.async) {
+             return Promise.all([...ctx.data].map((item, i) => {
+                 return def.type._parseAsync(new ParseInputLazyPath(ctx, item, ctx.path, i));
+diff --git a/v3/types.js b/v3/types.js
+index ea2be4dba5775eabf4d5b5fecdead5e1a0ca52ff..229d7b32a7600e5b318778070f43ee23f21ee9fc 100644
+--- a/v3/types.js
++++ b/v3/types.js
+@@ -1800,6 +1800,11 @@ export class ZodArray extends ZodType {
+                 status.dirty();
+             }
+         }
++        // Backport the container-size guard to the v3 compatibility entrypoint.
++        if ((def.exactLength !== null && ctx.data.length > def.exactLength.value) ||
++            (def.maxLength !== null && ctx.data.length > def.maxLength.value)) {
++            return INVALID;
++        }
+         if (ctx.common.async) {
+             return Promise.all([...ctx.data].map((item, i) => {
+                 return def.type._parseAsync(new ParseInputLazyPath(ctx, item, ctx.path, i));
