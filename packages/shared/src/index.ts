@@ -1,4 +1,5 @@
 export * from './types/index.js';
+export * from './types/rpc.js';
 export * from './errors/index.js';
 export * from './utils/redact.js';
 export * from './utils/logger.js';

@@ -114,6 +114,7 @@ forgex doctor                   # 环境自检
 forgex tools                    # 列出内置工具
 forgex sessions                 # 查看历史会话
 forgex config                   # 查看最终生效配置（Key 脱敏）
+forgex rpc                      # 启动 stdio JSONL RPC 服务
 ```
 
 `forgex run` 支持 `--session <id>` 继续历史会话，`--yes` 跳过审批（仅建议在隔离环境使用）。
@@ -131,6 +132,18 @@ forgex config                   # 查看最终生效配置（Key 脱敏）
 
 子 Agent 并发通过 `agent.subagentMaxConcurrency` 配置，默认 `3`，可设为 `0` 表示不设并发上限；最大配置值为 `32`。子 Agent 不会继续派生子 Agent。包含 Git 子模块或配置了外部 Git clean/smudge/process filter 的仓库会拒绝派发，避免生成不完整快照或运行仓库配置的外部程序。Git worktree 只隔离工作目录，不是 OS 沙箱，也不限制进程访问工作区以外的文件或网络。
 `forgex workflows [<id>]` 可查看内置工作流。`run --workflow <id>` 会把所选工作流阶段作为任务规划提示；任务仍由现有计划执行器和质量门禁负责。`run --requirements` 根据计划生成需求分析与验收标准草案，并将追踪记录写入事件日志；模型生成的验收标准全部标记为未批准，不会伪装成用户确认，也不会阻止当前任务执行。
+
+## Stdio RPC
+
+`forgex rpc` 在标准输入和标准输出上运行 JSONL 协议，供 Python、Go 等宿主进程控制当前 CLI Agent。一个 RPC 子进程绑定一个工作区和一个运行时；模型、权限和配置在启动时读取。
+
+```bash
+forgex rpc [--config <path>] [--mode readonly|standard|trusted|yolo] [--session <id>] [--plan]
+```
+
+标准输出只包含协议记录，诊断日志写到标准错误。协议提供 `run`、`abort`、输入排队、计划模式、模型角色、消息与会话管理，以及最近一轮指标查询。审批请求会作为 `approval_request` 消息推送；客户端未在配置的审批时限内答复时，审批会被拒绝。RPC 运行继续使用当前 Dispatcher 的策略、路径校验、审批、审计、取消和沙箱执行链。
+
+此接口运行单 Agent 对话，不执行 `forgex run` 的任务计划与质量门禁闭环。当前不支持通过 RPC 注册语言自定义工具或手动压缩上下文。Python 和 Go 客户端位于 `sdks/python` 与 `sdks/go`，详见各自 README。
 
 ## 配置
 

@@ -57,9 +57,12 @@ forgex chat                    # 交互式会话
 forgex chat --prompt "分析并修复登录问题"
 forgex run "修复并验证登录问题"
 forgex run "大型迁移任务" --budget extended
+forgex rpc                    # 为 Python、Go 等宿主提供本地 JSONL Agent 接口
 forgex doctor                  # 检查运行环境
 forgex sandbox                 # 查看当前沙箱能力
 ```
+
+`forgex rpc` 以子进程方式运行 CLI Agent，通过标准输入输出传输 JSONL 请求和事件；模型、工作区与权限沿用启动时的 ForgeX 配置。Python 和 Go 客户端分别位于 `sdks/python` 与 `sdks/go`。该接口提供单 Agent 对话，不包含 `forgex run` 的任务 Harness 和质量门禁。
 
 单次任务可以用 `--plan` 只生成计划，用 `--yes` 自动批准本次审批请求，用 `--worktree` 在独立 Git worktree 中工作，或用 `--repair` 显式允许质量门禁失败后进行一次受限修复和一次门禁重跑。项目测试、类型检查或构建未通过时，任务不会被报告为已验证完成；没有可执行测试时，门禁会报告 `unverified`。
 

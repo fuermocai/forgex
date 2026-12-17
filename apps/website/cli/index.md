@@ -9,6 +9,7 @@ ForgeX 以终端为主要入口。TTY 下 `chat` 使用 Ink 渲染的 TUI，管�
 | `forgex connect` | 交互式连接模型，写入 `~/.forgex/config.json` |
 | `forgex chat` | 进入交互式会话 |
 | `forgex run "<任务>"` | 执行单次任务闭环 |
+| `forgex rpc` | 通过 stdio JSONL 向其他语言提供单 Agent 接口 |
 | `forgex doctor` | 检查 Node、工作区、数据库、`rg`/`git` 与诊断能力 |
 | `forgex tools` | 列出内置工具及风险等级 |
 | `forgex sessions` | 查看历史会话（`--tree` 显示轮换链与分支） |
@@ -46,6 +47,14 @@ forgex chat --plain                       # 纯文本输出
 forgex chat --prompt "分析并修复登录问题"   # 直接进入任务闭环
 forgex chat --session <id>                 # 继续指定会话
 ```
+
+## 跨语言 RPC
+
+```bash
+forgex rpc [--config <path>] [--mode standard] [--session <id>]
+```
+
+RPC 子进程通过标准输入接收 JSONL 请求，通过标准输出返回响应和 Agent 事件，日志写入标准错误。权限与模型使用启动时加载的 ForgeX 配置；审批请求需要客户端明确答复，超时会拒绝。Python 和 Go 客户端及示例见仓库 `sdks/python` 与 `sdks/go`。接口覆盖单 Agent 会话，不包含 `forgex run` 的任务 Harness，也不支持远程注册语言自定义工具。
 
 ## 任务审阅与恢复
 

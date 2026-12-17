@@ -5,6 +5,7 @@
  * 子命令：
  *   chat      交互式会话（默认）
  *   run       单次任务（支持管道与 --json）
+ *   rpc       通过 stdio JSONL 暴露 Agent Runtime
  *   doctor    环境自检
  *   tools     列出内置工具
  *   sessions  查看历史会话
@@ -28,6 +29,7 @@ import { sandboxCommand } from './commands/sandbox.js';
 import { taskCommand } from './commands/task.js';
 import { workflowsCommand } from './commands/workflows.js';
 import { authCommand } from './commands/auth.js';
+import { rpcCommand } from './commands/rpc.js';
 import { VERSION } from './version.js';
 
 async function main(argv: string[]): Promise<number> {
@@ -86,6 +88,8 @@ async function main(argv: string[]): Promise<number> {
       return await connectCommand(args, { cwd });
     case 'auth':
       return await authCommand(args, { cwd });
+    case 'rpc':
+      return await rpcCommand(args, { cwd });
     case 'sandbox':
       return await sandboxCommand(args, { cwd });
     case 'task':
@@ -118,6 +122,8 @@ function printHelp(): void {
       '      执行单次任务；支持从标准输入读取任务内容',
       '      --worktree  在独立 Git worktree + 分支中执行，产物可审阅（默认仍为原地执行）',
       '      --repair    显式启用：门禁失败后交给 Agent 修复一次并重跑一次（默认关闭；权限拒绝/取消/超时/截断不修复）',
+      '  rpc [--config <path>] [--mode <模式>] [--session <id>] [--plan]',
+      '      启动跨语言 stdio JSONL Agent 接口；模型、权限与工作区由启动配置确定',
       '      --budget    选择标准或扩展任务预算；恢复任务沿用持久化预算快照',
       '      --execution plan|fast|repair|auto：默认完整规划；repair 由配置测试驱动、最多修复一次；auto 自动选择局部编辑/修复或 plan；仍执行审批、工具策略和质量门禁',
       '      --reset-budget  仅对缺少预算快照的旧任务显式重置预算',
