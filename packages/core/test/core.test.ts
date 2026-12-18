@@ -716,6 +716,50 @@ describe('会话恢复', () => {
   });
 });
 
+describe('运行时切换会话', () => {
+  it('switchSession 恢复目标会话历史并继续在目标会话中持久化', async () => {
+    fake = await startFakeModel((body) => {
+      const continued = body.messages.some((m) => m.role === 'user' && (m.content ?? '').includes('继续第二会话'));
+      return { content: continued ? '已接续第二会话' : '收到' };
+    });
+    const first = createAgent({ baseUrl: fake.baseUrl });
+    const firstResult = await first.agent.run('第一会话的问题');
+
+    const second = createAgent({ baseUrl: fake.baseUrl });
+    const secondResult = await second.agent.run('第二会话的问题');
+    expect(firstResult.sessionId).not.toBe(secondResult.sessionId);
+
+    const info = first.agent.switchSession(secondResult.sessionId);
+    expect(info.sessionId).toBe(secondResult.sessionId);
+    expect(info.messageCount).toBeGreaterThan(0);
+    expect(first.agent.sessionId).toBe(secondResult.sessionId);
+    expect(first.events.find((event) => event.type === 'notice' && event.message.includes('已切换会话'))).toBeTruthy();
+    // 上下文已替换为目标会话历史，不再包含旧会话内容
+    expect(first.agent.messages().some((m) => m.role === 'user' && m.content === '第二会话的问题')).toBe(true);
+    expect(first.agent.messages().some((m) => m.role === 'user' && m.content === '第一会话的问题')).toBe(false);
+
+    const continued = await first.agent.run('继续第二会话');
+    expect(continued.sessionId).toBe(secondResult.sessionId);
+    expect(store.getMessages(secondResult.sessionId).some((m) => m.role === 'user' && m.content === '继续第二会话')).toBe(true);
+    // 旧会话记录保持不变
+    expect(store.getMessages(firstResult.sessionId).some((m) => m.role === 'user' && m.content === '继续第二会话')).toBe(false);
+  });
+
+  it('switchSession 拒绝空 id、不存在的会话、跨工作区会话与运行中的切换', async () => {
+    fake = await startFakeModel(() => ({ content: 'ok' }));
+    const fixture = createAgent({ baseUrl: fake.baseUrl });
+    expect(() => fixture.agent.switchSession('   ')).toThrow(/会话 id 不能为空/);
+    expect(() => fixture.agent.switchSession('s_missing')).toThrow(/会话不存在或已删除/);
+
+    const other = store.createSession({ workspace: join(root, 'other-workspace'), model: 'fake-model' });
+    expect(() => fixture.agent.switchSession(other.id)).toThrow(/不属于当前工作区/);
+
+    const pending = fixture.agent.run('占用中的会话');
+    expect(() => fixture.agent.switchSession(fixture.agent.sessionId)).toThrow(/正在运行/);
+    await pending;
+  });
+});
+
 describe('用户消息图片附件', () => {
   const image = {
     type: 'image' as const,

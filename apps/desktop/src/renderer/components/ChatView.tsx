@@ -28,7 +28,8 @@ export function ChatView(props: {
   busy: boolean;
   error: string;
   notice: string;
-  onSend(text: string, images?: DesktopImageAttachment[]): void;
+  /** 返回 false 表示消息未被受理（如会话尚未就绪或正在运行），此时保留输入与图片 */
+  onSend(text: string, images?: DesktopImageAttachment[]): boolean;
   onStartTask(text: string): void;
   onCancel(): void;
 }) {
@@ -78,7 +79,7 @@ export function ChatView(props: {
       return;
     }
     if (!text && images.length === 0) return;
-    props.onSend(text, images);
+    if (!props.onSend(text, images)) return;
     setInput('');
     setImages([]);
     setAttachmentError('');

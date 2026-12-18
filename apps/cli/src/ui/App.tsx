@@ -108,7 +108,7 @@ const COMMANDS = [
   { name: '/plan', desc: '计划模式：只读，只出方案不改代码' },
   { name: '/connect', desc: '连接模型向导（provider → baseUrl → Key → 模型）' },
   { name: '/context', desc: '查看上下文 token 用量' },
-  { name: '/session', desc: '显示当前会话 ID' },
+  { name: '/session', desc: '查看当前会话 ID，或列出/切换历史会话' },
   { name: '/queue', desc: '查看运行中排队的指令' },
   { name: '/queue-remove', desc: '移除队列项：/queue-remove <id>' },
   { name: '/followup', desc: '当前任务完成后执行：/followup <指令>' },
@@ -142,7 +142,9 @@ const HELP = [
   '  /plan     进入/退出计划模式（只读，只出计划不改代码）',
   '  /connect  连接模型向导：选提供方 → 确认 baseUrl → 输入 Key → 选模型',
   '  /context  显示上下文 token 估算',
-  '  /session  显示会话 id',
+  '  /session       显示当前会话 id',
+  '  /session list  列出当前工作区的最近会话',
+  '  /session <id>  切换到指定会话（恢复其历史上下文）',
   '  /queue    查看运行中排队的指令；运行时普通输入会作为 steering 插入',
   '  /queue-remove <id>  移除尚未执行的队列项',
   '  /followup <指令>  当前任务完成后执行',
@@ -695,9 +697,43 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
         case '/help':
           push('notice', [...HELP.split('\n'), ...agent.listExtensionCommands().map((command) => `  /${command.name}  ${command.description}`)].join('\n'));
           return;
-        case '/session':
-          push('notice', `会话 id: ${agent.sessionId}`);
+        case '/session': {
+          if (!arg) {
+            push('notice', `会话 id: ${agent.sessionId}（/session list 查看最近会话，/session <id> 切换）`);
+            return;
+          }
+          if (arg === 'list') {
+            // 先按工作区过滤再截断数量（与桌面端 listSessions(100) 一致），避免其他工作区的会话占满窗口
+            const sessions = runtime.store.listSessions(100)
+              .filter((item) => item.workspace === workspace)
+              .slice(0, 20);
+            if (sessions.length === 0) {
+              push('notice', '当前工作区暂无历史会话');
+              return;
+            }
+            push('notice', [
+              '最近会话（* 为当前会话）:',
+              ...sessions.map((item) =>
+                `${item.id === agent.sessionId ? '*' : ' '} ${item.id}  ${item.updatedAt}  ${item.model}  ${item.title ?? '(未命名)'}`),
+              '用法：/session <id> 切换会话',
+            ].join('\n'));
+            return;
+          }
+          if (busy) {
+            push('notice', '当前任务运行中，结束或 Ctrl+C 取消后再切换会话');
+            return;
+          }
+          try {
+            agent.switchSession(arg);
+            setContextTokens(agent.contextTokens());
+            setModelName(agent.modelName);
+            setMode(agent.permissionMode);
+            setPlanMode(agent.isPlanMode);
+          } catch (err) {
+            push('error', `切换会话失败：${err instanceof Error ? err.message : String(err)}`);
+          }
           return;
+        }
         case '/queue': {
           const items = agent.listQueuedInputs();
           push('notice', items.length === 0

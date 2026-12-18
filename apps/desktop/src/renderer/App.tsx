@@ -482,7 +482,11 @@ export default function App() {
     ? <SetupScreen state={state} onConnected={() => void onModelConnected()} onCancel={() => setShowSetup(false)} />
     : session
       ? <ChatView key={session.id} messages={messages} streamingText={streamingText} tools={tools} busy={busy} error={error} notice={notice}
-          onSend={(text, images) => void sendMessage(text, false, images)} onStartTask={startTaskFromPrompt} onCancel={() => void window.forgex.cancelTurn()} />
+          onSend={(text, images) => {
+            if (busyRef.current || !session) return false;
+            void sendMessage(text, false, images);
+            return true;
+          }} onStartTask={startTaskFromPrompt} onCancel={() => void window.forgex.cancelTurn()} />
       : <section className="empty-state">
           <div className="home-orbit"><Icon name={project ? 'chat' : 'folder'} /></div>
           <h1>{project ? '开始一个新的项目会话' : '从一个项目开始'}</h1>

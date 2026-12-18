@@ -170,6 +170,14 @@ export interface AgentRotationStatus {
   lastRotation: SessionRotationInfo | null;
 }
 
+/** 运行时切换会话的结果（历史从事件日志恢复，旧会话记录保持不变） */
+export interface SessionSwitchInfo {
+  sessionId: string;
+  title: string | null;
+  /** 恢复的历史消息条数 */
+  messageCount: number;
+}
+
 export class Agent {
   readonly events: EventBus;
 
@@ -585,6 +593,51 @@ export class Agent {
       ts: Date.now(),
     });
     return info;
+  }
+
+  /**
+   * 运行时切换到另一个已存在的会话：用目标会话的持久化历史替换当前上下文。
+   *
+   * - 只允许在空闲时调用；旧会话的记录与消息保持不变；
+   * - 目标会话必须属于当前工作区，避免跨项目复用上下文；
+   * - 待处理的排队输入属于旧会话，切换时清空；
+   * - 目标会话记录的模型角色会同步到当前 Provider（与构造时恢复会话一致）。
+   */
+  switchSession(sessionId: string): SessionSwitchInfo {
+    if (this.running) {
+      throw new ForgeError('CONFIG_INVALID', 'Agent 正在运行；请等待或取消后再切换会话');
+    }
+    const id = sessionId.trim();
+    if (!id) throw new ForgeError('CONFIG_INVALID', '会话 id 不能为空');
+    if (!this.store) throw new ForgeError('CONFIG_INVALID', '当前运行时未启用会话存储，无法切换会话');
+    const target = this.store.getSession(id);
+    if (!target) throw new ForgeError('SESSION_ERROR', `会话不存在或已删除: ${id}`);
+    if (target.workspace !== this.workspaceRoot) {
+      throw new ForgeError('SESSION_ERROR', `会话 ${id} 不属于当前工作区，无法切换`);
+    }
+
+    const previous = this._sessionId;
+    const restored = this.store.getMessages(id);
+    this._sessionId = id;
+    this.loop.setSessionId(id);
+    this.context.setEvidenceSessionId(id);
+    this.context.replace(restored);
+    this.lastSessionRotation = null;
+    if (this.queuedInputs.length > 0) {
+      this.queuedInputs.length = 0;
+      this.emitInputQueue();
+    }
+    if (target.modelRole && MODEL_ROLES.includes(target.modelRole)) {
+      this.provider.setModelRole?.(target.modelRole);
+    }
+    this.logger?.info('切换会话', { fromSessionId: previous, toSessionId: id, messages: restored.length });
+    this.events.emit({
+      type: 'notice',
+      level: 'info',
+      message: `已切换会话 ${id}（${target.title ?? '未命名'}，已恢复 ${restored.length} 条消息）`,
+      ts: Date.now(),
+    });
+    return { sessionId: id, title: target.title, messageCount: restored.length };
   }
 
   /** 排队输入；steer 在当前工具批次后插入，followup 在当前任务完成后执行。 */
