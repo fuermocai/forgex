@@ -6,7 +6,7 @@ import { createProvider } from '@forgex/models';
 import type { ModelConfig, ModelProvider } from '@forgex/models';
 import { ApprovalManager, AuditLogger, WorkspaceGuard, createDefaultPolicySettings } from '@forgex/security';
 import type { ToolContext, ToolDefinition as CoreToolDefinition } from '@forgex/shared';
-import { createLogger, ForgeError, redactText } from '@forgex/shared';
+import { createLogger, ForgeError, isImageMimeType, redactText } from '@forgex/shared';
 import type { Logger, PolicySettings } from '@forgex/shared';
 import { ToolRegistry } from '@forgex/tools';
 import type { RegisteredTool } from '@forgex/tools';
@@ -60,6 +60,7 @@ function createRuntime(options: ForgeXRuntimeOptions): ForgeXRuntime {
     ...(security.allowedPrograms !== undefined ? { allowedPrograms: [...security.allowedPrograms] } : {}),
     ...(security.deniedPrograms !== undefined ? { deniedPrograms: [...security.deniedPrograms] } : {}),
     ...(security.deniedArgPatterns !== undefined ? { deniedArgPatterns: [...security.deniedArgPatterns] } : {}),
+    ...(security.envAllowlist !== undefined ? { envAllowlist: [...security.envAllowlist] } : {}),
     ...(security.commandTimeoutMs !== undefined ? { commandTimeoutMs: security.commandTimeoutMs } : {}),
     ...(security.requireApprovalForWrite !== undefined ? { requireApprovalForWrite: security.requireApprovalForWrite } : {}),
     ...(security.requireApprovalForExecute !== undefined ? { requireApprovalForExecute: security.requireApprovalForExecute } : {}),
@@ -172,11 +173,20 @@ function createRuntimeFacade(construction: RuntimeConstruction): ForgeXRuntime {
     events: eventSource,
     async run(message: string, options: ForgeXRunOptions = {}): Promise<ForgeXRunResult> {
       assertOpen();
-      if (typeof message !== 'string' || message.trim().length === 0) {
-        throw new ForgeXError('INVALID_INPUT', 'message cannot be empty');
+      if (typeof message !== 'string') {
+        throw new ForgeXError('INVALID_INPUT', 'message must be a string');
       }
       if (options === null || typeof options !== 'object') {
         throw new ForgeXError('INVALID_INPUT', 'run options must be an object');
+      }
+      if (options.images !== undefined && (!Array.isArray(options.images)
+        || options.images.some((image) => image === null || typeof image !== 'object'
+          || !isImageMimeType(image.mimeType) || typeof image.data !== 'string' || image.data.length === 0))) {
+        throw new ForgeXError('INVALID_INPUT', 'images must contain valid image attachments');
+      }
+      const images = options.images ?? [];
+      if (message.trim().length === 0 && images.length === 0) {
+        throw new ForgeXError('INVALID_INPUT', 'message cannot be empty');
       }
       if (options.allowedTools !== undefined && (!Array.isArray(options.allowedTools)
         || options.allowedTools.some((name) => typeof name !== 'string' || name.trim().length === 0))) {
@@ -190,6 +200,7 @@ function createRuntimeFacade(construction: RuntimeConstruction): ForgeXRuntime {
         signal: AbortSignal.any(signals),
         ...(options.allowedTools !== undefined ? { allowedTools: new Set(options.allowedTools) } : {}),
         ...(options.taskBudget !== undefined ? { budgetLedger: options.taskBudget } : {}),
+        ...(images.length > 0 ? { images: images.map((image) => ({ ...image })) } : {}),
       })).then(toPublicRunResult).catch((error: unknown) => {
         throw asForgeXError(error);
       }).finally(() => {

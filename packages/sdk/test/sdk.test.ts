@@ -151,6 +151,98 @@ describe('ForgeX SDK runtime', () => {
     await runtime.close();
   });
 
+  it('security.envAllowlist 覆盖默认白名单并暴露给工具上下文', async () => {
+    const captured: string[][] = [];
+    const probeTool = defineForgeXTool({
+      name: 'probe_policy',
+      description: 'read policy env allowlist from tool context',
+      parameters: z.object({}),
+      riskLevel: 'read',
+      timeoutMs: 1000,
+      maxOutputBytes: 1024,
+      async execute(_input, context) {
+        captured.push([...context.policy.envAllowlist]);
+        return { ok: true as const, summary: 'probed', data: { envAllowlist: [...context.policy.envAllowlist] } };
+      },
+    });
+    const runtime = createForgeXRuntime(runtimeOptions({
+      provider: provider(toolCallReply('probe_policy', {}), textReply('done')),
+      tools: [probeTool],
+      security: { envAllowlist: ['PATH', 'FORGEX_PROBE_ONLY'] },
+    }));
+
+    const result = await runtime.agent.run('probe');
+
+    expect(result.toolResults?.[0]?.result.ok).toBe(true);
+    expect(captured).toEqual([['PATH', 'FORGEX_PROBE_ONLY']]);
+    expect(result.toolResults?.[0]?.result.data).toEqual({ envAllowlist: ['PATH', 'FORGEX_PROBE_ONLY'] });
+    await runtime.close();
+  });
+
+  it('未配置 security.envAllowlist 时工具上下文拿到默认白名单', async () => {
+    let captured: readonly string[] = [];
+    const probeTool = defineForgeXTool({
+      name: 'probe_default_policy',
+      description: 'read default policy env allowlist',
+      parameters: z.object({}),
+      riskLevel: 'read',
+      timeoutMs: 1000,
+      maxOutputBytes: 1024,
+      async execute(_input, context) {
+        captured = context.policy.envAllowlist;
+        return { ok: true as const, summary: 'probed' };
+      },
+    });
+    const runtime = createForgeXRuntime(runtimeOptions({
+      provider: provider(toolCallReply('probe_default_policy', {}), textReply('done')),
+      tools: [probeTool],
+    }));
+
+    const result = await runtime.agent.run('probe');
+
+    expect(result.toolResults?.[0]?.result.ok).toBe(true);
+    expect(captured).toContain('PATH');
+    await runtime.close();
+  });
+
+  it('run options.images 透传给模型并允许只有图片的消息', async () => {
+    const requests: ChatRequest[] = [];
+    const imageProvider: ModelProvider = {
+      name: 'image-test',
+      config: {
+        baseUrl: 'http://127.0.0.1/v1',
+        model: 'test-model',
+        contextWindow: 8192,
+        maxOutputTokens: 256,
+        temperature: 0,
+        timeoutMs: 1000,
+        maxRetries: 0,
+        stream: false,
+      },
+      chat: async (request) => {
+        requests.push(request);
+        return textReply('ok');
+      },
+    };
+    const runtime = createForgeXRuntime(runtimeOptions({ provider: imageProvider }));
+    const image = { type: 'image' as const, mimeType: 'image/png' as const, data: 'iVBORw0KGgo=', width: 1, height: 1 };
+
+    const result = await runtime.agent.run('', { images: [image] });
+
+    expect(result.reason).toBe('completed');
+    expect(requests[0]?.messages.at(-1)).toMatchObject({ role: 'user', content: '', images: [image] });
+    await runtime.close();
+  });
+
+  it('非法 images 映射为 INVALID_INPUT', async () => {
+    const runtime = createForgeXRuntime(runtimeOptions({ provider: provider(textReply('ok')) }));
+    await expectForgeXError(
+      () => runtime.agent.run('看图', { images: [{ type: 'image', mimeType: 'image/png', data: '' }] as never }),
+      'INVALID_INPUT',
+    );
+    await runtime.close();
+  });
+
   it('配置错误与会话错误都映射为带稳定 code 的 ForgeXError', async () => {
     await expectForgeXError(() => createForgeXRuntime({ workspaceRoot: '' }), 'INVALID_CONFIGURATION');
     await expectForgeXError(

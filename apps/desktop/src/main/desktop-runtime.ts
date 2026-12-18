@@ -29,6 +29,7 @@ import type {
   DesktopTaskStep,
   DesktopTaskWorktreeDiff,
   DesktopWorkflowOption,
+  DesktopImageAttachment,
   GitSnapshot,
   GitStatusResult,
   PermissionMode,
@@ -435,17 +436,20 @@ export class DesktopRuntime {
     return toSessionSummary(session);
   }
 
-  sendMessage(text: string): void {
+  sendMessage(text: string, images: DesktopImageAttachment[] = []): void {
     const runtime = this.requireRuntime();
     const message = text.trim();
-    if (!message) throw new Error('消息不能为空');
+    if (!message && images.length === 0) throw new Error('消息不能为空');
     if (this.activeRun) throw new Error('Agent 正在运行，请等待或取消当前任务');
 
     const controller = new AbortController();
     this.activeController = controller;
     this.activeRunKind = 'chat';
     this.activeRun = runtime.agent
-      .run(message, { signal: controller.signal })
+      .run(message, {
+        signal: controller.signal,
+        ...(images.length > 0 ? { images: images.map((image) => ({ ...image })) } : {}),
+      })
       .then(() => undefined)
       .catch((error: unknown) => {
         const message = redactText(error instanceof Error ? error.message : String(error));
@@ -548,7 +552,13 @@ export class DesktopRuntime {
     if (!session || session.workspace !== this.workspaceRoot) throw new Error('会话不存在或不属于当前项目');
     return runtime.store.getMessages(sessionId)
       .filter((message) => (message.role === 'user' || message.role === 'assistant') && typeof message.content === 'string')
-      .map((message) => ({ role: message.role as 'user' | 'assistant', content: message.content! }));
+      .map((message) => ({
+        role: message.role as 'user' | 'assistant',
+        content: message.content!,
+        ...(message.role === 'user' && message.images && message.images.length > 0
+          ? { images: message.images.map((image) => ({ ...image })) }
+          : {}),
+      }));
   }
 
   renameSession(sessionId: string, title: string): void {

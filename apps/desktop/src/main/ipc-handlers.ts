@@ -4,6 +4,7 @@ import { basename, join } from 'node:path';
 import { IPC_CHANNELS, type ProjectSelection } from '../shared/desktop-api.js';
 import { isGitCommitMessage, isGitPath, isGitPathList } from './desktop-git-service.js';
 import type { DesktopRuntime } from './desktop-runtime.js';
+import { parseSendMessageInput } from './image-attachments.js';
 import { isPermissionMode } from '../../../cli/src/config/permission-mode.js';
 
 import { parseRemoteDiagAction } from '../../../../packages/devops/src/ssh/ssh-guard.js';
@@ -84,10 +85,10 @@ export function registerShellIpcHandlers(owner: BrowserWindow, runtime: DesktopR
     return runtime.startProject(input.projectPath, input.sessionId);
   };
 
-  const sendMessage = (event: IpcMainInvokeEvent, text: unknown) => {
+  const sendMessage = (event: IpcMainInvokeEvent, input: unknown) => {
     assertTrustedSender(event, owner);
-    if (typeof text !== 'string' || text.length > 100_000) throw new Error('消息格式无效或超出长度限制');
-    runtime.sendMessage(text);
+    const parsed = parseSendMessageInput(input);
+    runtime.sendMessage(parsed.text, parsed.images);
   };
 
   const cancelTurn = (event: IpcMainInvokeEvent) => {

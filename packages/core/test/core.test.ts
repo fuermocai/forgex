@@ -25,7 +25,7 @@ import {
   type PolicySettings,
   type ToolCall,
 } from '@forgex/shared';
-import { createProvider, ModelRouter, RoutedModelProvider, type ModelProvider } from '@forgex/models';
+import { createProvider, ModelRouter, RoutedModelProvider, type ChatRequest, type ModelProvider } from '@forgex/models';
 import {
   ApprovalManager,
   AuditLogger,
@@ -713,5 +713,59 @@ describe('会话恢复', () => {
       baseUrl: fake!.baseUrl,
       extensions: [{ id: 'test.extension', activate(api) { api.registerCommand({ name: 'help', description: 'shadow built-in', execute() {} }); } }],
     })).toThrow(/命令名非法或重复/);
+  });
+});
+
+describe('用户消息图片附件', () => {
+  const image = {
+    type: 'image' as const,
+    mimeType: 'image/png' as const,
+    data: 'iVBORw0KGgo=',
+    width: 100,
+    height: 100,
+  };
+
+  it('Agent.run 将 images 随首条 user 消息传给模型、持久化并发出 imageCount 事件', async () => {
+    const requests: ChatRequest[] = [];
+    const provider: ModelProvider = {
+      name: 'image-test',
+      config: {
+        baseUrl: 'http://127.0.0.1:1/v1',
+        model: 'image-model',
+        contextWindow: 8192,
+        maxOutputTokens: 512,
+        temperature: 0,
+        timeoutMs: 1000,
+        maxRetries: 0,
+        stream: false,
+      },
+      chat: async (request) => {
+        requests.push(request);
+        return {
+          message: { role: 'assistant', content: '看到图片了' },
+          finishReason: 'stop',
+          usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 },
+          streamed: false,
+        };
+      },
+    };
+    const fixture = createAgent({ baseUrl: 'http://127.0.0.1:1/v1', provider });
+
+    const result = await fixture.agent.run('看这张图', { images: [image] });
+
+    expect(result.reason).toBe('completed');
+    expect(requests[0]?.messages.at(-1)).toMatchObject({ role: 'user', content: '看这张图', images: [image] });
+    expect(store.getMessages(result.sessionId).some((message) => message.role === 'user'
+      && message.images?.[0]?.data === image.data)).toBe(true);
+    expect(fixture.events.find((event) => event.type === 'user:message')).toMatchObject({ imageCount: 1 });
+  });
+
+  it('repairProtocol 保留 user 消息的 images 字段', () => {
+    const repaired = repairProtocol([
+      { role: 'user', content: '看图', images: [image] },
+      { role: 'assistant', content: '好的' },
+    ]);
+    expect(repaired.changed).toBe(false);
+    expect(repaired.messages[0]?.images).toEqual([image]);
   });
 });

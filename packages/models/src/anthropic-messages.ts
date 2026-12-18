@@ -10,6 +10,7 @@ import {
   ForgeError,
   estimateTokens,
   toolCallId,
+  type ChatImageAttachment,
   type ChatMessage,
   type Logger,
   type ToolCall,
@@ -462,6 +463,8 @@ function toAnthropicMessages(input: ChatMessage[]): AnthropicInputMessages {
         });
       }
       messages.push({ role: 'assistant', content: content.length > 0 ? content : '' });
+    } else if (message.role === 'user' && message.images && message.images.length > 0) {
+      messages.push({ role: 'user', content: userContentWithImages(message.content ?? '', message.images) });
     } else {
       messages.push({ role: 'user', content: message.content ?? '' });
     }
@@ -471,6 +474,16 @@ function toAnthropicMessages(input: ChatMessage[]): AnthropicInputMessages {
     throw new ForgeError('CONFIG_INVALID', 'Anthropic Messages API requires at least one user or assistant message');
   }
   return { system, messages };
+}
+
+/** user 消息带图时，Anthropic 要求 content 为 block 数组（image.source 为 base64） */
+function userContentWithImages(text: string, images: ReadonlyArray<ChatImageAttachment>): Array<Record<string, unknown>> {
+  const content: Array<Record<string, unknown>> = [];
+  if (text) content.push({ type: 'text', text });
+  for (const image of images) {
+    content.push({ type: 'image', source: { type: 'base64', media_type: image.mimeType, data: image.data } });
+  }
+  return content;
 }
 
 function parseToolInput(serialized: string): Record<string, unknown> {

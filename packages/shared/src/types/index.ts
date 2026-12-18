@@ -35,10 +35,31 @@ export interface ToolCall {
   };
 }
 
+/** 支持的图片 MIME 类型（视觉模型输入） */
+export const IMAGE_MIME_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const;
+export type ImageMimeType = (typeof IMAGE_MIME_TYPES)[number];
+
+/**
+ * 用户消息附带的图片附件。
+ * 仅允许出现在 role === 'user' 的消息上；data 为纯 base64（不含 data: 前缀），
+ * 由各 provider 适配层按协议组装为 image_url / input_image / image block。
+ */
+export interface ChatImageAttachment {
+  type: 'image';
+  mimeType: ImageMimeType;
+  /** 纯 base64，不含 data: 前缀 */
+  data: string;
+  name?: string;
+  width?: number;
+  height?: number;
+}
+
 /** 会话中的一条消息 */
 export interface ChatMessage {
   role: Role;
   content: string | null;
+  /** 仅 user 消息可能携带：随消息发送的图片（纯文本消息省略） */
+  images?: ChatImageAttachment[];
   /** 仅 assistant 消息可能携带 */
   tool_calls?: ToolCall[];
   /** 仅 tool 消息携带，对应 assistant.tool_calls[].id */
@@ -434,7 +455,7 @@ export type AgentEvent =
   | { type: 'session:start'; sessionId: string; ts: number }
   /** 上下文使用达到阈值后，轮次结束时自动切换会话（旧会话与消息保持不变） */
   | { type: 'session:rotated'; fromSessionId: string; toSessionId: string; usageRatio: number; threshold: number; ts: number }
-  | { type: 'user:message'; text: string; ts: number }
+  | { type: 'user:message'; text: string; imageCount?: number; ts: number }
   | { type: 'input:queued'; id: string; mode: 'steer' | 'followup'; text: string; position: number; ts: number }
   | { type: 'input:dequeued'; id: string; mode: 'steer' | 'followup'; ts: number }
   | { type: 'input:removed'; id: string; mode: 'steer' | 'followup'; ts: number }

@@ -18,6 +18,7 @@ import {
   takeChars,
   truncateUtf8,
   redactValue,
+  type ChatImageAttachment,
   type ChatMessage,
   type JsonValue,
   type Logger,
@@ -127,6 +128,8 @@ export interface AgentRunOptions {
    */
   allowedTools?: ReadonlySet<string>;
   allowedWritePaths?: ReadonlySet<string>;
+  /** 本轮用户消息附带的图片（作为 user 消息的附件发送给模型） */
+  images?: ReadonlyArray<ChatImageAttachment>;
 }
 
 export interface QueuedAgentInput {
@@ -339,7 +342,8 @@ export class Agent {
    * 不会抛异常：模型失败、取消、工具异常都会转换为 LoopResult.reason。
    */
   async run(userText: string, options: AgentRunOptions = {}): Promise<AgentRunResult> {
-    if (!userText.trim()) {
+    const images = options.images ?? [];
+    if (!userText.trim() && images.length === 0) {
       throw new ForgeError('CONFIG_INVALID', '用户输入不能为空');
     }
     if (this.running) throw new ForgeError('CONFIG_INVALID', 'Agent 正在运行；请使用 enqueueInput 排队新指令');
@@ -359,7 +363,9 @@ export class Agent {
     if (this.store) {
       const session = this.store.getSession(this.sessionId);
       if (session && !session.title) {
-        this.store.updateSession(this.sessionId, { title: takeChars(userText.replace(/\s+/g, ' ').trim(), 60) });
+        const titleSource = userText.replace(/\s+/g, ' ').trim()
+          || `[图片${images.length > 1 ? ` ×${images.length}` : ''}]${images[0]?.name ? ` ${images[0].name}` : ''}`;
+        this.store.updateSession(this.sessionId, { title: takeChars(titleSource, 60) });
       }
     }
 
@@ -370,6 +376,7 @@ export class Agent {
     const userMessageBaseline = this.store?.listUserMessageEntries(this.sessionId).length ?? this.context.raw.length;
     let result: LoopResult;
     let nextText = userText;
+    let pendingImages: ReadonlyArray<ChatImageAttachment> | undefined = images.length > 0 ? [...images] : undefined;
     let totalIterations = 0;
     let totalToolCalls = 0;
     let allToolResults: NonNullable<LoopResult['toolResults']> = [];
@@ -393,6 +400,7 @@ export class Agent {
             signal,
             metrics,
             budgetLedger,
+            ...(pendingImages ? { images: pendingImages } : {}),
             ...(options.contextProfile ? { contextProfile: options.contextProfile } : {}),
             ...(options.projectSourceHistory ? {projectSourceHistory:true}:{}),
             ...(options.initialSource?{initialSource:options.initialSource}:{}),
@@ -405,6 +413,7 @@ export class Agent {
           });
         } finally {
           this.repositoryContextMessages = [];
+          pendingImages = undefined;
         }
         totalIterations += result.iterations;
         totalToolCalls += result.toolCalls;
@@ -642,6 +651,7 @@ export class Agent {
     },
   ): Promise<{ message: ChatMessage | null; result: ToolResult | null }> {
     const toolName = 'hybrid_search';
+    if (!userText.trim()) return { message: null, result: null };
     if (
       !this.autoRepositoryContext
       || options.signal.aborted

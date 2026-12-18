@@ -1,4 +1,4 @@
-import type { AgentEvent, ChatMessage } from '@forgex/shared';
+import type { AgentEvent, ChatImageAttachment, ChatMessage } from '@forgex/shared';
 import type { ModelConfig, ModelProtocol, ModelProvider, ModelRole } from '@forgex/models';
 import type { ZodType } from 'zod';
 
@@ -220,11 +220,16 @@ export interface ForgeXRunResult {
   rotation?: ForgeXSessionRotation;
 }
 
+/** Image attachment accepted by the SDK run API. */
+export type ForgeXImageAttachment = ChatImageAttachment;
+
 /** Per-run controls supported by the public Agent facade. */
 export interface ForgeXRunOptions {
   signal?: AbortSignal;
   allowedTools?: readonly string[];
   taskBudget?: ForgeXTaskBudgetController;
+  /** Images sent with this user message (requires a vision-capable model). */
+  images?: readonly ForgeXImageAttachment[];
 }
 
 /** Queued instruction accepted while an Agent run is active. */

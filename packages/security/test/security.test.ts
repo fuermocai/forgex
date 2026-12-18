@@ -23,6 +23,7 @@ import {
   PolicyEngine,
   WorkspaceGuard,
   createDefaultPolicySettings,
+  DEFAULT_ENV_ALLOWLIST,
   isInside,
   type AuditSink,
 } from '../src/index.js';
@@ -136,6 +137,22 @@ describe('PolicyEngine 路径与程序规则', () => {
       policy.evaluate({ tool: 'run_command', riskLevel: 'execute', facts: { program: 'cargo', args: ['test'] }, settings: s })
         .decision,
     ).toBe('ask');
+  });
+});
+
+describe('createDefaultPolicySettings 环境变量白名单', () => {
+  it('未传 envAllowlist 时使用默认白名单（含 PATH）', () => {
+    const s = createDefaultPolicySettings({ workspaceRoots: [process.cwd()] });
+    expect(s.envAllowlist).toContain('PATH');
+    expect(s.envAllowlist).toEqual([...DEFAULT_ENV_ALLOWLIST]);
+  });
+
+  it('传入 envAllowlist 时覆盖默认值且为副本', () => {
+    const custom = ['PATH', 'FORGEX_CUSTOM_ENV'];
+    const s = createDefaultPolicySettings({ workspaceRoots: [process.cwd()], envAllowlist: custom });
+    expect(s.envAllowlist).toEqual(custom);
+    expect(s.envAllowlist).not.toBe(custom);
+    expect(s.envAllowlist).not.toContain('HOME');
   });
 });
 

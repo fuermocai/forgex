@@ -4,6 +4,7 @@ export * from './errors/index.js';
 export * from './utils/redact.js';
 export * from './utils/logger.js';
 export * from './utils/tokens.js';
+export * from './utils/image.js';
 export * from './utils/text.js';
 export * from './utils/diff.js';
 export * from './utils/id.js';

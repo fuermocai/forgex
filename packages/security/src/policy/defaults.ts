@@ -110,6 +110,8 @@ export interface DefaultPolicyOptions {
   allowedPrograms?: string[];
   deniedPrograms?: string[];
   deniedArgPatterns?: string[];
+  /** 覆盖默认传给子进程的环境变量白名单 */
+  envAllowlist?: string[];
   commandTimeoutMs?: number;
   requireApprovalForWrite?: boolean;
   requireApprovalForExecute?: boolean;
@@ -130,7 +132,7 @@ export function createDefaultPolicySettings(options: DefaultPolicyOptions): Poli
     allowedPrograms: options.allowedPrograms ?? [],
     deniedPrograms: [...new Set([...(options.deniedPrograms ?? []), ...HARD_DENIED_PROGRAMS])],
     deniedArgPatterns: options.deniedArgPatterns ?? [...DEFAULT_DENIED_ARG_PATTERNS],
-    envAllowlist: [...DEFAULT_ENV_ALLOWLIST],
+    envAllowlist: [...(options.envAllowlist ?? DEFAULT_ENV_ALLOWLIST)],
     commandTimeoutMs: options.commandTimeoutMs ?? 60_000,
     requireApprovalForWrite: options.requireApprovalForWrite ?? false,
     requireApprovalForExecute: options.requireApprovalForExecute ?? true,

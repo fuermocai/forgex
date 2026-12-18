@@ -3,7 +3,7 @@
  *
  * OAuth bearer tokens are sent only to OpenAI's fixed public API endpoint.
  */
-import { ForgeError, estimateTokens, toolCallId, type ChatMessage, type Logger, type ToolCall } from '@forgex/shared';
+import { ForgeError, estimateTokens, imageDataUrl, toolCallId, type ChatMessage, type Logger, type ToolCall } from '@forgex/shared';
 import type { ChatRequest, ChatResponse, ModelConfig, ModelProvider, StreamHandlers, TokenUsage } from './types.js';
 
 /** Dependencies for the Responses adapter, including a host-managed OAuth token source. */
@@ -179,7 +179,14 @@ function toInputItems(message: ChatMessage): Array<Record<string, unknown>> {
     return [{ type: 'function_call_output', call_id: message.tool_call_id, output: message.content ?? '' }];
   }
   const items: Array<Record<string, unknown>> = [];
-  if (message.content !== null) items.push({ role: message.role, content: message.content });
+  if (message.role === 'user' && message.images && message.images.length > 0) {
+    const content: Array<Record<string, unknown>> = [];
+    if (message.content) content.push({ type: 'input_text', text: message.content });
+    for (const image of message.images) content.push({ type: 'input_image', image_url: imageDataUrl(image) });
+    items.push({ role: 'user', content });
+  } else if (message.content !== null) {
+    items.push({ role: message.role, content: message.content });
+  }
   if (message.role === 'assistant') {
     for (const call of message.tool_calls ?? []) {
       items.push({

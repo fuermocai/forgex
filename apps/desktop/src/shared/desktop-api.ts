@@ -1,7 +1,16 @@
 import type { RemoteDiagAction } from '../../../../packages/devops/src/ssh/types.js';
-import type { FileChangePreview, PermissionMode } from '../../../../packages/shared/src/types/index.js';
+import type { ChatImageAttachment, FileChangePreview, PermissionMode } from '../../../../packages/shared/src/types/index.js';
 
-export type { FileChangePreview, PermissionMode } from '../../../../packages/shared/src/types/index.js';
+export type { ChatImageAttachment, FileChangePreview, PermissionMode } from '../../../../packages/shared/src/types/index.js';
+
+/** 桌面端消息携带的图片附件（与共享层 ChatImageAttachment 同构） */
+export type DesktopImageAttachment = ChatImageAttachment;
+
+/** sendMessage 的结构化入参：text 可为空，images 非空时仍可发送 */
+export interface DesktopSendMessageInput {
+  text: string;
+  images?: DesktopImageAttachment[];
+}
 
 export const IPC_CHANNELS = {
   appState: 'forgex:app-state',
@@ -80,6 +89,7 @@ export interface SessionSummary {
 export interface DesktopMessage {
   role: 'user' | 'assistant';
   content: string;
+  images?: DesktopImageAttachment[];
 }
 
 export type DesktopTaskStatus = 'planned' | 'running' | 'completed' | 'failed' | 'blocked' | 'unverified' | 'aborted' | 'invalid_plan';
@@ -342,7 +352,7 @@ export interface DesktopApi {
   openRemoteProject(input: { hostId: string; remoteRoot: string }): Promise<ProjectSelection>;
   connectModel(input: ConnectModelInput): Promise<ConnectModelResult>;
   startSession(input: { projectPath: string; sessionId?: string }): Promise<SessionSummary>;
-  sendMessage(text: string): Promise<void>;
+  sendMessage(input: string | DesktopSendMessageInput): Promise<void>;
   cancelTurn(): Promise<void>;
   startTask(input: { prompt: string; options?: DesktopTaskRunOptions }): Promise<void>;
   cancelTask(): Promise<void>;

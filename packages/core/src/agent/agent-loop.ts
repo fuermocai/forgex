@@ -21,6 +21,7 @@ import {
   uuid,
   ForgeError,
   type BackgroundNotification,
+  type ChatImageAttachment,
   type ChatMessage,
   type JsonValue,
   type Logger,
@@ -125,6 +126,8 @@ export interface LoopRunOptions {
    */
   allowedTools?: ReadonlySet<string>;
   allowedWritePaths?: ReadonlySet<string>;
+  /** 本轮用户消息附带的图片（只随首条 user 消息进入上下文） */
+  images?: ReadonlyArray<ChatImageAttachment>;
 }
 
 export interface LoopResult {
@@ -285,8 +288,9 @@ export class AgentLoop {
         handoff = {original, injected: userText, path: options.initialSource.path};
       }
     }
-    this.append([{ role: 'user', content: userText }]);
-    this.events.emit({type:'user:message',text:userText,ts:Date.now()});
+    const initialImages = options.images && options.images.length > 0 ? [...options.images] : undefined;
+    this.append([{ role: 'user', content: userText, ...(initialImages ? { images: initialImages } : {}) }]);
+    this.events.emit({type:'user:message',text:userText,ts:Date.now(), ...(initialImages ? { imageCount: initialImages.length } : {})});
     const checkedRevisions=new Set<string>();
 
     for (let iteration = 1; ; iteration += 1) {

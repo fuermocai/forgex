@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { DesktopAppState, DesktopApprovalRequest, DesktopEvent, DesktopTaskPlan, DesktopTaskRunSummary, DesktopTaskStep, GitStatusResult, PermissionMode, ProjectSelection, SessionSummary } from '../shared/desktop-api.js';
+import type { DesktopAppState, DesktopApprovalRequest, DesktopEvent, DesktopImageAttachment, DesktopTaskPlan, DesktopTaskRunSummary, DesktopTaskStep, GitStatusResult, PermissionMode, ProjectSelection, SessionSummary } from '../shared/desktop-api.js';
 import { ProjectPicker } from './components/ProjectPicker.js';
 import { SessionList } from './components/SessionList.js';
 import { SetupScreen } from './components/SetupScreen.js';
@@ -320,16 +320,20 @@ export default function App() {
     }
   };
 
-  const sendMessage = async (text: string, sessionReady = false) => {
+  const sendMessage = async (text: string, sessionReady = false, images: DesktopImageAttachment[] = []) => {
     const content = text.trim();
-    if (!content || busyRef.current || (!session && !sessionReady)) return;
+    if ((!content && images.length === 0) || busyRef.current || (!session && !sessionReady)) return;
     setError('');
     busyRef.current = true;
     setTools([]);
-    setMessages((current) => [...current, { id: crypto.randomUUID(), role: 'user', content }]);
+    const outgoingImages = images.map((image) => ({ ...image }));
+    setMessages((current) => [
+      ...current,
+      { id: crypto.randomUUID(), role: 'user', content, ...(outgoingImages.length > 0 ? { images: outgoingImages } : {}) },
+    ]);
     setBusy(true);
     try {
-      await window.forgex.sendMessage(content);
+      await window.forgex.sendMessage(outgoingImages.length > 0 ? { text: content, images: outgoingImages } : content);
     } catch (reason) {
       busyRef.current = false;
       setBusy(false);
@@ -478,7 +482,7 @@ export default function App() {
     ? <SetupScreen state={state} onConnected={() => void onModelConnected()} onCancel={() => setShowSetup(false)} />
     : session
       ? <ChatView key={session.id} messages={messages} streamingText={streamingText} tools={tools} busy={busy} error={error} notice={notice}
-          onSend={(text) => void sendMessage(text)} onStartTask={startTaskFromPrompt} onCancel={() => void window.forgex.cancelTurn()} />
+          onSend={(text, images) => void sendMessage(text, false, images)} onStartTask={startTaskFromPrompt} onCancel={() => void window.forgex.cancelTurn()} />
       : <section className="empty-state">
           <div className="home-orbit"><Icon name={project ? 'chat' : 'folder'} /></div>
           <h1>{project ? '开始一个新的项目会话' : '从一个项目开始'}</h1>

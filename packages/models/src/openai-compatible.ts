@@ -14,7 +14,9 @@
 import {
   ForgeError,
   estimateTokens,
+  imageDataUrl,
   toolCallId,
+  type ChatImageAttachment,
   type ChatMessage,
   type Logger,
   type ToolCall,
@@ -361,7 +363,9 @@ export class OpenAICompatibleProvider implements ModelProvider {
 /* ------------------------------------------------------------------ */
 
 function toWireMessage(message: ChatMessage): Record<string, unknown> {
-  const base: Record<string, unknown> = { role: message.role, content: message.content };
+  const base: Record<string, unknown> = message.role === 'user' && message.images && message.images.length > 0
+    ? { role: message.role, content: userContentWithImages(message.content ?? '', message.images) }
+    : { role: message.role, content: message.content };
   if (message.role === 'assistant' && message.tool_calls && message.tool_calls.length > 0) {
     base.tool_calls = message.tool_calls.map((call) => ({
       id: call.id,
@@ -374,6 +378,14 @@ function toWireMessage(message: ChatMessage): Record<string, unknown> {
     if (message.name) base.name = message.name;
   }
   return base;
+}
+
+/** user 消息带图时，Chat Completions 的 content 为多段数组（image_url 接受 data URL） */
+function userContentWithImages(text: string, images: ReadonlyArray<ChatImageAttachment>): Array<Record<string, unknown>> {
+  const parts: Array<Record<string, unknown>> = [];
+  if (text) parts.push({ type: 'text', text });
+  for (const image of images) parts.push({ type: 'image_url', image_url: { url: imageDataUrl(image) } });
+  return parts;
 }
 
 function normalizeToolCalls(input: unknown): ToolCall[] {
