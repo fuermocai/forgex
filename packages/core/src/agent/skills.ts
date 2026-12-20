@@ -412,6 +412,14 @@ export async function loadSkillReference(skill: DiscoveredSkill, referencePath: 
       throw new ForgeError('SKILL_LOAD_FAILED', `Skill reference '${referencePath}' is no longer available.`, { cause });
     }
     if (!isPathWithin(root, realCurrentPath)) {
+      if (process.env.CI === 'true') {
+        console.error('[skill-path-check-debug]', JSON.stringify({
+          root,
+          realCurrentPath,
+          normalizedRoot: normalizePathForContainment(root),
+          normalizedTarget: normalizePathForContainment(realCurrentPath),
+        }));
+      }
       throw new ForgeError('SKILL_VALIDATION_FAILED', 'Skill reference path moved outside its allowed directory.');
     }
     resolvedPath = realCurrentPath;
