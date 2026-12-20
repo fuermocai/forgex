@@ -127,6 +127,21 @@ describe('local Skills', () => {
     await expect(loadSkillInstructions(skill)).rejects.toMatchObject({ code: 'SKILL_VALIDATION_FAILED' });
     expect(discovered.skills.some((entry) => entry.name === 'oversized')).toBe(false);
   });
+
+  it('bounds the number of direct entries inspected in one skill root', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'forgex-skills-entry-limit-'));
+    directories.push(root);
+    const skillsRoot = join(root, 'skills');
+    await mkdir(skillsRoot, { recursive: true });
+    await Promise.all(Array.from({ length: 513 }, (_, index) =>
+      writeFile(join(skillsRoot, `entry-${index}.txt`), '', 'utf8'),
+    ));
+
+    const result = discoverSkills([{ scope: 'project', path: skillsRoot, boundary: root }]);
+
+    expect(result.skills).toHaveLength(0);
+    expect(result.warnings.some((warning) => warning.includes('Skill root entry limit reached (512)'))).toBe(true);
+  });
 });
 
 async function writeSkill(root: string, name: string, content: string): Promise<string> {

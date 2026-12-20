@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readFileSync, realpathSync, readdirSync, type Dirent } from 'node:fs';
+import { existsSync, lstatSync, opendirSync, readFileSync, realpathSync, type Dirent } from 'node:fs';
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { parseDocument } from 'yaml';
@@ -7,6 +7,7 @@ import { ForgeError, type JsonValue, type ToolDefinition } from '@forgex/shared'
 
 const MAX_SKILL_FILE_BYTES = 64 * 1024;
 const MAX_SKILL_OUTPUT_BYTES = 256 * 1024;
+const MAX_SKILL_ROOT_ENTRIES = 512;
 const MAX_SKILLS_PER_ROOT = 128;
 const MAX_DISCOVERED_SKILLS = 32;
 const SKILL_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -55,13 +56,28 @@ export function discoverSkills(roots: readonly SkillSearchRoot[]): SkillDiscover
     const resolvedRoot = resolveSearchRoot(root);
     if (!resolvedRoot) continue;
 
-    let entries: Dirent<string>[];
+    const entries: Dirent<string>[] = [];
+    let reachedEntryLimit = false;
     try {
-      entries = readdirSync(resolvedRoot.path, { withFileTypes: true, encoding: 'utf8' });
+      const directory = opendirSync(resolvedRoot.path, { encoding: 'utf8' });
+      try {
+        while (true) {
+          const entry = directory.readSync();
+          if (!entry) break;
+          if (entries.length === MAX_SKILL_ROOT_ENTRIES) {
+            reachedEntryLimit = true;
+            break;
+          }
+          entries.push(entry);
+        }
+      } finally {
+        directory.closeSync();
+      }
     } catch {
       warnings.push(`Could not scan skill directory: ${root.path}`);
       continue;
     }
+    if (reachedEntryLimit) warnings.push(`Skill root entry limit reached (${MAX_SKILL_ROOT_ENTRIES}): ${root.path}`);
 
     let inspected = 0;
     entries.sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0);

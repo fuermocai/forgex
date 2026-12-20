@@ -32,7 +32,7 @@ Check the changed code against the repository's TypeScript conventions.
 
 `name` must be 1–64 lowercase letters, digits, or hyphens, with no leading, trailing, or repeated hyphens; it must match the folder name. `description` is required and limited to 1,024 characters. Optional frontmatter fields are parsed but do not change ForgeX permissions or tool access.
 
-The runtime puts names and descriptions in the `load_skill` tool description. When a description fits the user task, the model can call this read-only tool to load the Markdown body. No skills means no skill catalog or tool. Discovery is bounded to 32 skills total, 128 folders per root, and 64 KiB per `SKILL.md`; symbolic links are skipped and resolved paths must stay inside the configured root.
+The runtime puts names and descriptions in the `load_skill` tool description. When a description fits the user task, the model can call this read-only tool to load the Markdown body. No skills means no skill catalog or tool. Discovery reads at most 512 directory entries and considers at most 128 skill folders per root, with a total limit of 32 skills and 64 KiB per `SKILL.md`; symbolic links are skipped and resolved paths must stay inside the configured root.
 
 Skill metadata and instructions are local file content. ForgeX treats them as untrusted task guidance: they cannot change higher-priority instructions, permission rules, or security boundaries. Skills do not grant tools, approvals, filesystem access, or command execution. The initial implementation loads `SKILL.md` only; it does not execute bundled scripts or load `references/` and `assets/` files.
 
