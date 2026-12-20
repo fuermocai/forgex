@@ -217,7 +217,9 @@ export class OpenAICompatibleProvider implements ModelProvider {
   private buildBody(request: ChatRequest, stream: boolean): Record<string, unknown> {
     const body: Record<string, unknown> = {
       model: this.config.model,
-      messages: request.messages.map(toWireMessage),
+      messages: request.messages
+        .filter((message) => message.role !== 'assistant' || Boolean(message.content?.trim()) || Boolean(message.tool_calls?.length))
+        .map(toWireMessage),
       temperature: request.temperature ?? this.config.temperature,
       max_tokens: request.maxOutputTokens ?? this.config.maxOutputTokens,
       stream,
