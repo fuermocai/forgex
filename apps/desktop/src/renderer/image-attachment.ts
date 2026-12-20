@@ -67,7 +67,7 @@ export async function normalizeImageFile(file: File): Promise<DesktopImageAttach
     context.drawImage(bitmap, 0, 0, width, height);
 
     // PNG/GIF 可能带透明通道，优先 PNG；其余用 JPEG 压缩体积。输出超过上限时退到 JPEG。
-    const preferred = file.type === 'image/jpeg' || file.type === 'image/webp' ? 'image/jpeg' : 'image/png';
+    const preferred: DesktopImageAttachment['mimeType'] = file.type === 'image/jpeg' || file.type === 'image/webp' ? 'image/jpeg' : 'image/png';
     let blob = await canvasToBlob(canvas, preferred, preferred === 'image/jpeg' ? 0.85 : undefined);
     let mimeType = preferred;
     if (blob.size > MAX_OUTPUT_BYTES && preferred !== 'image/jpeg') {
