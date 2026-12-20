@@ -58,10 +58,14 @@ async function executeWindowsSrt(
     throw new ForgeError('SANDBOX_UNAVAILABLE', 'Windows SRT requires the ForgeX Rust Executor; refusing to run without process and resource controls');
   }
 
-  const helperPath = fileURLToPath(new URL('./windows-srt-helper.js', import.meta.url));
-  if (!existsSync(helperPath)) {
-    throw new ForgeError('SANDBOX_UNAVAILABLE', `Windows SRT helper is missing: ${helperPath}`);
+  const helper = resolveWindowsSrtHelperPath();
+  if (!helper) {
+    throw new ForgeError(
+      'SANDBOX_UNAVAILABLE',
+      `Windows SRT helper is missing; looked in: ${windowsSrtHelperCandidates().join(', ')}`,
+    );
   }
+  const helperPath = helper;
 
   const launch = resolveLaunch(spec.program, spec.args);
   const request = {
@@ -76,10 +80,13 @@ async function executeWindowsSrt(
     },
   };
   const helperEnv: Record<string, string> = {};
-  for (const key of ['PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'ComSpec', 'COMSPEC', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'SRT_DEBUG']) {
+  for (const key of ['PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'ComSpec', 'COMSPEC', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'SRT_DEBUG', 'FORGEX_SRT_WIN_EXE']) {
     const value = process.env[key];
     if (value !== undefined) helperEnv[key] = value;
   }
+  // 桌面端 process.execPath 是 Electron 可执行文件：以 Node 模式启动 helper，
+  // 避免被当成 Electron 应用入口加载（单实例锁/窗口初始化流程）。
+  if (process.versions.electron) helperEnv.ELECTRON_RUN_AS_NODE = '1';
 
   const result = await runViaExecutor(
     executorBinary,
@@ -109,6 +116,25 @@ async function executeWindowsSrt(
     aborted: signal?.aborted ?? false,
     durationMs: result.durationMs,
   };
+}
+
+/** 返回按优先级排列的 Windows SRT helper 候选路径。 */
+function windowsSrtHelperCandidates(): string[] {
+  const candidates = [fileURLToPath(new URL('./windows-srt-helper.js', import.meta.url))];
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  if (resourcesPath) candidates.push(join(resourcesPath, 'srt-runtime', 'windows-srt-helper.js'));
+  candidates.push(fileURLToPath(new URL('../srt-runtime/windows-srt-helper.js', import.meta.url)));
+  return candidates;
+}
+
+/**
+ * 定位 Windows SRT helper：
+ * - CLI dist / npm 包：与主模块同目录的 windows-srt-helper.js；
+ * - 打包桌面端：extraResources 放到 resources/srt-runtime（asar 外，可直接执行）；
+ * - electron-vite 开发/构建产物：out/main/../srt-runtime。
+ */
+function resolveWindowsSrtHelperPath(): string | null {
+  return windowsSrtHelperCandidates().find((candidate) => existsSync(candidate)) ?? null;
 }
 
 /** 会读取临时目录的包管理器（pnpm/npm/yarn 及其 Windows shim）。 */
