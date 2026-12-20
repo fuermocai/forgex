@@ -586,8 +586,20 @@ function renderSkillCatalog(skills: readonly DiscoveredSkill[]): string {
 }
 
 function isPathWithin(root: string, target: string): boolean {
-  const pathFromRoot = relative(root, target);
+  const pathFromRoot = relative(normalizePathForContainment(root), normalizePathForContainment(target));
   return pathFromRoot === '' || (pathFromRoot !== '..' && !pathFromRoot.startsWith(`..${sep}`) && !isAbsolute(pathFromRoot));
+}
+
+function normalizePathForContainment(path: string): string {
+  if (process.platform !== 'win32') return path;
+
+  const uncPrefix = '\\\\?\\UNC\\';
+  if (path.slice(0, uncPrefix.length).toLowerCase() === uncPrefix.toLowerCase()) {
+    return `\\\\${path.slice(uncPrefix.length)}`;
+  }
+
+  const extendedPrefix = '\\\\?\\';
+  return path.startsWith(extendedPrefix) ? path.slice(extendedPrefix.length) : path;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
