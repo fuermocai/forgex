@@ -85,6 +85,15 @@ export function registerShellIpcHandlers(owner: BrowserWindow, runtime: DesktopR
     return runtime.startProject(input.projectPath, input.sessionId);
   };
 
+  const startChatSession = async (event: IpcMainInvokeEvent, input: unknown) => {
+    assertTrustedSender(event, owner);
+    if (input !== undefined && (!isRecord(input)
+      || (input.sessionId !== undefined && typeof input.sessionId !== 'string'))) {
+      throw new Error('聊天会话参数无效');
+    }
+    return runtime.startChatSession(input && isRecord(input) ? input.sessionId as string | undefined : undefined);
+  };
+
   const sendMessage = (event: IpcMainInvokeEvent, input: unknown) => {
     assertTrustedSender(event, owner);
     const parsed = parseSendMessageInput(input);
@@ -316,6 +325,7 @@ export function registerShellIpcHandlers(owner: BrowserWindow, runtime: DesktopR
   ipcMain.handle(IPC_CHANNELS.openRemoteProject, openRemoteProject);
   ipcMain.handle(IPC_CHANNELS.connectModel, connectModel);
   ipcMain.handle(IPC_CHANNELS.startSession, startSession);
+  ipcMain.handle(IPC_CHANNELS.startChatSession, startChatSession);
   ipcMain.handle(IPC_CHANNELS.sendMessage, sendMessage);
   ipcMain.handle(IPC_CHANNELS.cancelTurn, cancelTurn);
   ipcMain.handle(IPC_CHANNELS.startTask, startTask);
@@ -343,7 +353,7 @@ export function registerShellIpcHandlers(owner: BrowserWindow, runtime: DesktopR
   return () => {
     for (const channel of sshHandlers.keys()) ipcMain.removeHandler(channel);
     for (const channel of [IPC_CHANNELS.appState, IPC_CHANNELS.setPermissionMode, IPC_CHANNELS.recentProjects, IPC_CHANNELS.selectProject, IPC_CHANNELS.openRemoteProject, IPC_CHANNELS.connectModel,
-      IPC_CHANNELS.startSession, IPC_CHANNELS.sendMessage, IPC_CHANNELS.cancelTurn, IPC_CHANNELS.startTask,
+      IPC_CHANNELS.startSession, IPC_CHANNELS.startChatSession, IPC_CHANNELS.sendMessage, IPC_CHANNELS.cancelTurn, IPC_CHANNELS.startTask,
       IPC_CHANNELS.cancelTask, IPC_CHANNELS.resolveTaskPlan, IPC_CHANNELS.listTasks, IPC_CHANNELS.taskDetail,
       IPC_CHANNELS.resumeTask, IPC_CHANNELS.reconcileTask, IPC_CHANNELS.taskDiff, IPC_CHANNELS.cleanTask,
       IPC_CHANNELS.workflows, IPC_CHANNELS.listSessions,

@@ -20,6 +20,7 @@ const api: DesktopApi = {
   openRemoteProject: (input) => ipcRenderer.invoke(IPC_CHANNELS.openRemoteProject, input),
   connectModel: (input) => ipcRenderer.invoke(IPC_CHANNELS.connectModel, input),
   startSession: (input) => ipcRenderer.invoke(IPC_CHANNELS.startSession, input),
+  startChatSession: (input) => ipcRenderer.invoke(IPC_CHANNELS.startChatSession, input),
   sendMessage: (text) => ipcRenderer.invoke(IPC_CHANNELS.sendMessage, text),
   cancelTurn: () => ipcRenderer.invoke(IPC_CHANNELS.cancelTurn),
   startTask: (input) => ipcRenderer.invoke(IPC_CHANNELS.startTask, input),

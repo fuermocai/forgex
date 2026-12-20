@@ -49,6 +49,7 @@ describe('DesktopRuntime remote-project read APIs', () => {
       sshHosts,
       sshService,
       remoteProjectsRoot,
+      join(remoteProjectsRoot, '..', 'chat-workspace'),
     );
     Object.assign(runtime, { projectPath: resolve(projectPath) });
 

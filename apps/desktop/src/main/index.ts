@@ -43,6 +43,8 @@ async function createWindow(): Promise<void> {
     new DesktopSshService(),
     // 远端项目的本地占位目录：只承载会话库与配置，不放项目文件
     join(userData, 'remote-projects'),
+    // 不绑定项目的纯聊天会话存放在 Electron 用户数据目录内
+    join(userData, 'chat-workspace'),
   );
 
   const rendererFile = join(import.meta.dirname, '../renderer/index.html');

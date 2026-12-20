@@ -214,7 +214,7 @@ CLI 的 `forgex run --workflow <id>` 已接入工作流节点执行：`workflow-
 
 远端工作工具（`ssh_exec` 等）**不**设置 `alwaysRequireApproval`：是否审批由 PolicyEngine 按权限模式判定（`standard` 下命令默认需审批、远端写入需审批，`trusted` 下执行按 `requireApprovalForExecute`、`yolo` 放行）。标准模式默认自动放行仅限本地工作区的普通文件编辑工具。目录边界（`remoteRoot` + `..`/软链接复核）与破坏性程序拒绝在所有模式下都生效。
 
-`workspaceMode: 'remote'`（桌面端“把远端目录作为项目打开”）只注册 `ssh_*` 与 `web_search` / `github_query` / 记忆工具，本地文件、命令与 Git 工具全部不注册。此时本地 cwd 只是 `userData/remote-projects/` 下的占位目录，用于承载会话库与配置；项目绑定的主机在注入白名单时用**用户选定的远端目录**覆盖 `remoteRoot`（面板支持从 `/` 开始浏览或直接输入任意绝对路径，`/` 本身不能作为项目根）。桌面端的任务模式与 Git 面板在该模式下禁用并给出明确提示。
+`workspaceMode: 'remote'`（桌面端“把远端目录作为项目打开”）只注册 `ssh_*` 与 `web_search` / `github_query` / 记忆工具，本地文件、命令与 Git 工具全部不注册。此时本地 cwd 只是 `userData/remote-projects/` 下的占位目录，用于承载会话库与配置；项目绑定的主机在注入白名单时用**用户选定的远端目录**覆盖 `remoteRoot`（面板支持从 `/` 开始浏览或直接输入任意绝对路径，`/` 本身不能作为项目根）。桌面端 Chat 为纯对话，会传空工具白名单；远端项目不能通过 Chat 调用 SSH 工具。桌面端任务模式与 Git 面板在该模式下禁用并给出明确提示。
 
 ### 8.4 隔离边界
 

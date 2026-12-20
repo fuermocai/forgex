@@ -13,8 +13,8 @@ describe('desktop file changes', () => {
         { id: 'edit', role: 'file-change', changes: [preview] },
         { id: 'reply', role: 'assistant', content: 'Updated successfully' },
       ],
-      streamingText: '', tools: [], busy: false, error: '', notice: '',
-      onSend() {}, onStartTask() {}, onCancel() {},
+      streamingText: '', busy: false, error: '', notice: '',
+      onSend() {}, onCancel() {},
     }));
     expect(html).toContain('<details class="file-change" open="">');
     expect(html).toContain('src/app.ts');
@@ -22,5 +22,22 @@ describe('desktop file changes', () => {
     expect(html).toContain('file-change-add');
     expect(html).toContain('&lt;em&gt;new&lt;/em&gt;');
     expect(html.indexOf('src/app.ts')).toBeLessThan(html.indexOf('Updated successfully'));
+  });
+
+  it('keeps Chat as a conversation without a task action', () => {
+    const html = renderToStaticMarkup(createElement(ChatView, {
+      messages: [],
+      streamingText: '',
+      busy: false,
+      error: '',
+      notice: '',
+      onSend() {},
+      onCancel() {},
+    }));
+
+    expect(html).toContain('不会读取或修改项目');
+    expect(html).toContain('aria-label="输入消息"');
+    expect(html).not.toContain('执行任务');
+    expect(html).not.toContain('开始任务');
   });
 });
