@@ -38,11 +38,11 @@ Skill metadata, instructions, and reference documents are local file content. Fo
 
 ## Reference files
 
-When `load_skill` first loads a skill body, it also returns up to 64 Markdown paths under that skill's `references/` directory. The bounded scan inspects at most 128 entries and eight directory levels. The Agent can call `load_skill` again with the exact `reference_path` shown by the first result; reference contents are read only for that call. Paths must stay inside `references/`, use Markdown files, contain no `..` segments, and cannot traverse symbolic links. Each reference is limited to 64 KiB. Oversized or unsafe files fail closed.
+When `load_skill` first loads a skill body, it also returns up to 64 Markdown paths under that skill's `references/` directory. The bounded scan inspects at most 128 entries and eight directory levels. The Agent can call `load_skill` again with the exact `reference_path` shown by the first result; reference contents are read only for that call. Paths must stay inside `references/`, use Markdown files, contain no `..` segments, and cannot traverse symbolic links. Each reference is limited to 64 KiB. Oversized or unsafe files fail closed and are reported in `reference_warnings`.
 
 ## Diagnostics
 
-Use `forgex skills list` to show skills visible to the current workspace and user. It accepts `--config <path>` to resolve the same workspace root used by the Agent, and `--json` for automation. `forgex skills validate` reports discovered metadata and filesystem warnings; it exits with status `1` when it finds invalid frontmatter, duplicate names, missing skill files, unsafe links, unreadable or oversized files, or discovery limits. Unknown actions return status `2`. The command checks what ForgeX can discover; folders outside the supported roots are not included.
+Use `forgex skills list` to show skills visible to the current workspace and user. It accepts `--config <path>` to resolve the same workspace root used by the Agent, and `--json` for automation. `forgex skills validate` reports discovered metadata, filesystem warnings, and reference-file issues such as unsafe links, unreadable or oversized Markdown, invalid paths, or reference scan limits; it exits with status `1` when it finds a problem. Unknown actions return status `2`. The command checks what ForgeX can discover; folders outside the supported roots are not included.
 
 ## Use
 

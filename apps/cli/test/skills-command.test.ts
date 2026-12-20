@@ -55,6 +55,31 @@ describe('forgex skills', () => {
     expect(result.warnings).toHaveLength(2);
   });
 
+  it('validates oversized Skill references and includes them in JSON warnings', async () => {
+    const { workspace, configPath } = await setup();
+    const skillRoot = join(workspace, '.agents', 'skills', 'oversized-reference');
+    await writeSkill(join(workspace, '.agents', 'skills'), 'oversized-reference', 'Checks oversized reference validation.');
+    const referencesRoot = join(skillRoot, 'references');
+    await mkdir(referencesRoot, { recursive: true });
+    await writeFile(join(referencesRoot, 'large.md'), 'x'.repeat(64 * 1024 + 1), 'utf8');
+    const output: string[] = [];
+
+    const code = skillsCommand(parseArgs(['skills', 'validate', '--json', '--config', configPath]), {
+      cwd: workspace,
+      homeDirectory: join(workspace, 'empty-home'),
+      env: {},
+      skipGlobal: true,
+      skipCredentials: true,
+      write: (text) => output.push(text),
+    });
+    const result = JSON.parse(output.join('')) as { valid: boolean; warnings: string[] };
+
+    expect(code).toBe(1);
+    expect(result.valid).toBe(false);
+    expect(result.warnings).toEqual([expect.stringContaining('oversized')]);
+    expect(result.warnings[0]).toContain('large.md');
+  });
+
   it('rejects unknown actions and extra positional arguments', async () => {
     const { workspace } = await setup();
     const errors: string[] = [];

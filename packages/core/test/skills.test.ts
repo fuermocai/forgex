@@ -118,6 +118,7 @@ describe('local Skills', () => {
     expect(listSkillReferences(skill)).toEqual({
       paths: ['references/overview.md', 'references/versions/v2.md'],
       truncated: false,
+      warnings: [],
     });
     expect(tool.parameters.safeParse({ skill_name: 'migration-guide', reference_path: 'references/overview.md' }).success).toBe(true);
     expect(tool.parameters.safeParse({ skill_name: 'migration-guide', reference_path: 'references/../outside.md' }).success).toBe(false);
@@ -142,6 +143,10 @@ describe('local Skills', () => {
     const skill = discoverSkills([{ scope: 'project', path: skillsRoot, boundary: root }]).skills[0];
     if (!skill) throw new Error('Expected bounded-reference to be discovered.');
 
+    expect(listSkillReferences(skill)).toMatchObject({
+      paths: [],
+      warnings: [expect.stringContaining('oversized')],
+    });
     await expect(loadSkillReference(skill, 'references/large.md')).rejects.toMatchObject({ code: 'SKILL_VALIDATION_FAILED' });
   });
 
@@ -168,6 +173,7 @@ describe('local Skills', () => {
 
     expect(result.paths).toHaveLength(64);
     expect(result.truncated).toBe(true);
+    expect(result.warnings.some((warning) => warning.includes('catalog limit'))).toBe(true);
   });
 
   it.skipIf(process.platform === 'win32')('does not list or follow symlinked reference files', async () => {
@@ -189,8 +195,34 @@ describe('local Skills', () => {
     const skill = discoverSkills([{ scope: 'project', path: skillsRoot, boundary: root }]).skills[0];
     if (!skill) throw new Error('Expected linked-reference to be discovered.');
 
-    expect(listSkillReferences(skill).paths).toEqual([]);
+    expect(listSkillReferences(skill)).toMatchObject({
+      paths: [],
+      warnings: [expect.stringContaining('symbolic link')],
+    });
     await expect(loadSkillReference(skill, 'references/outside.md')).rejects.toMatchObject({ code: 'SKILL_VALIDATION_FAILED' });
+  });
+
+  it('allows references nested at the documented directory depth', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'forgex-skills-reference-depth-'));
+    directories.push(root);
+    const skillsRoot = join(root, 'skills');
+    await writeSkill(skillsRoot, 'nested-reference', [
+      '---',
+      'name: nested-reference',
+      'description: Has a deeply nested reference.',
+      '---',
+      'Use a nested reference.',
+    ].join('\n'));
+    const parts = Array.from({ length: 8 }, (_, index) => `level-${index + 1}`);
+    const referencePath = `references/${[...parts, 'deep.md'].join('/')}`;
+    const referenceFile = join(skillsRoot, 'nested-reference', ...referencePath.split('/'));
+    await mkdir(join(referenceFile, '..'), { recursive: true });
+    await writeFile(referenceFile, '# Deep reference\n', 'utf8');
+    const skill = discoverSkills([{ scope: 'project', path: skillsRoot, boundary: root }]).skills[0];
+    if (!skill) throw new Error('Expected nested-reference to be discovered.');
+
+    expect(listSkillReferences(skill).paths).toContain(referencePath);
+    await expect(loadSkillReference(skill, referencePath)).resolves.toBe('# Deep reference\n');
   });
 
   it('rejects instructions changed after startup and skips oversized files', async () => {

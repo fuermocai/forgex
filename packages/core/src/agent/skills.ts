@@ -12,6 +12,7 @@ const MAX_SKILL_ROOT_ENTRIES = 512;
 const MAX_SKILL_REFERENCE_ENTRIES = 128;
 const MAX_SKILL_REFERENCES = 64;
 const MAX_SKILL_REFERENCE_DEPTH = 8;
+const MAX_SKILL_REFERENCE_WARNINGS = 32;
 const MAX_SKILLS_PER_ROOT = 128;
 const MAX_DISCOVERED_SKILLS = 32;
 const SKILL_REFERENCE_PREFIX = 'references/';
@@ -44,6 +45,7 @@ export interface SkillDiscoveryResult {
 export interface SkillReferenceListing {
   paths: readonly string[];
   truncated: boolean;
+  warnings: readonly string[];
 }
 
 interface ParsedSkill {
@@ -241,6 +243,7 @@ export function createLoadSkillTool(
             instructions: body,
             available_references: [...references.paths],
             references_truncated: references.truncated,
+            reference_warnings: [...references.warnings],
           },
         };
       } catch (error) {
@@ -260,13 +263,26 @@ export function createLoadSkillTool(
 
 /** Lists bounded Markdown reference paths without reading their contents. */
 export function listSkillReferences(skill: DiscoveredSkill): SkillReferenceListing {
-  const root = resolveSkillReferenceRoot(skill);
-  if (!root) return { paths: [], truncated: false };
+  const rootResult = inspectSkillReferenceRoot(skill);
+  if (!rootResult.root) {
+    return {
+      paths: [],
+      truncated: false,
+      warnings: rootResult.warning ? [rootResult.warning] : [],
+    };
+  }
+  const root = rootResult.root;
 
   const paths: string[] = [];
+  const warnings: string[] = [];
   const pending: Array<{ path: string; depth: number }> = [{ path: root, depth: 0 }];
   let inspected = 0;
   let truncated = false;
+  let omittedWarnings = 0;
+  const addWarning = (message: string): void => {
+    if (warnings.length < MAX_SKILL_REFERENCE_WARNINGS) warnings.push(message);
+    else omittedWarnings += 1;
+  };
 
   while (pending.length > 0) {
     const current = pending.shift();
@@ -276,6 +292,7 @@ export function listSkillReferences(skill: DiscoveredSkill): SkillReferenceListi
       directory = opendirSync(current.path, { encoding: 'utf8' });
     } catch {
       truncated = true;
+      addWarning('Could not read a directory under references/.');
       continue;
     }
 
@@ -285,10 +302,14 @@ export function listSkillReferences(skill: DiscoveredSkill): SkillReferenceListi
         if (!entry) break;
         if (inspected === MAX_SKILL_REFERENCE_ENTRIES) {
           truncated = true;
+          addWarning(`Reference scan reached the ${MAX_SKILL_REFERENCE_ENTRIES}-entry limit.`);
           break;
         }
         inspected += 1;
-        if (entry.isSymbolicLink()) continue;
+        if (entry.isSymbolicLink()) {
+          addWarning(`Skipped symbolic link ${JSON.stringify(entry.name.slice(0, 100))} under references/.`);
+          continue;
+        }
 
         const childPath = join(current.path, entry.name);
         let realChildPath: string;
@@ -296,13 +317,18 @@ export function listSkillReferences(skill: DiscoveredSkill): SkillReferenceListi
           realChildPath = realpathSync(childPath, { encoding: 'utf8' });
         } catch {
           truncated = true;
+          addWarning(`Could not resolve ${JSON.stringify(entry.name.slice(0, 100))} under references/.`);
           continue;
         }
-        if (!isPathWithin(root, realChildPath)) continue;
+        if (!isPathWithin(root, realChildPath)) {
+          addWarning(`Skipped a path outside references/: ${JSON.stringify(entry.name.slice(0, 100))}.`);
+          continue;
+        }
 
         if (entry.isDirectory()) {
           if (current.depth >= MAX_SKILL_REFERENCE_DEPTH) {
             truncated = true;
+            addWarning(`Reference scan reached the ${MAX_SKILL_REFERENCE_DEPTH}-directory depth limit.`);
             continue;
           }
           pending.push({ path: realChildPath, depth: current.depth + 1 });
@@ -312,11 +338,32 @@ export function listSkillReferences(skill: DiscoveredSkill): SkillReferenceListi
 
         if (paths.length === MAX_SKILL_REFERENCES) {
           truncated = true;
+          addWarning(`Reference scan reached the ${MAX_SKILL_REFERENCES}-file catalog limit.`);
           break;
         }
         const referencePath = relative(root, realChildPath).split(sep).join('/');
         const listedPath = `${SKILL_REFERENCE_PREFIX}${referencePath}`;
-        if (isValidSkillReferencePath(listedPath)) paths.push(listedPath);
+        if (!isValidSkillReferencePath(listedPath)) {
+          addWarning(`Skipped a Markdown reference with an unsupported path: ${JSON.stringify(entry.name.slice(0, 100))}.`);
+          continue;
+        }
+
+        try {
+          const stats = lstatSync(childPath);
+          if (!stats.isFile() || stats.isSymbolicLink()) {
+            addWarning(`Skipped a non-regular Markdown reference: ${JSON.stringify(entry.name.slice(0, 100))}.`);
+            continue;
+          }
+          if (stats.size > MAX_SKILL_REFERENCE_BYTES) {
+            addWarning(`Skipped an oversized Markdown reference (>64 KiB): ${JSON.stringify(entry.name.slice(0, 100))}.`);
+            continue;
+          }
+        } catch {
+          truncated = true;
+          addWarning(`Could not inspect Markdown reference ${JSON.stringify(entry.name.slice(0, 100))}.`);
+          continue;
+        }
+        paths.push(listedPath);
       }
     } finally {
       directory.closeSync();
@@ -324,7 +371,8 @@ export function listSkillReferences(skill: DiscoveredSkill): SkillReferenceListi
   }
 
   if (pending.length > 0) truncated = true;
-  return { paths: paths.sort(), truncated };
+  if (omittedWarnings > 0) warnings.push(`${omittedWarnings} additional reference warning(s) omitted.`);
+  return { paths: paths.sort(), truncated, warnings };
 }
 
 /** Loads one Markdown file from a Skill's references directory after rechecking every path component. */
@@ -389,21 +437,40 @@ export async function loadSkillReference(skill: DiscoveredSkill, referencePath: 
   return file.toString('utf8');
 }
 
-function resolveSkillReferenceRoot(skill: DiscoveredSkill): string | undefined {
+function inspectSkillReferenceRoot(skill: DiscoveredSkill): { root?: string; warning?: string } {
   try {
     const boundary = realpathSync(skill.boundary, { encoding: 'utf8' });
     const searchRoot = realpathSync(skill.searchRoot, { encoding: 'utf8' });
     const directory = realpathSync(skill.directory, { encoding: 'utf8' });
-    if (!isPathWithin(boundary, searchRoot) || !isPathWithin(searchRoot, directory)) return undefined;
+    if (!isPathWithin(boundary, searchRoot) || !isPathWithin(searchRoot, directory)) {
+      return { warning: 'Skill reference directory is outside its allowed boundary.' };
+    }
 
     const referencesPath = join(directory, 'references');
-    const stats = lstatSync(referencesPath);
-    if (!stats.isDirectory() || stats.isSymbolicLink()) return undefined;
+    let stats: ReturnType<typeof lstatSync>;
+    try {
+      stats = lstatSync(referencesPath);
+    } catch (error) {
+      if (isNodeErrorCode(error, 'ENOENT')) return {};
+      return { warning: 'Could not inspect the Skill references directory.' };
+    }
+    if (stats.isSymbolicLink()) return { warning: 'Skill references directory is a symbolic link and was skipped.' };
+    if (!stats.isDirectory()) return { warning: 'Skill references path is not a directory.' };
     const referencesRoot = realpathSync(referencesPath, { encoding: 'utf8' });
-    return isPathWithin(directory, referencesRoot) ? referencesRoot : undefined;
+    return isPathWithin(directory, referencesRoot)
+      ? { root: referencesRoot }
+      : { warning: 'Skill references directory resolves outside the Skill directory.' };
   } catch {
-    return undefined;
+    return { warning: 'Could not resolve the Skill references directory.' };
   }
+}
+
+function resolveSkillReferenceRoot(skill: DiscoveredSkill): string | undefined {
+  return inspectSkillReferenceRoot(skill).root;
+}
+
+function isNodeErrorCode(error: unknown, code: string): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === code;
 }
 
 function isValidSkillReferencePath(value: string): boolean {
@@ -413,7 +480,7 @@ function isValidSkillReferencePath(value: string): boolean {
   if (/[\u0000-\u001f\u007f-\u009f]/.test(value)) return false;
   const parts = value.slice(SKILL_REFERENCE_PREFIX.length).split('/');
   return parts.length > 0
-    && parts.length <= MAX_SKILL_REFERENCE_DEPTH
+    && parts.length <= MAX_SKILL_REFERENCE_DEPTH + 1
     && parts.every((part) => part.length > 0 && part !== '.' && part !== '..')
     && /\.md$/i.test(parts.at(-1) ?? '');
 }
