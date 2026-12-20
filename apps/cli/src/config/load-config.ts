@@ -108,6 +108,23 @@ const SecuritySchema = z.object({
   remoteHosts: z.array(RemoteHostSchema).max(64).default([]),
 });
 
+const McpServerSchema = z.object({
+  id: z.string().trim().regex(/^[a-z][a-z0-9._-]{1,31}$/),
+  enabled: z.boolean().default(true),
+  command: z.string().trim().min(1).max(4096),
+  args: z.array(z.string().max(16_384)).max(256).default([]),
+  cwd: z.string().trim().min(1).max(4096).optional(),
+  env: z.record(z.string(), z.string().max(16_384)).optional(),
+  inheritEnv: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/)).max(128).default([]),
+  timeoutMs: z.number().int().min(1_000).max(120_000).default(30_000),
+  startupTimeoutMs: z.number().int().min(1_000).max(60_000).default(15_000),
+  maxOutputBytes: z.number().int().min(4_096).max(262_144).default(32_768),
+}).strict();
+
+const McpSchema = z.object({
+  servers: z.array(McpServerSchema).max(32).default([]),
+}).strict().prefault({});
+
 const SessionSchema = z.object({
   dbPath: z.string().default(join('.forgex', 'events.jsonl')),
 });
@@ -214,6 +231,7 @@ const ConfigSchema = z.object({
   advisor: AdvisorSchema,
   memory: MemorySchema,
   tools: ToolsSchema.prefault({}),
+  mcp: McpSchema,
   /** 质量门禁验收命令：自动探测 + 自定义覆盖 */
   verification: VerificationConfigSchema,
 }).superRefine((value, ctx) => {
@@ -234,6 +252,14 @@ const ConfigSchema = z.object({
     if (value.models === undefined && role !== 'default') {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['modelRoles', role], message: 'non-default roles require a models catalog' });
     }
+  }
+  const mcpIds = new Set<string>();
+  for (const [index, server] of value.mcp.servers.entries()) {
+    const normalizedId = server.id.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 24);
+    if (mcpIds.has(normalizedId)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['mcp', 'servers', index, 'id'], message: 'MCP server IDs must be unique after normalization' });
+    }
+    mcpIds.add(normalizedId);
   }
   if (value.advisor.modelId !== undefined) {
     const legacyTarget = value.models === undefined && value.advisor.modelId === 'legacy-default';
@@ -295,6 +321,20 @@ export interface ResolvedConfig {
       allowedHosts: string[];
       timeoutMs: number;
     };
+  };
+  mcp: {
+    servers: Array<{
+      id: string;
+      enabled: boolean;
+      command: string;
+      args: string[];
+      cwd?: string;
+      env?: Record<string, string>;
+      inheritEnv: string[];
+      timeoutMs: number;
+      startupTimeoutMs: number;
+      maxOutputBytes: number;
+    }>;
   };
 }
 
@@ -575,6 +615,12 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
         codeExecution: value.tools.codeExecution,
         debugAdapters: value.tools.debugAdapters,
         browserAutomation: value.tools.browserAutomation,
+      },
+      mcp: {
+        servers: value.mcp.servers.map((server) => ({
+          ...server,
+          ...(server.cwd ? { cwd: resolveFrom(cwd, server.cwd) } : {}),
+        })),
       },
     },
     configPath,

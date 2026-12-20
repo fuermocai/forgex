@@ -44,6 +44,9 @@
     },
     {
       "path": "../../packages/workflows"
+    },
+    {
+      "path": "../../packages/integrations"
     }
   ]
 }

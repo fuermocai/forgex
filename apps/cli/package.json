@@ -1,6 +1,6 @@
 {
   "name": "forgex-agent",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sandbox-runtime": "0.0.83",
+    "@forgex/integrations": "workspace:*",
     "@forgex/core": "workspace:*",
     "@forgex/devops": "workspace:*",
     "@forgex/models": "workspace:*",

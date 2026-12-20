@@ -411,6 +411,12 @@ export class DesktopRuntime {
       ...(binding ? { workspaceMode: 'remote' as const, systemPromptSuffix: remoteProjectSuffix(binding) } : {}),
     };
     const runtime = createRuntime(options);
+    try {
+      await runtime.connectMcp();
+    } catch (error) {
+      await runtime.close();
+      throw error;
+    }
     if (this.permissionModeOverride && (!this.permissionModeOverride.projectPath || isSamePath(this.permissionModeOverride.projectPath, absolutePath))) {
       runtime.agent.setPermissionMode(this.permissionModeOverride.mode);
       this.permissionModeOverride = { projectPath: absolutePath, mode: this.permissionModeOverride.mode };

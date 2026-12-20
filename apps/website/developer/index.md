@@ -77,13 +77,18 @@ export const myTool: ToolDefinition<{ target: string }> = {
 | 子 Agent | 独立 worktree 执行，补丁由人工审阅 |
 | SDK | `@forgex/sdk` 提供运行时嵌入能力 |
 
-<div class="fx-note">
-当前版本<strong>没有</strong>按需加载的 Skills（`SKILL.md` 目录扫描）机制。项目规范与领域知识通过记忆与工程知识能力注入，不代表可以绕过策略、审批与沙箱检查。
-</div>
+## Skills (`SKILL.md`)
+
+CLI 与桌面端会从项目和用户级技能目录发现 `SKILL.md`，把名称与描述作为目录提供给 Agent，并在任务匹配时通过只读 `load_skill` 工具按需加载正文。Skill 文件是本地不可信内容，不能覆盖指令优先级或权限边界；当前只加载 Markdown 正文，不执行捆绑脚本。路径、格式和限制见 [Skills 说明](../../../docs/SKILLS.md)。
+
+## MCP stdio 客户端
+
+CLI 和桌面运行时可显式连接配置的 MCP stdio 工具服务器。客户端发现的工具经 `createMcpTools` 包装并加入标准 `ToolRegistry`，调用由 `ToolDispatcher` 执行；MCP 子进程以当前 OS 用户权限运行，不会因为工具审批而获得沙箱隔离。工具需要逐次人工审批，`yolo` 模式会拒绝 MCP 调用。当前没有 MCP 服务端、HTTP/SSE、OAuth、resources 或 prompts；`forgex config` 会脱敏显示服务器环境变量。配置示例和限制见 [MCP 集成说明](../../../docs/MCP.md)。
 
 ## 工作流现状
 
-`packages/workflows` 已实现节点依赖、检查点与保守恢复，但 `forgex run --workflow` 目前只把工作流阶段作为**规划参考**。若要按节点强制执行，应复用现有工作流执行器、任务规划与质量门禁，而不是新建第二套执行框架。
+`forgex run --workflow <id>` 已按节点执行：CLI 把工作流节点确定性映射为任务步骤，再由 `WorkflowRunner` 按依赖顺序调度；任务和验证节点复用现有 `StepExecutor`、工具白名单、步骤验收、预算与检查点。运行前会检查工具注册和审批通道；approval 节点必须人工确认，`--yes` 不能替代人工确认。当前含 `condition` 分支的工作流会被预检拒绝。
+
 
 ## 提交前检查
 

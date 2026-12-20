@@ -9,6 +9,7 @@ export * from './agent/advisor.js';
 export * from './agent/extensions.js';
 export * from './agent/agent-loop.js';
 export * from './agent/system-prompt.js';
+export * from './agent/skills.js';
 export * from './context/context-manager.js';
 // evidence-store 的 EvidenceRef 与 planning/types 的同名类型冲突，这里显式导出并起别名
 export {

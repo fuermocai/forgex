@@ -27,6 +27,9 @@ export type ErrorCode =
   | 'SESSION_ERROR'
   | 'AUDIT_ERROR'
   | 'ABORTED'
+  /* MCP integrations */
+  | 'MCP_CONNECT_FAILED'
+  | 'MCP_PROTOCOL_ERROR'
   /* SSH 远程诊断 */
   | 'SSH_HOST_INVALID'
   | 'SSH_HOST_DENIED'

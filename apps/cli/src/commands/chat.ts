@@ -75,6 +75,12 @@ export async function chatCommand(args: ParsedArgs, options: { cwd: string }): P
     approvalHandler: bridge.handler,
     ...(flagString(args.flags, 'session') ? { sessionId: flagString(args.flags, 'session')! } : {}),
   });
+  try {
+    await runtime.connectMcp();
+  } catch (error) {
+    await runtime.close();
+    throw error;
+  }
 
   // `--plan`：进入会话即处于计划模式（只读 + 只出方案），等价于进来先敲一次 /plan
   if (flagBool(args.flags, 'plan')) runtime.agent.setPlanMode(true);
@@ -148,6 +154,7 @@ async function runHarnessGoal(
       approvalHandler: bridge.handler,
       ...(flagString(args.flags, 'session') ? { sessionId: flagString(args.flags, 'session')! } : {}),
     });
+    await runtime.connectMcp();
 
     const planManager = new PlanManager();
     const gate = new ProductionQualityGate(runtime);

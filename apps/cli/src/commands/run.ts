@@ -570,6 +570,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
       };
       runtime = options.runtimeFactory?.(runtimeOptions) ?? createRuntime(runtimeOptions);
       ownsRuntime = true;
+      await runtime.connectMcp();
     }
     stopFileChanges = watchTaskFileChanges(runtime.agent.events, json, options.onFileChanges);
     stopModelUsage = runtime.agent.events.on(event => {
