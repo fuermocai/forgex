@@ -1,6 +1,6 @@
 # ForgeX 架构设计与阶段验收
 
-本文记录架构决策、对原始需求的评审结论、模块依赖、最小可运行闭环、工具清单与阶段验收方式。当前仓库版本为 **1.0.2**（根 `package.json`、`apps/cli/package.json`、`apps/desktop/package.json`、各 `packages/*/package.json` 与 `apps/cli/src/version.ts` 保持一致）。第 1 节的评审结论与第 7 节的设计取舍自 v0.1.0 起未变；模块清单、闭环、会话扩展和工具清单按当前仓库同步，第 5 节保留原始落地顺序作为历史记录。
+本文记录架构决策、对原始需求的评审结论、模块依赖、最小可运行闭环、工具清单与阶段验收方式。当前仓库版本为 **1.0.3**（根 `package.json`、`apps/cli/package.json`、`apps/desktop/package.json`、各 `packages/*/package.json` 与 `apps/cli/src/version.ts` 保持一致）。第 1 节的评审结论与第 7 节的设计取舍自 v0.1.0 起未变；模块清单、闭环、会话扩展和工具清单按当前仓库同步，第 5 节保留原始落地顺序作为历史记录。
 
 ## 1. 架构评审：原方案的问题与调整
 
@@ -30,8 +30,9 @@ apps/cli
   ├── task-run (统一任务 Harness) ──► workflows / requirement-engine
   └── ui (Ink / plain) ──► core(Agent, EventBus) + shared
 
-apps/desktop（Electron 预览，独立进程）
-  └── 不依赖任何 @forgex/* 工作区包；自带 react / ssh2，经 IPC 与主进程通信
+apps/desktop（Electron 预览）
+  ├── renderer ── typed preload / IPC ──► main
+  └── main ──► apps/cli runtime/create-runtime 与 task-run 命令 ──► @forgex/* 工作区包
 
 core
   ├── agent (Agent, AgentLoop, system-prompt)
@@ -67,9 +68,11 @@ crates/executor ──► serde / serde_json（独立进程，无 TS 依赖）
 `sandbox → tools`、`workflows → core` 与 `autonomous → core` 是从上到下的单向依赖，不会再反向引用 CLI；
 `quality-gate` 只提供可注入的测试、静态分析和安全扫描器，门禁编排由 CLI 侧的 `ProductionQualityGate` 负责。
 
+工作区包不都属于 CLI/桌面主运行时：`workflows` 与 `requirement-engine` 接入 CLI 任务计划和执行；`observability` 被 CLI 用于用量报告；`integrations` 的 MCP stdio 客户端由 CLI 和桌面项目运行时显式连接。`autonomous` 与 `orchestrator` 目前没有直接接入 CLI/桌面运行时；`recovery` 由 `autonomous` 使用；`quality-gate` 的扫描器与测试执行器也没有替代 CLI 当前的生产门禁编排。这些包可由宿主单独组合，不能据此推断主产品已经启用其全部功能。
+
 CLI 的 `forgex run --workflow <id>` 已接入工作流节点执行：`workflow-plan` 将可执行节点确定性映射为任务步骤，CLI 先做 fail-closed 预检，再由 `WorkflowRunner` 按依赖调度；节点执行复用 `StepExecutor` 的工具白名单、验收、预算和检查点。Approval 节点必须人工确认，`--yes` 不能替代；含 `condition` 分支的工作流目前会在预检时拒绝。
 
-`packages/integrations` 导出了 `createMcpTools` 适配器，可将宿主提供的 MCP transport 包装为 ForgeX 工具。该 package 未提供 MCP 客户端或 stdio/HTTP transport，CLI Runtime 也尚未配置或注册它；`forgex rpc` 仍是独立的 JSONL 协议，不是 MCP。
+`packages/integrations` 提供 MCP stdio 客户端和 `createMcpTools` 适配器。CLI 及桌面项目运行时显式启动已启用的服务器，并把工具注册进 `ToolRegistry`；实际调用仍经 `ToolDispatcher`。当前没有 MCP 服务端或 HTTP/SSE transport；`forgex rpc` 仍是独立的 JSONL 协议，不是 MCP。MCP 子进程以当前用户权限运行，不受 ForgeX OS 沙箱隔离。
 
 关键接口契约：
 
@@ -104,6 +107,7 @@ CLI 的 `forgex run --workflow <id>` 已接入工作流节点执行：`workflow-
 
 - Agent 运行期间的普通输入进入 steering 队列，在当前工具批次结束后加入模型上下文；`/followup` 在当前任务完成后另起一轮。两类输入都可查看和移除，Ctrl+C 取消当前执行。
 - 会话消息、任务运行、审批审计、指标、checkpoint 和摘要共享追加式 JSONL 事件流。每条事件包含唯一 ID、父事件 ID、时间、类型和数据；从历史消息分支会创建新会话并保留父分支引用。
+- 桌面端新建 Chat 或项目会话先作为内存草稿，首次发送消息时才创建持久记录。桌面历史只列出有消息的会话；旧空记录从界面隐藏，原始 JSONL 事件不删除。
 - 上下文超预算时只做确定性压缩（截断工具输出 → 按 user 边界删旧轮次 → 强截断/减半），不再为摘要额外调用模型，因此超预算请求仍由同一套压缩逻辑保护。
 - 会话轮换：上下文占用达到模型窗口的 90%（判据取"当前值"与"本轮压缩前峰值"的较大者）时，在**本轮正常结束后**把对话交接给新会话。新会话记录 `parentSessionId`，首条消息是本地规则生成的交接材料（含父会话 ID、最近目标与指令、工具执行统计），交接材料有 token 上限并被截断，保证新会话回到阈值以下、不会连续轮换。父会话的会话记录与消息只追加、不删除、不覆盖，轮换本身写一条 `session.rotated` 事件。取消、失败、未完成的轮次不触发轮换；上下文窗口过小、交接后仍超阈值时放弃轮换并告警。CLI 的 `/context` 与轮换提示会显示占用比例和新会话 ID。
 - `forgex sessions` 默认输出扁平列表（"最近 N 个会话"），与旧版逐字一致；`--tree` 才切换为会话树。树按 `parentSessionId` 组织，用 `session.rotated` 区分"轮换"与"消息分叉"，子节点按创建时间正序，`--limit` 只限制根树数量（子树完整保留）。父会话不可见的子会话作为**孤立会话**提升为根展示，不会静默消失。
