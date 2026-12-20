@@ -254,5 +254,5 @@ MCP 子进程以当前 OS 用户身份运行；Dispatcher 审批不构成 OS 隔
 
 ### 8.7 Agent Skills
 
-CLI 运行时扫描项目和用户级 `.agents/skills`、`.forgex/skills` 根目录，并由 `packages/core/src/agent/skills.ts` 校验有界的 `SKILL.md` 元数据。项目技能优先于用户技能；Agent 通过只读 `load_skill` 工具查看技能目录，并按需加载正文。路径在发现和读取时都重新检查，符号链接与越界文件被拒绝。技能内容保持为不可信数据，不扩展工具、权限或沙箱；v1 不执行脚本，也不加载辅助资源。详见 [Skills 说明](SKILLS.md)。
+CLI 运行时扫描项目和用户级 `.agents/skills`、`.forgex/skills` 根目录，并由 `packages/core/src/agent/skills.ts` 校验有界的 `SKILL.md` 元数据。项目技能优先于用户技能；Agent 通过只读 `load_skill` 工具查看技能目录，并按需加载正文和 `references/` 下的单个 Markdown 文件。路径在发现和读取时都重新检查，符号链接与越界文件被拒绝。技能内容保持为不可信数据，不扩展工具、权限或沙箱；不执行脚本，也不加载 `assets/`。详见 [Skills 说明](SKILLS.md)。
 

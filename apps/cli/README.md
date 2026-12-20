@@ -140,7 +140,7 @@ CLI 可通过 `mcp.servers` 启动 MCP stdio 工具服务器，并把发现的�
 
 ### Skills (`SKILL.md`)
 
-CLI 和桌面 Agent 会发现 `.agents/skills`、`.forgex/skills` 项目目录及对应用户目录，把名称和描述放入 `load_skill` 工具目录；相关任务需要技能时再读取 Markdown 正文。技能正文按不可信本地内容处理，不能改变权限或工具访问。首版不运行捆绑脚本，也不加载 `references/` 与 `assets/`；完整目录和限制见 [Skills 说明](../../docs/SKILLS.md)。
+CLI 和桌面 Agent 会发现 `.agents/skills`、`.forgex/skills` 项目目录及对应用户目录，把名称和描述放入 `load_skill` 工具目录；相关任务需要技能时再读取 Markdown 正文，正文需要补充信息时可按需读取 `references/` 下的 Markdown 文件。技能正文与引用文件按不可信本地内容处理，不能改变权限或工具访问。当前不运行捆绑脚本，也不加载 `assets/` 文件；完整目录和限制见 [Skills 说明](../../docs/SKILLS.md)。
 
 `forgex skills list [--json]` 显示与当前有效配置一致的项目和用户技能；`forgex skills validate [--json]` 检查可发现的 `SKILL.md`，发现无效、重复、越界、缺文件或超限条目时返回退出码 `1`。可用 `--config <path>` 指定配置；`list` 会显示有效技能并把诊断警告写到标准错误。
 

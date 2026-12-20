@@ -66,7 +66,7 @@ forgex sandbox                 # 查看当前沙箱能力
 
 ForgeX 支持通过 stdio 连接配置的 MCP 工具服务器，并将远端工具注册到现有 `ToolDispatcher`。此连接会在 CLI/桌面运行时显式启动；MCP 进程以当前用户权限运行，工具逐次审批且 `yolo` 模式拒绝调用。子进程默认不继承模型/API 凭据，额外环境变量需按服务器显式放行。当前没有 MCP 服务端或 HTTP/SSE transport；`forgex config` 会脱敏显示 MCP 环境变量值。配置和安全边界见 [MCP stdio 集成](docs/MCP.md)。
 
-CLI 与桌面端支持按需加载 Agent Skills：会扫描项目和用户级 `SKILL.md`，只在工具目录暴露名称与描述，匹配任务时再加载正文。技能内容仍受现有指令优先级与权限边界约束；当前不执行捆绑脚本。目录、格式和限制见 [Skills 说明](docs/SKILLS.md)。
+CLI 与桌面端支持按需加载 Agent Skills：会扫描项目和用户级 `SKILL.md`，只在工具目录暴露名称与描述，匹配任务时再加载正文；正文需要补充信息时，可按需读取 `references/` 下的 Markdown。技能内容仍受现有指令优先级与权限边界约束；当前不执行捆绑脚本或加载资产文件。目录、格式和限制见 [Skills 说明](docs/SKILLS.md)。
 
 用 `forgex skills list` 查看当前工作区和用户技能，用 `forgex skills validate` 检查技能目录与元数据；两者都支持 `--json` 和 `--config <path>`。
 

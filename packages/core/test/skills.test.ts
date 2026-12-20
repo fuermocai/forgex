@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createLoadSkillTool, discoverSkills, loadSkillInstructions } from '../src/agent/skills.js';
+import { createLoadSkillTool, discoverSkills, listSkillReferences, loadSkillInstructions, loadSkillReference } from '../src/agent/skills.js';
 
 const directories: string[] = [];
 
@@ -92,6 +92,105 @@ describe('local Skills', () => {
     expect(tool.description).toContain('"release-notes" (project)');
     expect(tool.description).toContain('Prepares concise release notes.');
     expect(tool.description).not.toContain('# Release notes');
+  });
+
+  it('lists bounded Markdown references and loads a selected reference on demand', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'forgex-skills-references-'));
+    directories.push(root);
+    const skillsRoot = join(root, 'skills');
+    await writeSkill(skillsRoot, 'migration-guide', [
+      '---',
+      'name: migration-guide',
+      'description: Helps plan a safe migration.',
+      '---',
+      'Use the reference when version-specific details are needed.',
+    ].join('\n'));
+    const skillDirectory = join(skillsRoot, 'migration-guide');
+    const referencesDirectory = join(skillDirectory, 'references');
+    await mkdir(join(referencesDirectory, 'versions'), { recursive: true });
+    await writeFile(join(referencesDirectory, 'overview.md'), '# Migration overview\n', 'utf8');
+    await writeFile(join(referencesDirectory, 'versions', 'v2.md'), '# Version 2 notes\n', 'utf8');
+    await writeFile(join(referencesDirectory, 'automation.js'), 'must not be listed', 'utf8');
+    const skill = discoverSkills([{ scope: 'project', path: skillsRoot, boundary: root }]).skills[0];
+    if (!skill) throw new Error('Expected migration-guide to be discovered.');
+    const tool = createLoadSkillTool([skill]);
+
+    expect(listSkillReferences(skill)).toEqual({
+      paths: ['references/overview.md', 'references/versions/v2.md'],
+      truncated: false,
+    });
+    expect(tool.parameters.safeParse({ skill_name: 'migration-guide', reference_path: 'references/overview.md' }).success).toBe(true);
+    expect(tool.parameters.safeParse({ skill_name: 'migration-guide', reference_path: 'references/../outside.md' }).success).toBe(false);
+    await expect(loadSkillReference(skill, 'references/versions/v2.md')).resolves.toBe('# Version 2 notes\n');
+    await expect(loadSkillReference(skill, 'references/../outside.md')).rejects.toMatchObject({ code: 'SKILL_VALIDATION_FAILED' });
+  });
+
+  it('rejects oversized reference files', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'forgex-skills-reference-size-'));
+    directories.push(root);
+    const skillsRoot = join(root, 'skills');
+    await writeSkill(skillsRoot, 'bounded-reference', [
+      '---',
+      'name: bounded-reference',
+      'description: Loads bounded reference files.',
+      '---',
+      'Reference files are limited.',
+    ].join('\n'));
+    const referencesDirectory = join(skillsRoot, 'bounded-reference', 'references');
+    await mkdir(referencesDirectory, { recursive: true });
+    await writeFile(join(referencesDirectory, 'large.md'), 'x'.repeat(64 * 1024 + 1), 'utf8');
+    const skill = discoverSkills([{ scope: 'project', path: skillsRoot, boundary: root }]).skills[0];
+    if (!skill) throw new Error('Expected bounded-reference to be discovered.');
+
+    await expect(loadSkillReference(skill, 'references/large.md')).rejects.toMatchObject({ code: 'SKILL_VALIDATION_FAILED' });
+  });
+
+  it('caps the reference catalog returned to the Agent', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'forgex-skills-reference-list-limit-'));
+    directories.push(root);
+    const skillsRoot = join(root, 'skills');
+    await writeSkill(skillsRoot, 'many-references', [
+      '---',
+      'name: many-references',
+      'description: Has many reference documents.',
+      '---',
+      'Load a reference only when needed.',
+    ].join('\n'));
+    const referencesDirectory = join(skillsRoot, 'many-references', 'references');
+    await mkdir(referencesDirectory, { recursive: true });
+    await Promise.all(Array.from({ length: 65 }, (_, index) =>
+      writeFile(join(referencesDirectory, `reference-${index}.md`), 'reference', 'utf8'),
+    ));
+    const skill = discoverSkills([{ scope: 'project', path: skillsRoot, boundary: root }]).skills[0];
+    if (!skill) throw new Error('Expected many-references to be discovered.');
+
+    const result = listSkillReferences(skill);
+
+    expect(result.paths).toHaveLength(64);
+    expect(result.truncated).toBe(true);
+  });
+
+  it.skipIf(process.platform === 'win32')('does not list or follow symlinked reference files', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'forgex-skills-reference-link-'));
+    directories.push(root);
+    const skillsRoot = join(root, 'skills');
+    await writeSkill(skillsRoot, 'linked-reference', [
+      '---',
+      'name: linked-reference',
+      'description: Reads local references safely.',
+      '---',
+      'References are local Markdown files.',
+    ].join('\n'));
+    const referencesDirectory = join(skillsRoot, 'linked-reference', 'references');
+    await mkdir(referencesDirectory, { recursive: true });
+    const outsideFile = join(root, 'outside.md');
+    await writeFile(outsideFile, 'outside the skill root', 'utf8');
+    await symlink(outsideFile, join(referencesDirectory, 'outside.md'));
+    const skill = discoverSkills([{ scope: 'project', path: skillsRoot, boundary: root }]).skills[0];
+    if (!skill) throw new Error('Expected linked-reference to be discovered.');
+
+    expect(listSkillReferences(skill).paths).toEqual([]);
+    await expect(loadSkillReference(skill, 'references/outside.md')).rejects.toMatchObject({ code: 'SKILL_VALIDATION_FAILED' });
   });
 
   it('rejects instructions changed after startup and skips oversized files', async () => {

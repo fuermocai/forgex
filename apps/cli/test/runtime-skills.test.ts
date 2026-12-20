@@ -27,6 +27,8 @@ describe('runtime Skills', () => {
       '',
       'Use the project-specific validation checklist.',
     ].join('\n'), 'utf8');
+    await mkdir(join(skillDirectory, 'references'), { recursive: true });
+    await writeFile(join(skillDirectory, 'references', 'checklist.md'), '# Extra checks\nCheck the generated artifacts.', 'utf8');
     await writeFile(join(directory, 'forgex.config.json'), JSON.stringify({ memory: { enabled: false } }), 'utf8');
     const loaded = loadConfig({ cwd: directory, env: {}, skipGlobal: true, skipCredentials: true, logger: silent });
     const runtime = createRuntime({ cwd: directory, loaded, logger: silent });
@@ -44,6 +46,22 @@ describe('runtime Skills', () => {
 
       expect(result.ok).toBe(true);
       expect(JSON.stringify(result.data)).toContain('Use the project-specific validation checklist.');
+      expect(JSON.stringify(result.data)).toContain('references/checklist.md');
+
+      const referenceResult = await runtime.agent.dispatcher.execute({
+        id: 'skill-reference-load-1',
+        type: 'function',
+        function: { name: 'load_skill', arguments: JSON.stringify({
+          skill_name: 'workspace-proof',
+          reference_path: 'references/checklist.md',
+        }) },
+      }, {
+        sessionId: runtime.agent.sessionId,
+        signal: new AbortController().signal,
+      });
+
+      expect(referenceResult.ok).toBe(true);
+      expect(JSON.stringify(referenceResult.data)).toContain('Check the generated artifacts.');
     } finally {
       await runtime.close();
     }

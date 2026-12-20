@@ -71,7 +71,7 @@ crates/executor     Rust 进程执行器
 - `forgex run --workflow <id>` 将工作流节点确定性映射为任务步骤，并由 `WorkflowRunner` 按依赖顺序调度；每个任务/验证节点委托现有 `StepExecutor`，复用工具白名单、步骤验收、预算与检查点。
 - 工作流执行前会 fail closed 预检。缺少所需工具、空工具白名单、未注册工具、没有人工审批通道的 approval 节点，以及当前不支持的 condition 分支，都会在副作用发生前拒绝；approval 节点必须人工确认，`--yes` 不能绕过。
 - CLI 和桌面运行时可通过 `mcp.servers` 显式启动 MCP stdio 工具服务器。发现的工具经 `createMcpTools` 包装后加入标准 `ToolRegistry`，调用继续经过 `ToolDispatcher`；工具逐次审批，`yolo` 模式拒绝调用。MCP 子进程以当前 OS 用户权限运行，审批不提供 OS 沙箱隔离；当前不支持 MCP server、HTTP/SSE、OAuth、resources 或 prompts。配置和限制见 [MCP 集成说明](/docs/MCP.md)。
-- CLI 和桌面 Agent 支持按需加载 `SKILL.md`：名称与描述进入 `load_skill` 工具目录，正文仅在需要时读取。技能内容作为不可信数据处理，不执行脚本或扩展权限；目录与格式见 [Skills 说明](/docs/SKILLS.md)。
+- CLI 和桌面 Agent 支持按需加载 `SKILL.md` 与 `references/` 下的 Markdown 引用：名称与描述进入 `load_skill` 工具目录，正文和单个引用仅在需要时读取。技能内容作为不可信数据处理，不执行脚本或扩展权限；目录与格式见 [Skills 说明](/docs/SKILLS.md)。
 
 ## 当前限制
 

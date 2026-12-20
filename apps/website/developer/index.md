@@ -79,7 +79,7 @@ export const myTool: ToolDefinition<{ target: string }> = {
 
 ## Skills (`SKILL.md`)
 
-CLI 与桌面端会从项目和用户级技能目录发现 `SKILL.md`，把名称与描述作为目录提供给 Agent，并在任务匹配时通过只读 `load_skill` 工具按需加载正文。Skill 文件是本地不可信内容，不能覆盖指令优先级或权限边界；当前只加载 Markdown 正文，不执行捆绑脚本。路径、格式和限制见 [Skills 说明](../../../docs/SKILLS.md)。
+CLI 与桌面端会从项目和用户级技能目录发现 `SKILL.md`，把名称与描述作为目录提供给 Agent，并在任务匹配时通过只读 `load_skill` 工具按需加载正文。正文可列出 `references/` 下的 Markdown 文件，Agent 可再次调用工具加载单个引用。Skill 文件和引用内容是本地不可信数据，不能覆盖指令优先级或权限边界；当前不执行捆绑脚本或加载 `assets/`。路径、格式和限制见 [Skills 说明](../../../docs/SKILLS.md)。
 
 ## MCP stdio 客户端
 
