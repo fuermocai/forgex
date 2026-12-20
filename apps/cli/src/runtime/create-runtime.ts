@@ -25,8 +25,8 @@ import { SubagentManager } from './subagent-manager.js';
 import { McpRuntime } from './mcp-runtime.js';
 import { createChatGptAccessTokenProvider } from './chatgpt-auth.js';
 import { dirname, join } from 'node:path';
-import { homedir } from 'node:os';
-import { createLoadSkillTool, discoverSkills, type SkillSearchRoot } from '@forgex/core';
+import { createLoadSkillTool, discoverSkills } from '@forgex/core';
+import { createSkillSearchRoots } from './skill-roots.js';
 
 export interface CreateRuntimeOptions {
   cwd: string;
@@ -240,15 +240,7 @@ export function createRuntime(options: CreateRuntimeOptions): ForgeRuntime {
     runCommand: { executeIsolated },
     backgroundTasks,
   }));
-  const skillRoots: SkillSearchRoot[] = [
-    ...(options.workspaceMode === 'remote' ? [] : [
-      { scope: 'project' as const, path: join(workspaceCwd, '.agents', 'skills'), boundary: workspaceCwd },
-      { scope: 'project' as const, path: join(workspaceCwd, '.forgex', 'skills'), boundary: workspaceCwd },
-    ]),
-    { scope: 'user', path: join(homedir(), '.agents', 'skills'), boundary: homedir() },
-    { scope: 'user', path: join(homedir(), '.forgex', 'skills'), boundary: homedir() },
-  ];
-  const discoveredSkills = discoverSkills(skillRoots);
+  const discoveredSkills = discoverSkills(createSkillSearchRoots(workspaceCwd, { workspaceMode: options.workspaceMode }));
   for (const warning of discoveredSkills.warnings) logger.warn('忽略无效 Skill', { warning });
   if (discoveredSkills.skills.length > 0) registry.register(createLoadSkillTool(discoveredSkills.skills));
   const mcp = new McpRuntime(registry, config.mcp.servers);

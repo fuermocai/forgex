@@ -109,6 +109,8 @@ forgex task usage [--limit 50]    # 汇总最近任务的 tokens；传入两个 
 forgex workflows                 # 列出内置工作流
 forgex workflows feature-dev     # 查看工作流阶段
 forgex run "实现功能" --workflow feature-dev --requirements
+forgex skills list               # 列出工作区与用户级 Skills
+forgex skills validate           # 校验可发现的 Skill 目录和元数据
 forgex sandbox                  # 查看沙箱能力（区分工作区隔离 / 资源限制 / OS 级隔离）
 forgex doctor                   # 环境自检
 forgex tools                    # 列出内置工具
@@ -139,6 +141,8 @@ CLI 可通过 `mcp.servers` 启动 MCP stdio 工具服务器，并把发现的�
 ### Skills (`SKILL.md`)
 
 CLI 和桌面 Agent 会发现 `.agents/skills`、`.forgex/skills` 项目目录及对应用户目录，把名称和描述放入 `load_skill` 工具目录；相关任务需要技能时再读取 Markdown 正文。技能正文按不可信本地内容处理，不能改变权限或工具访问。首版不运行捆绑脚本，也不加载 `references/` 与 `assets/`；完整目录和限制见 [Skills 说明](../../docs/SKILLS.md)。
+
+`forgex skills list [--json]` 显示与当前有效配置一致的项目和用户技能；`forgex skills validate [--json]` 检查可发现的 `SKILL.md`，发现无效、重复、越界、缺文件或超限条目时返回退出码 `1`。可用 `--config <path>` 指定配置；`list` 会显示有效技能并把诊断警告写到标准错误。
 
 `forgex workflows [<id>]` 可查看内置工作流。`run --workflow <id>` 会按工作流节点依赖顺序执行：CLI 在副作用发生前检查节点工具是否已注册、节点是否声明工具以及当前审批通道是否可用；任务/验证节点按节点声明的工具白名单执行，并复用步骤验收、预算与检查点。工作流中的人工审批节点必须由人工确认，`--yes` 不能替代；当前含 `condition` 条件分支的工作流会在预检阶段被拒绝。`run --requirements` 根据计划生成需求分析与验收标准草案，并将追踪记录写入事件日志；模型生成的验收标准全部标记为未批准，不会伪装成用户确认，也不会阻止当前任务执行。
 

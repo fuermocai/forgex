@@ -142,6 +142,40 @@ describe('local Skills', () => {
     expect(result.skills).toHaveLength(0);
     expect(result.warnings.some((warning) => warning.includes('Skill root entry limit reached (512)'))).toBe(true);
   });
+
+  it('reports skill-shaped folders with invalid names or missing files', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'forgex-skills-invalid-layout-'));
+    directories.push(root);
+    const skillsRoot = join(root, 'skills');
+    await writeSkill(skillsRoot, 'invalid name', [
+      '---',
+      'name: invalid-name',
+      'description: This folder name is invalid.',
+      '---',
+      'Ignored instructions.',
+    ].join('\n'));
+    await mkdir(join(skillsRoot, 'missing-skill-file'), { recursive: true });
+
+    const result = discoverSkills([{ scope: 'project', path: skillsRoot, boundary: root }]);
+
+    expect(result.skills).toHaveLength(0);
+    expect(result.warnings.some((warning) => warning.includes('invalid directory name'))).toBe(true);
+    expect(result.warnings.some((warning) => warning.includes('without SKILL.md'))).toBe(true);
+  });
+
+  it('reports an existing skill root that escapes its configured boundary', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'forgex-skills-boundary-'));
+    directories.push(root);
+    const boundary = join(root, 'workspace');
+    const outsideRoot = join(root, 'outside-skills');
+    await mkdir(boundary, { recursive: true });
+    await mkdir(outsideRoot, { recursive: true });
+
+    const result = discoverSkills([{ scope: 'project', path: outsideRoot, boundary }]);
+
+    expect(result.skills).toHaveLength(0);
+    expect(result.warnings).toEqual([`Skipped skill root outside its boundary: ${outsideRoot}`]);
+  });
 });
 
 async function writeSkill(root: string, name: string, content: string): Promise<string> {

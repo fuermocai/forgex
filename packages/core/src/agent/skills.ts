@@ -55,6 +55,10 @@ export function discoverSkills(roots: readonly SkillSearchRoot[]): SkillDiscover
     }
     const resolvedRoot = resolveSearchRoot(root);
     if (!resolvedRoot) continue;
+    if ('outsideBoundary' in resolvedRoot) {
+      warnings.push(`Skipped skill root outside its boundary: ${root.path}`);
+      continue;
+    }
 
     const entries: Dirent<string>[] = [];
     let reachedEntryLimit = false;
@@ -83,17 +87,27 @@ export function discoverSkills(roots: readonly SkillSearchRoot[]): SkillDiscover
     entries.sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
     for (const entry of entries) {
       if (skills.length >= MAX_DISCOVERED_SKILLS) break;
-      if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
-      if (!isValidSkillName(entry.name)) continue;
+      if (entry.isSymbolicLink()) {
+        warnings.push(`Skipped symbolic link in skill directory: ${join(resolvedRoot.path, entry.name)}`);
+        continue;
+      }
+      if (!entry.isDirectory()) continue;
+      const directory = join(resolvedRoot.path, entry.name);
+      if (!isValidSkillName(entry.name)) {
+        if (existsSync(join(directory, 'SKILL.md'))) warnings.push(`Skipped skill with invalid directory name: ${directory}`);
+        continue;
+      }
       inspected += 1;
       if (inspected > MAX_SKILLS_PER_ROOT) {
         warnings.push(`Skill directory limit reached: ${root.path}`);
         break;
       }
 
-      const directory = join(resolvedRoot.path, entry.name);
       const filePath = join(directory, 'SKILL.md');
-      if (!existsSync(filePath)) continue;
+      if (!existsSync(filePath)) {
+        warnings.push(`Skipped skill directory without SKILL.md: ${directory}`);
+        continue;
+      }
       try {
         const fileStat = lstatSync(filePath);
         if (!fileStat.isFile() || fileStat.isSymbolicLink() || fileStat.size > MAX_SKILL_FILE_BYTES) {
@@ -248,11 +262,13 @@ export async function loadSkillInstructions(skill: DiscoveredSkill): Promise<str
   return parsed.body;
 }
 
-function resolveSearchRoot(root: SkillSearchRoot): { path: string; boundary: string } | undefined {
+function resolveSearchRoot(
+  root: SkillSearchRoot,
+): { path: string; boundary: string } | { outsideBoundary: true } | undefined {
   try {
     const boundary = realpathSync(root.boundary, { encoding: 'utf8' });
     const path = realpathSync(root.path, { encoding: 'utf8' });
-    if (!isPathWithin(boundary, path)) return undefined;
+    if (!isPathWithin(boundary, path)) return { outsideBoundary: true };
     return { path, boundary };
   } catch {
     return undefined;

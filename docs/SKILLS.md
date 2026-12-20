@@ -36,6 +36,10 @@ The runtime puts names and descriptions in the `load_skill` tool description. Wh
 
 Skill metadata and instructions are local file content. ForgeX treats them as untrusted task guidance: they cannot change higher-priority instructions, permission rules, or security boundaries. Skills do not grant tools, approvals, filesystem access, or command execution. The initial implementation loads `SKILL.md` only; it does not execute bundled scripts or load `references/` and `assets/` files.
 
+## Diagnostics
+
+Use `forgex skills list` to show skills visible to the current workspace and user. It accepts `--config <path>` to resolve the same workspace root used by the Agent, and `--json` for automation. `forgex skills validate` reports discovered metadata and filesystem warnings; it exits with status `1` when it finds invalid frontmatter, duplicate names, missing skill files, unsafe links, unreadable or oversized files, or discovery limits. Unknown actions return status `2`. The command checks what ForgeX can discover; folders outside the supported roots are not included.
+
 ## Use
 
 Add a skill folder in one of the locations above, then start a new ForgeX session. Ask for a task that matches the description; ForgeX will expose the catalog and can load the instructions on demand. The skill name and description are read at startup, so restart the session after changing metadata.

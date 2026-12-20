@@ -68,6 +68,8 @@ ForgeX 支持通过 stdio 连接配置的 MCP 工具服务器，并将远端工�
 
 CLI 与桌面端支持按需加载 Agent Skills：会扫描项目和用户级 `SKILL.md`，只在工具目录暴露名称与描述，匹配任务时再加载正文。技能内容仍受现有指令优先级与权限边界约束；当前不执行捆绑脚本。目录、格式和限制见 [Skills 说明](docs/SKILLS.md)。
 
+用 `forgex skills list` 查看当前工作区和用户技能，用 `forgex skills validate` 检查技能目录与元数据；两者都支持 `--json` 和 `--config <path>`。
+
 单次任务可以用 `--plan` 只生成计划，用 `--yes` 自动批准本次审批请求，用 `--worktree` 在独立 Git worktree 中工作，或用 `--repair` 显式允许质量门禁失败后进行一次受限修复和一次门禁重跑。项目测试、类型检查或构建未通过时，任务不会被报告为已验证完成；没有可执行测试时，门禁会报告 `unverified`。
 
 ## 任务恢复与预算
