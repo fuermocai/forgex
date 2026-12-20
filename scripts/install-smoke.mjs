@@ -38,7 +38,7 @@ const BUNDLED_PACKAGE_PREFIXES = [
   'node_modules/zod/',
 ];
 /** 与 prepare-npm.mjs 声明的运行时依赖保持一致（zod 进入 SDK 声明） */
-const RUNTIME_DEPENDENCIES = ['@anthropic-ai/sandbox-runtime', 'ink', 'react', 'ssh2', 'zod'];
+const RUNTIME_DEPENDENCIES = ['@anthropic-ai/sandbox-runtime', 'ink', 'react', 'ssh2', 'yaml', 'zod'];
 
 function fail(msg) {
   process.stderr.write(`✗ ${msg}\n`);

@@ -20,10 +20,11 @@ export default defineConfig({
   sourcemap: false,
   clean: true,
   minify: false,
+  // Keep CommonJS yaml external; bundling its require('process') into ESM breaks Node startup.
   // Node built-in imports must keep their `node:` protocol in published bundles.
   removeNodeProtocol: false,
   noExternal: [/^@forgex\//, 'zod'],
-  external: ['ink', 'react', 'ssh2'],
+  external: ['ink', 'react', 'ssh2', 'yaml'],
   tsconfig: 'tsconfig.base.json',
   dts: {
     resolve: [/^@forgex\//, /^\.\.?\//],
