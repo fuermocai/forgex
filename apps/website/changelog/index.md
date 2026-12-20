@@ -1,8 +1,16 @@
 # 版本与更新日志
 
-当前版本 **1.0.0**（以仓库根目录 `package.json` 与 npm 包 `forgex-agent` 为准）。
+当前 CLI 版本 **1.0.2**（以仓库根目录 `package.json` 与 npm 包 `forgex-agent` 为准）。GitHub 最新稳定桌面 Release 目前为 **v1.0.0**；CLI npm 版本与桌面安装包发布版本独立推进。
 
 完整发布记录、安装包与变更明细见 [GitHub Releases](https://github.com/fuermocai/forgex/releases)。
+
+## ForgeX 1.0.2
+
+- 更新 OpenAI 兼容消息校验，并包含本轮桌面端与 Windows SRT 改进。
+
+## ForgeX 1.0.1
+
+- 修复 OpenAI 兼容模型请求中空 assistant 历史消息导致的 400 错误。
 
 ## ForgeX 1.0.0
 
@@ -15,7 +23,7 @@
 升级命令：
 
 ```bash
-npm install -g forgex-agent@1.0.0
+npm install -g forgex-agent@1.0.2
 forgex doctor
 forgex sandbox
 ```
