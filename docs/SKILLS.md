@@ -1,0 +1,41 @@
+# Skills (`SKILL.md`)
+
+ForgeX discovers local Agent Skills metadata at runtime and loads a skill's Markdown instructions only when the task matches its description. CLI and desktop use the same runtime.
+
+## Locations and precedence
+
+ForgeX scans direct skill subdirectories under these roots:
+
+| Scope | Search path | Priority |
+| --- | --- | --- |
+| Project | `<workspace>/.agents/skills/<name>/SKILL.md` | Highest |
+| Project | `<workspace>/.forgex/skills/<name>/SKILL.md` | 2 |
+| User | `~/.agents/skills/<name>/SKILL.md` | 3 |
+| User | `~/.forgex/skills/<name>/SKILL.md` | Lowest |
+
+Project skills override user skills with the same name. If two roots in the same scope contain the same name, the first path in the table wins and ForgeX logs a warning. A remote workspace omits project skill roots and keeps user-level skills.
+
+## Skill file
+
+Each skill folder has one `SKILL.md` with YAML frontmatter and Markdown instructions:
+
+```markdown
+---
+name: review-typescript
+description: Reviews TypeScript changes for correctness, type safety, and project conventions. Use when reviewing TypeScript code.
+---
+
+# TypeScript review
+
+Check the changed code against the repository's TypeScript conventions.
+```
+
+`name` must be 1–64 lowercase letters, digits, or hyphens, with no leading, trailing, or repeated hyphens; it must match the folder name. `description` is required and limited to 1,024 characters. Optional frontmatter fields are parsed but do not change ForgeX permissions or tool access.
+
+The runtime puts names and descriptions in the `load_skill` tool description. When a description fits the user task, the model can call this read-only tool to load the Markdown body. No skills means no skill catalog or tool. Discovery is bounded to 32 skills total, 128 folders per root, and 64 KiB per `SKILL.md`; symbolic links are skipped and resolved paths must stay inside the configured root.
+
+Skill metadata and instructions are local file content. ForgeX treats them as untrusted task guidance: they cannot change higher-priority instructions, permission rules, or security boundaries. Skills do not grant tools, approvals, filesystem access, or command execution. The initial implementation loads `SKILL.md` only; it does not execute bundled scripts or load `references/` and `assets/` files.
+
+## Use
+
+Add a skill folder in one of the locations above, then start a new ForgeX session. Ask for a task that matches the description; ForgeX will expose the catalog and can load the instructions on demand. The skill name and description are read at startup, so restart the session after changing metadata.
