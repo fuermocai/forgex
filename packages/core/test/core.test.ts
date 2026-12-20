@@ -615,6 +615,17 @@ describe('上下文管理', () => {
     expect(validateMessageProtocol(repaired.messages)).toEqual([]);
     expect(repaired.messages.some((m) => m.tool_call_id === 'missing')).toBe(true);
   });
+
+  it('协议修复：剔除无内容且没有工具调用的 assistant 消息', () => {
+    const repaired = repairProtocol([
+      { role: 'user', content: '继续' },
+      { role: 'assistant', content: null },
+      { role: 'assistant', content: '   ' },
+    ]);
+    expect(repaired.changed).toBe(true);
+    expect(repaired.dropped).toBe(2);
+    expect(repaired.messages).toEqual([{ role: 'user', content: '继续' }]);
+  });
 });
 
 describe('会话恢复', () => {

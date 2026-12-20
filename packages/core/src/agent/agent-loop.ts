@@ -532,7 +532,9 @@ export class AgentLoop {
         content: content.length > 0 ? content : null,
         ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
       };
-      this.append([assistantMessage]);
+      // Some compatible APIs return an empty assistant turn. Keep it out of
+      // persisted history: OpenAI-compatible endpoints reject it on the next request.
+      if (content.length > 0 || toolCalls.length > 0) this.append([assistantMessage]);
       this.events.emit({ type: 'assistant:message', text: content, toolCalls, ts: Date.now() });
 
       if (toolReview?.verdict === 'block') {
@@ -1045,6 +1047,11 @@ export function repairProtocol(messages: ReadonlyArray<ChatMessage>): RepairResu
       continue;
     }
 
+    if (message.role === 'assistant' && !(message.content && message.content.trim()) && !message.tool_calls?.length) {
+      dropped += 1;
+      changed = true;
+      continue;
+    }
     out.push(message);
   }
 
