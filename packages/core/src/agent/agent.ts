@@ -124,7 +124,7 @@ export interface AgentRunOptions {
   /**
    * 本轮运行的严格工具白名单（v0.5.0 P3 加固）。
    * 让模型只能在这个工具集合里选择，不在集合里的工具连调用尝试都会被事前拒绝。
-   * 不传 = 不做过滤（默认行为，全 registry 可见）。
+   * 不传 = 不做过滤（默认行为，全 registry 可见）；空集合 = 禁用所有工具。
    */
   allowedTools?: ReadonlySet<string>;
   allowedWritePaths?: ReadonlySet<string>;
@@ -185,6 +185,7 @@ export class Agent {
   private readonly settings: PolicySettings;
   /** 未叠加计划模式提示词的基础系统提示（切换计划模式时用于还原） */
   private readonly baseSystemPrompt: string;
+  private readonly scopedSystemPrompt: (allowed: ReadonlySet<string>) => string;
   private readonly codingPrompt?: (allowed: ReadonlySet<string>) => string;
   private readonly context: ContextManager;
   private readonly loop: AgentLoop;
@@ -288,7 +289,42 @@ export class Agent {
       options.memory ? MEMORY_CONTEXT_RULE : undefined,
     ].filter((part): part is string => Boolean(part)).join('\n\n');
 
-    if (options.systemPrompt === undefined) this.codingPrompt = allowed => [buildCodingSystemPrompt({workspaceRoot,permissionMode:this.settings.mode,toolNames:options.registry.names().filter(name=>allowed.has(name)),platform:process.platform}),options.systemPromptSuffix,options.memory ? MEMORY_CONTEXT_RULE : undefined].filter((part):part is string=>Boolean(part)).join('\n\n');
+    this.scopedSystemPrompt = (allowed) => {
+      const toolNames = options.registry.names().filter((name) =>
+        allowed.has(name),
+      );
+      const scopedBase = options.systemPrompt === undefined
+        ? [
+          buildSystemPrompt({
+            workspaceRoot,
+            permissionMode: options.settings.mode,
+            toolNames,
+            platform: process.platform,
+          }),
+          options.systemPromptSuffix,
+          options.memory ? MEMORY_CONTEXT_RULE : undefined,
+        ].filter((part): part is string => Boolean(part)).join('\n\n')
+        : this.baseSystemPrompt;
+      const planPrompt = this.planMode ? `${scopedBase}\n\n${PLAN_MODE_PROMPT}` : scopedBase;
+      return `${planPrompt}\n\n## 本轮工具白名单\n本轮只允许调用：${toolNames.join(', ') || '无工具'}。不在白名单中的工具不可调用。`;
+    };
+
+    if (options.systemPrompt === undefined) {
+      this.codingPrompt = (allowed) => {
+        const toolNames = options.registry.names().filter((name) => allowed.has(name));
+        return [
+          buildCodingSystemPrompt({
+            workspaceRoot,
+            permissionMode: this.settings.mode,
+            toolNames,
+            platform: process.platform,
+          }),
+          options.systemPromptSuffix,
+          options.memory ? MEMORY_CONTEXT_RULE : undefined,
+          `## 本轮工具白名单\n本轮只允许调用：${toolNames.join(', ') || '无工具'}。不在白名单中的工具不可调用。`,
+        ].filter((part): part is string => Boolean(part)).join('\n\n');
+      };
+    }
     this.context = new ContextManager({
       systemPrompt: this.baseSystemPrompt,
       contextWindow: options.provider.config.contextWindow,
@@ -402,7 +438,8 @@ export class Agent {
           allToolResults.push({ toolName: 'hybrid_search', result: retrieval.result });
         }
         const codingTools = options.allowedTools ?? this.defaultAllowedTools;
-        this.context.setSystemPrompt(options.contextProfile === 'compact' && !this.planMode && codingTools && this.codingPrompt ? this.codingPrompt(codingTools) : this.activeSystemPrompt());
+        const systemPrompt = codingTools ? this.scopedSystemPrompt(codingTools) : this.activeSystemPrompt();
+        this.context.setSystemPrompt(options.contextProfile === 'compact' && !this.planMode && codingTools && this.codingPrompt ? this.codingPrompt(codingTools) : systemPrompt);
         try {
           result = await this.loop.run(nextText, {
             signal,

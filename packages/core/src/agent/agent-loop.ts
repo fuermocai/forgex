@@ -122,7 +122,7 @@ export interface LoopRunOptions {
   /**
    * 本轮运行的严格工具白名单（v0.5.0 P3 加固）。
    * ToolDispatcher.execute 收到不在白名单里的工具名会事前拒绝。
-   * 不传 = 不做过滤（默认行为）。
+   * 不传 = 不做过滤（默认行为）；空集合 = 禁用所有工具。
    */
   allowedTools?: ReadonlySet<string>;
   allowedWritePaths?: ReadonlySet<string>;
@@ -219,7 +219,6 @@ export class AgentLoop {
     // 注册表的 parameters 是 Record<string, unknown>（由 zodToJsonSchema 生成），
     // 运行时就是合法 JSON，这里收敛为 JsonValue 供模型层使用。
     const allowedTools = options.allowedTools ? new Set(options.allowedTools) : undefined;
-    if (allowedTools && this.registry.has('read_evidence')) allowedTools.add('read_evidence');
     const availableTools = this.registry.specs().filter((spec) => !allowedTools || allowedTools.has(spec.function.name)).map((spec) => ({
       type: 'function' as const,
       function: {

@@ -233,6 +233,45 @@ function assertProtocolComplete(result: AgentRunResult, fixture: AgentFixture): 
 /* ------------------------------------------------------------------ */
 
 describe('AgentLoop 工具闭环', () => {
+  it('keeps the system prompt and tool definitions in sync with a per-run tool allowlist', async () => {
+    fake = await startFakeModel(() => ({ content: 'done' }));
+    const fixture = createAgent({ baseUrl: fake.baseUrl });
+
+    const result = await fixture.agent.run('只使用允许的工具读取 a.ts', {
+      allowedTools: new Set(['read_file']),
+    });
+
+    const request = fake.requests[0];
+    const systemPrompt = request?.messages.find((message) => message.role === 'system')?.content ?? '';
+    expect(result.reason).toBe('completed');
+    expect(request?.tools?.map((tool) => tool.function.name)).toEqual(['read_file']);
+    expect(systemPrompt).toContain('可用工具：read_file');
+    expect(systemPrompt).not.toContain('list_directory');
+    expect(systemPrompt).not.toContain('edit_file');
+  });
+
+  it('does not expose or execute project tools when the per-run allowlist is empty', async () => {
+    fake = await startFakeModel((_body, index) => index === 0
+      ? { toolCalls: [toolCall('blocked-read', 'read_file', { path: 'a.ts' })] }
+      : { content: '我无法读取项目文件。' });
+    const fixture = createAgent({ baseUrl: fake.baseUrl });
+
+    const result = await fixture.agent.run('读取 a.ts', { allowedTools: new Set() });
+    const firstRequest = fake.requests[0];
+    const systemPrompt = firstRequest?.messages.find((message) => message.role === 'system')?.content ?? '';
+    const blockedRead = result.toolResults?.find((tool) => tool.toolName === 'read_file');
+
+    expect(result.reason).toBe('completed');
+    expect(firstRequest?.tools ?? []).toEqual([]);
+    expect(systemPrompt).toContain('纯文字对话助手');
+    expect(systemPrompt).toContain('无工具');
+    expect(systemPrompt).not.toContain('read_file');
+    expect(systemPrompt).not.toContain('read_evidence');
+    expect(blockedRead?.result).toMatchObject({ ok: false });
+    expect(fake.requests).toHaveLength(2);
+    expect(lastToolContent(fake.requests[1])).not.toContain('answer = 42');
+  });
+
   it('emits bounded write previews separately from model results and verification evidence', async () => {
     fake = await startFakeModel((_body, index) => index === 0
       ? { toolCalls: [toolCall('write', 'write_file', { path: 'large.ts', content: 'const sample = 123;\n'.repeat(600) })] }
