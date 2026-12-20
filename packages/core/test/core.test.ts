@@ -175,6 +175,7 @@ function createAgent(options: {
   baseUrl: string;
   approve?: boolean;
   sessionId?: string;
+  deferSessionCreation?: boolean;
   maxIterations?: number;
   repeatThreshold?: number;
   contextWindow?: number;
@@ -214,6 +215,7 @@ function createAgent(options: {
     store,
     cwd: root,
     ...(options.sessionId ? { sessionId: options.sessionId } : {}),
+    ...(options.deferSessionCreation ? { deferSessionCreation: true } : {}),
     ...(options.maxIterations ? { maxIterations: options.maxIterations } : {}),
     ...(options.extensions ? { extensions: options.extensions } : {}),
   });
@@ -233,6 +235,20 @@ function assertProtocolComplete(result: AgentRunResult, fixture: AgentFixture): 
 /* ------------------------------------------------------------------ */
 
 describe('AgentLoop 工具闭环', () => {
+  it('persists a deferred session on its first message', async () => {
+    fake = await startFakeModel(() => ({ content: '已收到。' }));
+    const fixture = createAgent({ baseUrl: fake.baseUrl, deferSessionCreation: true });
+    const sessionId = fixture.agent.sessionId;
+
+    expect(store.getSession(sessionId)).toBeNull();
+
+    const result = await fixture.agent.run('这是第一条消息');
+
+    expect(result.sessionId).toBe(sessionId);
+    expect(store.getSession(sessionId)).toMatchObject({ title: '这是第一条消息', workspace: root });
+    expect(store.getMessages(sessionId).some((message) => message.role === 'user' && message.content === '这是第一条消息')).toBe(true);
+  });
+
   it('keeps the system prompt and tool definitions in sync with a per-run tool allowlist', async () => {
     fake = await startFakeModel(() => ({ content: 'done' }));
     const fixture = createAgent({ baseUrl: fake.baseUrl });

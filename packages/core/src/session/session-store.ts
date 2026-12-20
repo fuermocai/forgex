@@ -92,6 +92,16 @@ export class SessionStore implements AuditSink {
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, Math.max(1, limit));
   }
 
+  /** List only sessions with at least one persisted message, newest first. */
+  listSessionsWithMessages(limit = 20): SessionRecord[] {
+    const messageSessionIds = new Set(this.latestEvents()
+      .filter((event) => event.type === 'message.appended')
+      .map((event) => String(event.data.sessionId)));
+    return this.listSessions(Number.MAX_SAFE_INTEGER)
+      .filter((session) => messageSessionIds.has(session.id))
+      .slice(0, Math.max(1, limit));
+  }
+
   /**
    * 构建会话树。
    *

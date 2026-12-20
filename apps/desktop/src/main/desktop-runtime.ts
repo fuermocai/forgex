@@ -63,6 +63,8 @@ export class DesktopRuntime {
   private activeTaskPlan: DesktopTaskPlan | null = null;
   private pendingTaskPlan: ((decision: 'approve' | 'reject') => void) | null = null;
   private unsubscribeEvents: (() => void) | null = null;
+  /** New desktop conversations remain drafts until Agent persists the first turn. */
+  private draftSessionId: string | null = null;
 
   private readonly sshOperations = new Map<string, { hostId: string; controller: AbortController }>();
   private readonly probedFingerprints = new Map<string, { profile: SshHostProfile; fingerprint: string }>();
@@ -397,6 +399,7 @@ export class DesktopRuntime {
     if (binding) this.requireUsableRemoteBinding(binding);
 
     const sameProject = this.projectPath !== null && isSamePath(this.projectPath, absolutePath);
+    const continuingDraft = sameProject && sessionId !== undefined && sessionId === this.draftSessionId;
     const keepOverride = this.permissionModeOverride
       && (!this.permissionModeOverride.projectPath || (sameProject && isSamePath(this.permissionModeOverride.projectPath, absolutePath)));
     if (!keepOverride) this.permissionModeOverride = null;
@@ -406,6 +409,7 @@ export class DesktopRuntime {
       cwd: absolutePath,
       loaded,
       ...(sessionId ? { sessionId } : {}),
+      deferSessionCreation: true,
       approvalHandler: this.approvals.handler,
       // 桌面 SSH 面板里已核对指纹的主机，直接成为 Agent 的 ssh_inspect 白名单
       remoteHosts: this.agentRemoteHosts(binding ?? undefined),
@@ -426,7 +430,7 @@ export class DesktopRuntime {
     const workspaceRoot = runtime.settings.workspaceRoots[0] ?? absolutePath;
     if (sessionId) {
       const session = runtime.store.getSession(sessionId);
-      if (!session || !isSamePath(session.workspace, workspaceRoot)) {
+      if ((!session && !continuingDraft) || (session && !isSamePath(session.workspace, workspaceRoot))) {
         await runtime.close();
         throw new Error('会话不存在或不属于所选项目');
       }
@@ -435,13 +439,13 @@ export class DesktopRuntime {
     this.runtime = runtime;
     this.projectPath = absolutePath;
     this.workspaceRoot = workspaceRoot;
+    this.draftSessionId = runtime.store.getSession(runtime.agent.sessionId) ? null : runtime.agent.sessionId;
     this.unsubscribeEvents = runtime.agent.events.on((event) => this.forwardAgentEvent(event));
     const session = runtime.store.getSession(runtime.agent.sessionId);
-    if (!session) throw new Error('ForgeX 未能创建会话');
     this.recentProjectStore.remember(binding
       ? { path: absolutePath, name: remoteProjectName(binding), remote: binding }
       : { path: absolutePath, name: basename(absolutePath) });
-    return toSessionSummary(session);
+    return session ? toSessionSummary(session) : toDraftSessionSummary(runtime.agent.sessionId, workspaceRoot, runtime.provider.config.model);
   }
 
   async startChatSession(sessionId?: string): Promise<SessionSummary> {
@@ -462,6 +466,7 @@ export class DesktopRuntime {
         },
       },
       ...(sessionId ? { sessionId } : {}),
+      deferSessionCreation: true,
       approvalHandler: this.approvals.handler,
     });
     const workspaceRoot = runtime.settings.workspaceRoots[0] ?? chatRoot;
@@ -473,17 +478,14 @@ export class DesktopRuntime {
       }
     }
     const session = runtime.store.getSession(runtime.agent.sessionId);
-    if (!session) {
-      await runtime.close();
-      throw new Error('ForgeX 未能创建聊天会话');
-    }
 
     // Chat has no project tools or MCP connections; its requests also pass an empty tool allowlist.
     this.runtime = runtime;
     this.projectPath = null;
     this.workspaceRoot = workspaceRoot;
+    this.draftSessionId = session ? null : runtime.agent.sessionId;
     this.unsubscribeEvents = runtime.agent.events.on((event) => this.forwardAgentEvent(event));
-    return toSessionSummary(session);
+    return session ? toSessionSummary(session) : toDraftSessionSummary(runtime.agent.sessionId, workspaceRoot, runtime.provider.config.model);
   }
 
   sendMessage(text: string, images: DesktopImageAttachment[] = []): void {
@@ -594,14 +596,16 @@ export class DesktopRuntime {
   listSessions(): SessionSummary[] {
     const runtime = this.requireRuntime();
     const workspace = this.workspaceRoot;
-    return runtime.store.listSessions(100)
+    return runtime.store.listSessionsWithMessages(Number.MAX_SAFE_INTEGER)
       .filter((session) => session.workspace === workspace)
+      .slice(0, 100)
       .map(toSessionSummary);
   }
 
   getSessionMessages(sessionId: string) {
     const runtime = this.requireRuntime();
     const session = runtime.store.getSession(sessionId);
+    if (!session && sessionId === this.draftSessionId) return [];
     if (!session || session.workspace !== this.workspaceRoot) throw new Error('会话不存在或不属于当前项目');
     return runtime.store.getMessages(sessionId)
       .filter((message) => (message.role === 'user' || message.role === 'assistant') && typeof message.content === 'string')
@@ -693,6 +697,7 @@ export class DesktopRuntime {
     this.runtime = null;
     this.projectPath = null;
     this.workspaceRoot = null;
+    this.draftSessionId = null;
     if (runtime) await runtime.close();
   }
 
@@ -838,6 +843,7 @@ export class DesktopRuntime {
   }
 
   private forwardAgentEvent(event: Parameters<ForgeRuntime['agent']['events']['on']>[0] extends (value: infer E) => void ? E : never): void {
+    if (event.type === 'session:start' && event.sessionId === this.draftSessionId) this.draftSessionId = null;
     // Task progress is forwarded through runCommand's harness callbacks. Do not
     // mix its model/tool output into the chat transcript; keep approval cleanup.
     if (this.activeRunKind === 'task' && event.type !== 'approval:resolved') return;
@@ -891,6 +897,10 @@ function toSessionSummary(session: { id: string; title: string | null; workspace
     updatedAt: session.updatedAt,
     status: session.status,
   };
+}
+
+function toDraftSessionSummary(id: string, workspace: string, model: string): SessionSummary {
+  return { id, title: null, workspace, model, updatedAt: new Date().toISOString(), status: 'active' };
 }
 
 function isSamePath(left: string, right: string): boolean {

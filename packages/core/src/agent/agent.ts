@@ -76,6 +76,8 @@ export interface AgentOptions {
   store?: SessionStore;
   /** 指定会话 id 时尝试恢复该会话 */
   sessionId?: string;
+  /** Defer creating a new session record until the first run starts. */
+  deferSessionCreation?: boolean;
   /** 子会话的父会话 id。 */
   parentSessionId?: string;
   /** 相对路径基准与工具默认 cwd */
@@ -216,6 +218,8 @@ export class Agent {
   private readonly workspaceRoot: string;
   /** 当前会话 id：上下文轮换后会指向新会话（旧会话记录保持原样） */
   private _sessionId: string;
+  private sessionCreationPending = false;
+  private pendingSessionParentId: string | undefined;
   private lastSessionRotation: SessionRotationInfo | null = null;
 
   constructor(options: AgentOptions) {
@@ -261,14 +265,10 @@ export class Agent {
     if (this.store) {
       const existing = this.store.getSession(this.sessionId);
       if (!existing) {
-        this.store.createSession({
-          id: this.sessionId,
-          workspace: workspaceRoot,
-          model: options.provider.config.model,
-          ...(options.provider.currentModelId ? { modelId: options.provider.currentModelId } : {}),
-          ...(options.provider.currentModelRole ? { modelRole: options.provider.currentModelRole } : {}),
-          ...(options.parentSessionId ? { parentSessionId: options.parentSessionId } : {}),
-        });
+        if (options.deferSessionCreation) {
+          this.sessionCreationPending = true;
+          this.pendingSessionParentId = options.parentSessionId;
+        } else this.createSessionRecord(options.parentSessionId);
       } else {
         restored = this.store.getMessages(this.sessionId);
         if (existing.modelRole && MODEL_ROLES.includes(existing.modelRole)) {
@@ -391,6 +391,7 @@ export class Agent {
       throw new ForgeError('CONFIG_INVALID', '用户输入不能为空');
     }
     if (this.running) throw new ForgeError('CONFIG_INVALID', 'Agent 正在运行；请使用 enqueueInput 排队新指令');
+    this.ensureSessionRecord();
     this.running = true;
     this.advisor?.beginTurn();
 
@@ -654,6 +655,8 @@ export class Agent {
     }
 
     const previous = this._sessionId;
+    this.sessionCreationPending = false;
+    this.pendingSessionParentId = undefined;
     const restored = this.store.getMessages(id);
     this._sessionId = id;
     this.loop.setSessionId(id);
@@ -1102,6 +1105,25 @@ export class Agent {
         ts: Date.now(),
       });
     }
+  }
+
+  private ensureSessionRecord(): void {
+    if (!this.sessionCreationPending) return;
+    this.createSessionRecord(this.pendingSessionParentId);
+    this.sessionCreationPending = false;
+    this.pendingSessionParentId = undefined;
+  }
+
+  private createSessionRecord(parentSessionId?: string): void {
+    if (!this.store) return;
+    this.store.createSession({
+      id: this.sessionId,
+      workspace: this.workspaceRoot,
+      model: this.provider.config.model,
+      ...(this.provider.currentModelId ? { modelId: this.provider.currentModelId } : {}),
+      ...(this.provider.currentModelRole ? { modelRole: this.provider.currentModelRole } : {}),
+      ...(parentSessionId ? { parentSessionId } : {}),
+    });
   }
 
   private persistModelResponse(response: ChatResponse): void {

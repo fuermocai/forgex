@@ -36,6 +36,8 @@ export interface CreateRuntimeOptions {
   logger?: Logger;
   /** 恢复指定会话 */
   sessionId?: string;
+  /** Create a session record only when the Agent handles its first message. */
+  deferSessionCreation?: boolean;
   extensions?: ReadonlyArray<ForgeExtension>;
   /**
    * 宿主应用（如桌面端 SSH 面板）注入的额外授权主机。
@@ -267,6 +269,7 @@ export function createRuntime(options: CreateRuntimeOptions): ForgeRuntime {
     logger,
     ...(options.systemPromptSuffix ? { systemPromptSuffix: options.systemPromptSuffix } : {}),
     ...(options.sessionId ? { sessionId: options.sessionId } : {}),
+    ...(options.deferSessionCreation ? { deferSessionCreation: true } : {}),
     ...(options.extensions ? { extensions: options.extensions } : {}),
   });
 

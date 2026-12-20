@@ -85,8 +85,22 @@ export default function App() {
   }, []);
 
   const refreshSessions = useCallback(async () => {
-    if (!project && !session) return;
-    setSessions(await window.forgex.listSessions());
+    if (!project && !session) return [];
+    const nextSessions = await window.forgex.listSessions();
+    setSessions(nextSessions);
+    setSession((current) => {
+      if (!current) return current;
+      const latest = nextSessions.find((item) => item.id === current.id);
+      if (!latest) return current;
+      return current.title === latest.title
+        && current.workspace === latest.workspace
+        && current.model === latest.model
+        && current.updatedAt === latest.updatedAt
+        && current.status === latest.status
+        ? current
+        : latest;
+    });
+    return nextSessions;
   }, [project, session]);
 
   const refreshTaskRuns = useCallback(async () => {
@@ -116,7 +130,7 @@ export default function App() {
   useEffect(() => {
     void refreshState().catch((reason: unknown) => setError(messageOf(reason)));
     return window.forgex.onEvent((event) => handleEvent(event));
-  }, [refreshState, refreshTaskRuns]);
+  }, [refreshState, refreshTaskRuns, refreshSessions]);
 
   useEffect(() => {
     if (project || session) void refreshSessions().catch((reason: unknown) => setError(messageOf(reason)));
@@ -195,6 +209,7 @@ export default function App() {
         busyRef.current = false;
         setBusy(false);
         if (event.reason !== 'completed') setNotice(`本轮结束：${event.reason}`);
+        void refreshSessions().catch((reason: unknown) => setError(messageOf(reason)));
         break;
       case 'metrics':
         setNotice(`本轮 ${event.totalTokens} tokens · ${Math.round(event.totalMs)} ms · ${event.toolCalls} 个工具调用`);

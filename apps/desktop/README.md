@@ -39,6 +39,7 @@ Previews show up to 40 lines per file. Long lines are shortened and common crede
 - Model settings use the existing ForgeX `~/.forgex/config.json` and `~/.forgex/credentials.json` storage.
 - Recent project paths are kept in Electron's per-user `userData/recent-projects.json` file.
 - Project sessions, memory, audit events, and tool permissions continue to use the existing workspace/config paths. Standalone Chat sessions use `userData/chat-workspace/` and still read model settings from `~/.forgex/config.json`.
+- A newly opened Chat or project conversation stays a draft until the first message is sent. Drafts are not written to session history, so opening or switching to a new conversation does not leave an empty session behind.
 - The project sidebar supports creating, renaming, and deleting sessions. Deletion hides the session from normal history while retaining its append-only event records; the active session cannot be deleted while a task is running.
 - Task runs share the project's configured session event store and task budget with the CLI. Worktree runs remain separate from the selected project's ordinary chat workspace and must be reviewed or cleaned explicitly.
 
