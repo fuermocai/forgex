@@ -1,13 +1,13 @@
 {
   "name": "forgex-desktop",
-  "version": "1.0.0",
+  "version": "1.0.3",
   "private": true,
   "type": "module",
   "description": "ForgeX desktop coding agent",
   "main": "./out/main/index.js",
   "scripts": {
-    "dev": "electron-vite dev",
-    "build": "pnpm typecheck && electron-vite build",
+    "dev": "node build-srt-runtime.mjs && electron-vite dev",
+    "build": "pnpm typecheck && electron-vite build && node build-srt-runtime.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "package:win": "pnpm build && electron-builder --win nsis"
   },

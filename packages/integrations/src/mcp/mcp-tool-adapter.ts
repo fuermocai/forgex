@@ -41,8 +41,9 @@ export interface McpToolAdapterOptions {
  * to be registered in the normal ToolRegistry; every invocation then traverses
  * ToolDispatcher validation, policy, approval, timeout, output limiting, and audit.
  *
- * This adapter deliberately does not create a stdio or network transport. A host
- * must supply an already isolated/allowlisted transport before registering tools.
+ * This adapter does not start a transport by itself. Hosts may use the separate
+ * stdio client, but must still constrain the MCP process: Dispatcher approval
+ * does not provide OS-level isolation or an allowlist for remote side effects.
  */
 export function createMcpTools(
   transport: McpToolTransport,
@@ -181,8 +182,17 @@ function boundedInteger(value: number | undefined, fallback: number, min: number
 }
 
 function createInputSchema(inputSchema: Record<string, unknown>): z.ZodType<unknown> {
+  const rootSchema = { ...inputSchema };
+  if (rootSchema.$schema !== undefined) {
+    if (typeof rootSchema.$schema !== 'string' || rootSchema.$schema.trim().length === 0 || rootSchema.$schema.length > 256) {
+      throw new ForgeError('CONFIG_INVALID', 'MCP inputSchema $schema must be a non-empty string of at most 256 characters');
+    }
+    // The root JSON Schema dialect is descriptive metadata; ForgeX validates
+    // the supported subset below and does not delegate validation to a URI.
+    delete rootSchema.$schema;
+  }
   let visited = 0;
-  const schema = convertSchema(inputSchema, 0, () => { visited += 1; return visited; });
+  const schema = convertSchema(rootSchema, 0, () => { visited += 1; return visited; });
   if (!(schema instanceof z.ZodObject)) throw new ForgeError('CONFIG_INVALID', 'MCP inputSchema root must be a JSON Schema object');
   return schema;
 }

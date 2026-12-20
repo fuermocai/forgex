@@ -78,6 +78,7 @@ const manifest = {
     ink: '5.2.1',
     react: '18.3.1',
     ssh2: '^1.17.0',
+    yaml: '2.9.1',
     zod: '4.6.7',
   },
   publishConfig: {

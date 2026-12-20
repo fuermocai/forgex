@@ -28,6 +28,14 @@ export function configCommand(args: ParsedArgs, options: { cwd: string }): numbe
         security: loaded.config.security,
         session: loaded.config.session,
         agent: loaded.config.agent,
+        mcp: {
+          servers: loaded.config.mcp.servers.map((server) => ({
+            ...server,
+            ...(server.env ? {
+              env: Object.fromEntries(Object.keys(server.env).map((key) => [key, '***已配置***'])),
+            } : {}),
+          })),
+        },
       },
       null,
       2,

@@ -1,8 +1,23 @@
 # 版本与更新日志
 
-当前版本 **1.0.0**（以仓库根目录 `package.json` 与 npm 包 `forgex-agent` 为准）。
+当前仓库准备版本为 **1.0.3**（npm 发布状态以 npm registry 为准）。GitHub 最新稳定桌面 Release 目前为 **v1.0.0**；CLI npm 版本与桌面安装包发布版本独立推进。
 
 完整发布记录、安装包与变更明细见 [GitHub Releases](https://github.com/fuermocai/forgex/releases)。
+
+## ForgeX 1.0.3
+
+- 新增 MCP stdio 客户端，可按配置启动外部 MCP 工具服务器并通过现有 ToolDispatcher 执行；保留逐次审批、环境变量白名单和 yolo 拒绝规则。
+- 新增 Agent Skills 发现、列出、校验、按需加载正文及读取 Markdown 引用文件；不会执行技能脚本或加载资产文件。
+- 桌面端把 Chat 与 Tasks 收敛为两个清晰入口：Chat 不要求项目且不能调用工具；Tasks 使用单个聊天输入提交目标，并展示计划、进度、验收与改动预览。
+- 限制：桌面端仍为 Windows x64 预览版；MCP 当前仅支持 stdio 客户端，不提供 MCP 服务端或 HTTP/SSE；MCP 子进程以当前用户权限运行，不受本机 OS 沙箱隔离。
+
+## ForgeX 1.0.2
+
+- 更新 OpenAI 兼容消息校验，并包含本轮桌面端与 Windows SRT 改进。
+
+## ForgeX 1.0.1
+
+- 修复 OpenAI 兼容模型请求中空 assistant 历史消息导致的 400 错误。
 
 ## ForgeX 1.0.0
 
@@ -15,7 +30,7 @@
 升级命令：
 
 ```bash
-npm install -g forgex-agent@1.0.0
+npm install -g forgex-agent@1.0.3
 forgex doctor
 forgex sandbox
 ```

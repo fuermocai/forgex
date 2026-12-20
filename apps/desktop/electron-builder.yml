@@ -4,7 +4,12 @@ directories:
   output: release
 files:
   - out/**/*
+  # SRT helper 运行时必须放在 asar 外（srt-win.exe 需要可直接执行），由 extraResources 复制
+  - '!out/srt-runtime/**/*'
   - package.json
+extraResources:
+  - from: out/srt-runtime
+    to: srt-runtime
 asar: true
 npmRebuild: false
 # Let electron-builder fetch the pinned Electron version on clean CI runners.

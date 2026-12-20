@@ -11,30 +11,20 @@ import { FileChanges } from './FileChanges.js';
 import { MarkdownMessage } from './MarkdownMessage.js';
 import { Icon } from './Icon.js';
 
-export interface ToolActivity {
-  callId: string;
-  name: string;
-  status: 'running' | 'done' | 'failed';
-  detail?: string;
-}
-
-/** Live file edits stay in conversation order even after more tools run. */
+/** Chat rows stay in conversation order. */
 export type ChatMessage = { id: string } & (DesktopMessage | { role: 'file-change'; changes: FileChangePreview[] });
 
 export function ChatView(props: {
   messages: ChatMessage[];
   streamingText: string;
-  tools: ToolActivity[];
   busy: boolean;
   error: string;
   notice: string;
   /** 返回 false 表示消息未被受理（如会话尚未就绪或正在运行），此时保留输入与图片 */
   onSend(text: string, images?: DesktopImageAttachment[]): boolean;
-  onStartTask(text: string): void;
   onCancel(): void;
 }) {
   const [input, setInput] = useState('');
-  const [mode, setMode] = useState<'task' | 'chat'>('chat');
   const [images, setImages] = useState<DesktopImageAttachment[]>([]);
   const [attachmentError, setAttachmentError] = useState('');
   const [preparing, setPreparing] = useState(false);
@@ -48,7 +38,7 @@ export function ChatView(props: {
   useEffect(() => {
     const element = scrollRef.current;
     if (element && followLatestRef.current) element.scrollTop = element.scrollHeight;
-  }, [props.messages, props.streamingText, props.tools]);
+  }, [props.messages, props.streamingText]);
 
   const onScroll = () => {
     const element = scrollRef.current;
@@ -68,16 +58,6 @@ export function ChatView(props: {
   const submit = () => {
     const text = input.trim();
     if (props.busy || preparing) return;
-    if (mode === 'task') {
-      if (!text) return;
-      if (images.length > 0) {
-        setAttachmentError('任务模式暂不支持图片，请切换到「只聊天」或移除图片。');
-        return;
-      }
-      props.onStartTask(text);
-      setInput('');
-      return;
-    }
     if (!text && images.length === 0) return;
     if (!props.onSend(text, images)) return;
     setInput('');
@@ -87,10 +67,6 @@ export function ChatView(props: {
 
   const addFiles = async (files: File[]) => {
     if (props.busy || preparingRef.current) return;
-    if (mode === 'task') {
-      setAttachmentError('任务模式暂不支持图片，请切换到「只聊天」。');
-      return;
-    }
     const imageFiles = files.filter((file) => isAcceptedImageType(file.type));
     if (imageFiles.length === 0) {
       setAttachmentError('仅支持 PNG / JPEG / WebP / GIF 图片');
@@ -123,12 +99,12 @@ export function ChatView(props: {
     setAttachmentError('');
   };
 
-  const canSubmit = !props.busy && !preparing && (input.trim().length > 0 || (mode === 'chat' && images.length > 0));
+  const canSubmit = !props.busy && !preparing && (input.trim().length > 0 || images.length > 0);
 
   return (
     <div className="chat-view">
       <div className="chat-scroll" ref={scrollRef} onScroll={onScroll}>
-        {props.messages.length === 0 && !props.busy && <div className="chat-empty"><div className="home-orbit"><Icon name="spark" /></div><h2>你想在这个项目里做什么？</h2><p>描述目标、问题或需要实现的功能。</p></div>}
+        {props.messages.length === 0 && !props.busy && <div className="chat-empty"><div className="home-orbit"><Icon name="spark" /></div><h2>想聊点什么？</h2><p>这里用于讨论和提问，不会读取或修改项目。</p></div>}
         {props.messages.map((message) => {
           if (message.role === 'file-change') return <FileChanges key={message.id} changes={message.changes} />;
           const messageImages = message.role === 'user' ? message.images : undefined;
@@ -145,16 +121,6 @@ export function ChatView(props: {
           );
         })}
         {props.streamingText && <article className="message assistant-message"><div className="message-avatar assistant-avatar"><Icon name="spark" /></div><div className="message-body"><div className="message-author">ForgeX</div><div className="assistant-copy"><MarkdownMessage content={props.streamingText} /><span className="cursor-block">▍</span></div></div></article>}
-        {props.tools.length > 0 && <section className="activity-block" aria-label="本轮工具活动">
-          <div className="activity-heading"><span className="activity-icon"><Icon name="terminal" /></span><strong>执行活动</strong>
-            {props.busy && <span className="activity-live"><i />进行中</span>}
-          </div>
-          <div className="activity-content">{props.tools.slice(-5).map((tool) => <div className={`tool-activity ${tool.status}`} key={tool.callId}>
-            <span className={`tool-pulse ${tool.status}`} />{tool.name}
-            {tool.detail && <span className="tool-detail" title={tool.detail}>{tool.detail}</span>}
-            <span>{tool.status === 'running' ? '运行中' : tool.status === 'done' ? '已完成' : '失败'}</span>
-          </div>)}</div>
-        </section>}
       </div>
       {showJumpToLatest && <button className="jump-to-latest" onClick={jumpToLatest}>↓ 最新消息</button>}
       <div className="composer-area">
@@ -217,8 +183,8 @@ export function ChatView(props: {
                 submit();
               }
             }}
-            placeholder="描述一个任务，或直接提问…"
-            aria-label="描述任务或提问"
+            placeholder="输入消息…"
+            aria-label="输入消息"
             rows={2}
           />
           <div className="composer-footer">
@@ -227,18 +193,13 @@ export function ChatView(props: {
                 type="button"
                 className="attach-button"
                 onClick={() => fileInputRef.current?.click()}
-                disabled={props.busy || preparing || mode === 'task'}
-                title={mode === 'task' ? '任务模式暂不支持图片' : '添加图片（也可粘贴或拖拽）'}
+                disabled={props.busy || preparing}
+                title="添加图片（也可粘贴或拖拽）"
               >{preparing ? '处理中…' : '＋ 图片'}</button>
-              <span className="composer-mode-label">发送到</span>
-              <div className="mode-toggle" role="group" aria-label="发送模式">
-                <button type="button" className={`mode-option ${mode === 'task' ? 'selected' : ''}`} aria-pressed={mode === 'task'} onClick={() => setMode('task')}>执行任务</button>
-                <button type="button" className={`mode-option ${mode === 'chat' ? 'selected' : ''}`} aria-pressed={mode === 'chat'} onClick={() => setMode('chat')}>只聊天</button>
-              </div>
             </div>
             {props.busy
               ? <button className="cancel-button" onClick={props.onCancel}>取消运行</button>
-              : <button className="send-button" onClick={submit} disabled={!canSubmit} aria-label={mode === 'task' ? '生成任务计划' : '发送消息'}><Icon name="send" /></button>}
+              : <button className="send-button" onClick={submit} disabled={!canSubmit} aria-label="发送消息"><Icon name="send" /></button>}
           </div>
         </div>
       </div>

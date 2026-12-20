@@ -112,6 +112,30 @@ describe('OpenAICompatibleProvider', () => {
     expect(requests[0]?.headers.authorization).toBe('Bearer sk-test-SECRETVALUE-1234567890');
   });
 
+  it('发请求前丢弃空 assistant 历史，同时保留只有 tool_calls 的 assistant 消息', async () => {
+    await listen((_req, _body, res) => {
+      sse(res, [{ choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] }]);
+    });
+    const toolCallMessage: ChatMessage = {
+      role: 'assistant', content: null,
+      tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'read_file', arguments: '{}' } }],
+    };
+    await new OpenAICompatibleProvider({ config: config() }).chat({ messages: [
+      { role: 'user', content: 'first' },
+      { role: 'assistant', content: null },
+      { role: 'assistant', content: '  ' },
+      toolCallMessage,
+      { role: 'tool', tool_call_id: 'call_1', name: 'read_file', content: '{"ok":true}' },
+      { role: 'user', content: 'next' },
+    ] });
+    expect(requests[0]?.body.messages).toEqual([
+      { role: 'user', content: 'first' },
+      { role: 'assistant', content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'read_file', arguments: '{}' } }] },
+      { role: 'tool', tool_call_id: 'call_1', name: 'read_file', content: '{"ok":true}' },
+      { role: 'user', content: 'next' },
+    ]);
+  });
+
   it('only sends explicit non-thinking mode when configured', async () => {
     await listen((_req, _body, res) => {
       sse(res, [{ choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] }, { choices: [], usage: { prompt_tokens: 10, completion_tokens: 1, total_tokens: 11 } }]);

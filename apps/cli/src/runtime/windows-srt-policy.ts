@@ -1,6 +1,31 @@
 import { VENDORED_SRT_WIN_EXE, type SandboxRuntimeConfig } from '@anthropic-ai/sandbox-runtime';
 import { existsSync } from 'node:fs';
 import { win32 } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const SRT_WIN_ARCH_DIRECTORIES: Readonly<Record<string, string>> = { x64: 'x64', arm64: 'arm64' };
+
+/**
+ * 选择 srt-win.exe 的位置。
+ *
+ * - 显式覆盖：FORGEX_SRT_WIN_EXE（测试或自定义部署）；
+ * - 与 helper 同目录：桌面端把 windows-srt-helper.js 打成单文件并把 srt-win 放在同级
+ *   `srt-win/<arch>/srt-win.exe`（resources/srt-runtime 在 asar 外，可直接执行）；
+ * - 否则回退到 @anthropic-ai/sandbox-runtime 随包的 VENDORED_SRT_WIN_EXE（CLI / npm 布局）。
+ */
+export function resolveWindowsSrtWinExe(
+  moduleUrl: string = import.meta.url,
+  env: NodeJS.ProcessEnv = process.env,
+  arch: string = process.arch,
+  exists: (candidate: string) => boolean = existsSync,
+): string {
+  const override = env.FORGEX_SRT_WIN_EXE;
+  if (override) return override;
+  const archDirectory = SRT_WIN_ARCH_DIRECTORIES[arch] ?? arch;
+  const bundled = fileURLToPath(new URL(`./srt-win/${archDirectory}/srt-win.exe`, moduleUrl));
+  if (exists(bundled)) return bundled;
+  return VENDORED_SRT_WIN_EXE;
+}
 
 /** Windows command line data passed to the SRT PowerShell bridge. */
 export interface WindowsSrtLaunch {
@@ -62,7 +87,7 @@ export function buildWindowsSrtConfig(
       allowLocalBinding: false,
       strictAllowlist: true,
     },
-    windows: { backend: 'srt-win', srtWin: { path: VENDORED_SRT_WIN_EXE } },
+    windows: { backend: 'srt-win', srtWin: { path: resolveWindowsSrtWinExe() } },
   };
 }
 

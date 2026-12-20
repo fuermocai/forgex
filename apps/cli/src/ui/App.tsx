@@ -29,6 +29,7 @@ import { applyApiKey, currentApiKeyEnv } from '../runtime/api-key.js';
 import { VERSION } from '../version.js';
 import type { ApprovalBridge } from './approval-bridge.js';
 import { applyInputKey, type EditKeyState } from './input-edit.js';
+import { layoutComposerInput } from './input-layout.js';
 import { paginateApprovalPreview } from './approval-preview.js';
 import { fileChangeRows } from './file-changes.js';
 import {
@@ -198,6 +199,10 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
   const [height, setHeight] = useState(stdout?.rows ?? 24);
   const streamingPreviewRows = Math.max(1, Math.min(8, height - 10));
   const streamingPreviewWidth = Math.max(8, width - 4);
+  // 带边框面板留 1 列余量：面板宽度等于终端列数时，最右侧边框正好落在最后一列，
+  // 一旦终端对歧义宽度字符或 CJK 宽度的判定与 Ink 不同，行会被自动折行，
+  // 而 Ink 的 eraseLines 按逻辑行数擦除，少擦一行就是可见的残影/颤动。
+  const panelWidth = Math.max(1, width - 1);
 
   const counter = useRef(0);
   const controllerRef = useRef<AbortController | null>(null);
@@ -1349,13 +1354,13 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
           pageCount={approvalPages.length}
           fullyReviewed={!approval.previewMustBeReviewed || highestReviewedPreviewPage >= approvalPages.length - 1}
           selectedChoice={approvalChoice}
-          width={width}
+          width={panelWidth}
         />
       ) : wizard ? (
-        <WizardPanel wizard={wizard} input={input} cursor={cursor} modelName={modelName} selectedIndex={wizardSelectionIndex} width={width} />
+        <WizardPanel wizard={wizard} input={input} cursor={cursor} modelName={modelName} selectedIndex={wizardSelectionIndex} width={panelWidth} />
       ) : (
         <>
-          {modePicker ? <ModePicker selectedIndex={modePickerIndex} current={mode} width={width} /> : null}
+          {modePicker ? <ModePicker selectedIndex={modePickerIndex} current={mode} width={panelWidth} /> : null}
           {visiblePalette.length > 0 ? (
             <CommandPalette
               commands={visiblePalette}
@@ -1363,12 +1368,12 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
               offset={paletteStart}
               total={palette.length}
               nameWidth={paletteNameWidth}
-              width={width}
+              width={panelWidth}
             />
           ) : null}
           <Box
             marginTop={1}
-            width={Math.max(1, width)}
+            width={panelWidth}
             borderStyle="round"
             borderColor={busy || connecting ? THEME.muted : THEME.accent}
             paddingX={1}
@@ -1378,7 +1383,7 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
               <Box>
                 <Text color={THEME.accent} bold>❯ </Text>
                 {busy || connecting ? null : <Text inverse> </Text>}
-                <Text dimColor>
+                <Text dimColor wrap="truncate-end">
                   {keyEntry
                     ? '输入 API Key（已隐藏），回车确认 / Esc 取消'
                     : busy
@@ -1389,7 +1394,7 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
                 </Text>
               </Box>
             ) : (
-              renderComposerInput(input, cursor, keyEntry, Math.max(1, width - 6), height)
+              renderComposerInput(input, cursor, keyEntry, Math.max(1, panelWidth - 7), height)
             )}
           </Box>
         </>
@@ -1881,36 +1886,21 @@ function ModePicker({ selectedIndex, current, width }: { selectedIndex: number; 
 }
 
 function renderComposerInput(text: string, cursor: number, mask: boolean, availableWidth: number, height: number): React.ReactElement {
-  const logicalLines = text.split('\n');
-  const lines: Array<{ text: string; start: number }> = [];
-  let offset = 0;
-  for (const line of logicalLines) {
-    lines.push({ text: line, start: offset });
-    offset += Array.from(line).length + 1;
-  }
-
-  const boundedCursor = Math.min(Math.max(0, cursor), Array.from(text).length);
-  let cursorLine = 0;
-  for (let index = 0; index < lines.length; index += 1) {
-    if ((lines[index]?.start ?? 0) > boundedCursor) break;
-    cursorLine = index;
-  }
-
+  const { lines, cursorRow } = layoutComposerInput(text, cursor, availableWidth);
   const maxVisibleLines = Math.max(1, Math.min(7, height - 12));
-  const firstVisibleLine = Math.max(0, Math.min(cursorLine - maxVisibleLines + 1, lines.length - maxVisibleLines));
+  const firstVisibleLine = Math.max(0, Math.min(cursorRow - maxVisibleLines + 1, lines.length - maxVisibleLines));
   const visibleLines = lines.slice(firstVisibleLine, firstVisibleLine + maxVisibleLines);
 
   return (
     <Box flexDirection="column">
       {visibleLines.map((line, index) => {
         const lineIndex = firstVisibleLine + index;
-        const active = lineIndex === cursorLine;
-        const localCursor = active ? boundedCursor - line.start : 0;
+        const active = lineIndex === cursorRow;
         const prompt = lineIndex === 0 ? '❯ ' : lineIndex === firstVisibleLine && firstVisibleLine > 0 ? '↥ ' : '│ ';
         return (
-          <Box key={`${lineIndex}-${line.start}`}>
+          <Box key={`${lineIndex}-${line.startChar}`}>
             <Text color={active ? THEME.accent : THEME.muted} bold={active}>{prompt}</Text>
-            {renderInput(line.text, localCursor, mask, availableWidth, active)}
+            {renderVisualInput(line.text, line.cursorCol, mask, active)}
           </Box>
         );
       })}
@@ -1919,6 +1909,22 @@ function renderComposerInput(text: string, cursor: number, mask: boolean, availa
       ) : null}
     </Box>
   );
+}
+
+function renderVisualInput(text: string, cursorCol: number, mask: boolean, showCursor: boolean): React.ReactNode {
+  const chars = Array.from(text);
+  const display = chars.map((char) => mask ? '•' : char);
+  if (!showCursor) return <Text>{display.join('')}</Text>;
+  let cursorIndex = chars.length;
+  let cells = 0;
+  if (cursorCol >= 0) {
+    for (let index = 0; index < chars.length; index += 1) {
+      const next = cells + stringWidth(chars[index]!);
+      if (cursorCol < next) { cursorIndex = index; break; }
+      cells = next;
+    }
+  }
+  return <><Text>{display.slice(0, cursorIndex).join('')}</Text><Text inverse={showCursor}>{display[cursorIndex] ?? ' '}</Text><Text>{display.slice(cursorIndex + (cursorIndex < chars.length ? 1 : 0)).join('')}</Text></>;
 }
 
 function moveCursorVertically(text: string, cursor: number, direction: -1 | 1): number {
@@ -1952,17 +1958,14 @@ function renderInput(text: string, cursor: number, mask: boolean, availableWidth
   const cursorText = display[at] ?? ' ';
   let start = 0;
   let end = chars.length;
-  const renderedWidth = () =>
-    (start > 0 ? stringWidth('…') : 0) +
-    stringWidth(display.slice(start, at).join('')) +
-    stringWidth(cursorText) +
-    stringWidth(display.slice(at + 1, end).join('')) +
-    (end < chars.length ? stringWidth('…') : 0);
-  while (renderedWidth() > availableWidth && (start < at || end > at + (at < chars.length ? 1 : 0))) {
+  let visibleWidth = (start > 0 ? stringWidth('…') : 0) + stringWidth(cursorText) + (end < chars.length ? stringWidth('…') : 0);
+  for (let index = start; index < at; index += 1) visibleWidth += stringWidth(display[index]!);
+  for (let index = at + 1; index < end; index += 1) visibleWidth += stringWidth(display[index]!);
+  while (visibleWidth > availableWidth && (start < at || end > at + (at < chars.length ? 1 : 0))) {
     const leftDistance = at - start;
     const rightDistance = end - at;
-    if (start < at && (end <= at + 1 || leftDistance >= rightDistance)) start += 1;
-    else if (end > at + (at < chars.length ? 1 : 0)) end -= 1;
+    if (start < at && (end <= at + 1 || leftDistance >= rightDistance)) visibleWidth -= stringWidth(display[start++]!);
+    else if (end > at + (at < chars.length ? 1 : 0)) visibleWidth -= stringWidth(display[--end]!);
     else break;
   }
   const left = display.slice(start, at).join('');

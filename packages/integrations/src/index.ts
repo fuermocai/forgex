@@ -13,3 +13,5 @@ export { GitLabAdapter, type GitLabConfig } from './gitlab/gitlab-adapter.js';
 export { JenkinsAdapter, type JenkinsConfig } from './jenkins/jenkins-adapter.js';
 export { createMcpTools } from './mcp/mcp-tool-adapter.js';
 export type { McpToolAdapterOptions, McpToolCallResult, McpToolDefinition, McpToolTransport } from './mcp/mcp-tool-adapter.js';
+export { connectMcpStdioServer, McpStdioClient } from './mcp/mcp-stdio-client.js';
+export type { McpStdioServerConfig } from './mcp/mcp-stdio-client.js';

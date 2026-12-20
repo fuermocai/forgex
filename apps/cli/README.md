@@ -109,6 +109,8 @@ forgex task usage [--limit 50]    # 汇总最近任务的 tokens；传入两个 
 forgex workflows                 # 列出内置工作流
 forgex workflows feature-dev     # 查看工作流阶段
 forgex run "实现功能" --workflow feature-dev --requirements
+forgex skills list               # 列出工作区与用户级 Skills
+forgex skills validate           # 校验可发现的 Skill 目录和元数据
 forgex sandbox                  # 查看沙箱能力（区分工作区隔离 / 资源限制 / OS 级隔离）
 forgex doctor                   # 环境自检
 forgex tools                    # 列出内置工具
@@ -131,7 +133,18 @@ forgex rpc                      # 启动 stdio JSONL RPC 服务
 父 Agent 对 `delegate_task` 的审批通过后，worker 使用内部 `yolo` 权限模式，不再逐项弹出写入/命令审批。CommandGuard/PolicyEngine 硬拒绝规则以及文件工具的保护路径和 WorkspaceGuard 检查仍然生效；命令进程仍可能访问 worker 目录之外的文件或网络，请只委派可信任务。
 
 子 Agent 并发通过 `agent.subagentMaxConcurrency` 配置，默认 `3`，可设为 `0` 表示不设并发上限；最大配置值为 `32`。子 Agent 不会继续派生子 Agent。包含 Git 子模块或配置了外部 Git clean/smudge/process filter 的仓库会拒绝派发，避免生成不完整快照或运行仓库配置的外部程序。Git worktree 只隔离工作目录，不是 OS 沙箱，也不限制进程访问工作区以外的文件或网络。
-`forgex workflows [<id>]` 可查看内置工作流。`run --workflow <id>` 会把所选工作流阶段作为任务规划提示；任务仍由现有计划执行器和质量门禁负责。`run --requirements` 根据计划生成需求分析与验收标准草案，并将追踪记录写入事件日志；模型生成的验收标准全部标记为未批准，不会伪装成用户确认，也不会阻止当前任务执行。
+
+### MCP stdio 工具服务器
+
+CLI 可通过 `mcp.servers` 启动 MCP stdio 工具服务器，并把发现的工具注册到现有 `ToolDispatcher`。`chat`、`run`、`rpc` 及桌面运行时会显式连接；未配置服务器时不启动子进程。配置示例、环境变量白名单、超时范围及平台限制见 [MCP 集成说明](../../docs/MCP.md)。MCP 子进程以当前用户权限运行，工具需要逐次人工审批且 `yolo` 模式拒绝调用；`forgex config` 会将 `env` 值脱敏显示。当前不提供 MCP server、HTTP/SSE、OAuth、resources 或 prompts。
+
+### Skills (`SKILL.md`)
+
+CLI 和桌面 Agent 会发现 `.agents/skills`、`.forgex/skills` 项目目录及对应用户目录，把名称和描述放入 `load_skill` 工具目录；相关任务需要技能时再读取 Markdown 正文，正文需要补充信息时可按需读取 `references/` 下的 Markdown 文件。技能正文与引用文件按不可信本地内容处理，不能改变权限或工具访问。当前不运行捆绑脚本，也不加载 `assets/` 文件；完整目录和限制见 [Skills 说明](../../docs/SKILLS.md)。
+
+`forgex skills list [--json]` 显示与当前有效配置一致的项目和用户技能；`forgex skills validate [--json]` 检查可发现的 `SKILL.md` 及其引用目录，发现无效、重复、越界、缺文件、引用文件不安全或超限条目时返回退出码 `1`。可用 `--config <path>` 指定配置；`list` 会显示有效技能并把发现阶段的诊断警告写到标准错误。
+
+`forgex workflows [<id>]` 可查看内置工作流。`run --workflow <id>` 会按工作流节点依赖顺序执行：CLI 在副作用发生前检查节点工具是否已注册、节点是否声明工具以及当前审批通道是否可用；任务/验证节点按节点声明的工具白名单执行，并复用步骤验收、预算与检查点。工作流中的人工审批节点必须由人工确认，`--yes` 不能替代；当前含 `condition` 条件分支的工作流会在预检阶段被拒绝。`run --requirements` 根据计划生成需求分析与验收标准草案，并将追踪记录写入事件日志；模型生成的验收标准全部标记为未批准，不会伪装成用户确认，也不会阻止当前任务执行。
 
 ## Stdio RPC
 

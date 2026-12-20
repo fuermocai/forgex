@@ -1,6 +1,6 @@
 # ForgeX 架构设计与阶段验收
 
-本文记录架构决策、对原始需求的评审结论、模块依赖、最小可运行闭环、工具清单与阶段验收方式。当前文档基线为 **v0.7.3**（根 `package.json`、`apps/cli/package.json` 与 `apps/cli/src/version.ts` 一致；`packages/*` 与 `apps/desktop` 版本保持同步）。第 1 节的评审结论与第 7 节的设计取舍自 v0.1.0 起未变；第 2 节模块清单、第 3 节闭环、第 4 节会话扩展和第 8 节工具清单已按当前仓库同步，第 5 节保留原始落地顺序作为历史记录。
+本文记录架构决策、对原始需求的评审结论、模块依赖、最小可运行闭环、工具清单与阶段验收方式。当前仓库版本为 **1.0.2**（根 `package.json`、`apps/cli/package.json`、`apps/desktop/package.json`、各 `packages/*/package.json` 与 `apps/cli/src/version.ts` 保持一致）。第 1 节的评审结论与第 7 节的设计取舍自 v0.1.0 起未变；模块清单、闭环、会话扩展和工具清单按当前仓库同步，第 5 节保留原始落地顺序作为历史记录。
 
 ## 1. 架构评审：原方案的问题与调整
 
@@ -66,6 +66,10 @@ crates/executor ──► serde / serde_json（独立进程，无 TS 依赖）
 
 `sandbox → tools`、`workflows → core` 与 `autonomous → core` 是从上到下的单向依赖，不会再反向引用 CLI；
 `quality-gate` 只提供可注入的测试、静态分析和安全扫描器，门禁编排由 CLI 侧的 `ProductionQualityGate` 负责。
+
+CLI 的 `forgex run --workflow <id>` 已接入工作流节点执行：`workflow-plan` 将可执行节点确定性映射为任务步骤，CLI 先做 fail-closed 预检，再由 `WorkflowRunner` 按依赖调度；节点执行复用 `StepExecutor` 的工具白名单、验收、预算和检查点。Approval 节点必须人工确认，`--yes` 不能替代；含 `condition` 分支的工作流目前会在预检时拒绝。
+
+`packages/integrations` 导出了 `createMcpTools` 适配器，可将宿主提供的 MCP transport 包装为 ForgeX 工具。该 package 未提供 MCP 客户端或 stdio/HTTP transport，CLI Runtime 也尚未配置或注册它；`forgex rpc` 仍是独立的 JSONL 协议，不是 MCP。
 
 关键接口契约：
 
@@ -210,7 +214,7 @@ crates/executor ──► serde / serde_json（独立进程，无 TS 依赖）
 
 远端工作工具（`ssh_exec` 等）**不**设置 `alwaysRequireApproval`：是否审批由 PolicyEngine 按权限模式判定（`standard` 下命令默认需审批、远端写入需审批，`trusted` 下执行按 `requireApprovalForExecute`、`yolo` 放行）。标准模式默认自动放行仅限本地工作区的普通文件编辑工具。目录边界（`remoteRoot` + `..`/软链接复核）与破坏性程序拒绝在所有模式下都生效。
 
-`workspaceMode: 'remote'`（桌面端“把远端目录作为项目打开”）只注册 `ssh_*` 与 `web_search` / `github_query` / 记忆工具，本地文件、命令与 Git 工具全部不注册。此时本地 cwd 只是 `userData/remote-projects/` 下的占位目录，用于承载会话库与配置；项目绑定的主机在注入白名单时用**用户选定的远端目录**覆盖 `remoteRoot`（面板支持从 `/` 开始浏览或直接输入任意绝对路径，`/` 本身不能作为项目根）。桌面端的任务模式与 Git 面板在该模式下禁用并给出明确提示。
+`workspaceMode: 'remote'`（桌面端“把远端目录作为项目打开”）只注册 `ssh_*` 与 `web_search` / `github_query` / 记忆工具，本地文件、命令与 Git 工具全部不注册。此时本地 cwd 只是 `userData/remote-projects/` 下的占位目录，用于承载会话库与配置；项目绑定的主机在注入白名单时用**用户选定的远端目录**覆盖 `remoteRoot`（面板支持从 `/` 开始浏览或直接输入任意绝对路径，`/` 本身不能作为项目根）。桌面端 Chat 为纯对话，会传空工具白名单；远端项目不能通过 Chat 调用 SSH 工具。桌面端任务模式与 Git 面板在该模式下禁用并给出明确提示。
 
 ### 8.4 隔离边界
 
@@ -241,4 +245,14 @@ crates/executor ──► serde / serde_json（独立进程，无 TS 依赖）
 - 不修改 Rust 执行器协议：TypeScript 侧持有执行 Promise 并管理取消信号；Rust/沙箱路径的输出在结束时一次性落盘，只有 Node 执行器支持实时流式写入。
 - 不跨进程托管：CLI 退出后后台进程不会被新进程接管，重启后只能看到 `unknown`。
 - 不做 Cron 调度与多 Agent 统一调度（后续优先级低于资源级并发与错误恢复）。
+
+### 8.6 MCP stdio 工具
+
+`mcp.servers` 配置的 MCP 子进程由 CLI/桌面运行时显式启动，经 `packages/integrations` 的 stdio 客户端完成握手和工具发现后，包装为 ForgeX 工具并加入同一 `ToolRegistry`。调用继续经过 `ToolDispatcher` 的参数校验、策略、审批、取消/超时、输出限制与审计。MCP 工具始终为 `privileged`、逐次审批、独占资源锁，并在 `yolo` 模式拒绝执行。
+
+MCP 子进程以当前 OS 用户身份运行；Dispatcher 审批不构成 OS 隔离。当前只实现 stdio 客户端，不提供 MCP 服务端、HTTP/SSE、OAuth、resources 或 prompts。`forgex config` 会脱敏 MCP `env` 值。详见 [MCP 集成说明](MCP.md)。
+
+### 8.7 Agent Skills
+
+CLI 运行时扫描项目和用户级 `.agents/skills`、`.forgex/skills` 根目录，并由 `packages/core/src/agent/skills.ts` 校验有界的 `SKILL.md` 元数据。项目技能优先于用户技能；Agent 通过只读 `load_skill` 工具查看技能目录，并按需加载正文和 `references/` 下的单个 Markdown 文件。路径在发现和读取时都重新检查，符号链接与越界文件被拒绝。技能内容保持为不可信数据，不扩展工具、权限或沙箱；不执行脚本，也不加载 `assets/`。详见 [Skills 说明](SKILLS.md)。
 

@@ -122,6 +122,13 @@ class ForgeXRpcServer {
   }
 
   async start(): Promise<number> {
+    try {
+      await this.runtime.connectMcp();
+    } catch (error) {
+      await this.runtime.close();
+      this.runtimeClosed = true;
+      throw error;
+    }
     return await new Promise<number>((resolveFinished) => {
       this.finish = resolveFinished;
       stdin.on('data', this.onData);
@@ -405,8 +412,10 @@ class ForgeXRpcServer {
       this.runtimeClosed = true;
       this.runtime = this.createSessionRuntime(sessionId);
       this.runtimeClosed = false;
+      await this.runtime.connectMcp();
       this.assertActiveSessionWorkspace();
     } catch (error) {
+      if (!this.runtimeClosed) await this.runtime.close().catch(() => undefined);
       this.stopping = true;
       throw error;
     }

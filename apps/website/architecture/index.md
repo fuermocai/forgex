@@ -66,10 +66,15 @@ crates/executor     Rust 进程执行器
 - 恢复只从已持久化并通过校验的状态继续；外部副作用结果未知时必须先由用户核对。
 - 子 Agent 使用独立 Git worktree，补丁需要人工审阅，不会自动合并回父工作区。
 
+## 工作流与集成状态
+
+- `forgex run --workflow <id>` 将工作流节点确定性映射为任务步骤，并由 `WorkflowRunner` 按依赖顺序调度；每个任务/验证节点委托现有 `StepExecutor`，复用工具白名单、步骤验收、预算与检查点。
+- 工作流执行前会 fail closed 预检。缺少所需工具、空工具白名单、未注册工具、没有人工审批通道的 approval 节点，以及当前不支持的 condition 分支，都会在副作用发生前拒绝；approval 节点必须人工确认，`--yes` 不能绕过。
+- CLI 和桌面运行时可通过 `mcp.servers` 显式启动 MCP stdio 工具服务器。发现的工具经 `createMcpTools` 包装后加入标准 `ToolRegistry`，调用继续经过 `ToolDispatcher`；工具逐次审批，`yolo` 模式拒绝调用。MCP 子进程以当前 OS 用户权限运行，审批不提供 OS 沙箱隔离；当前不支持 MCP server、HTTP/SSE、OAuth、resources 或 prompts。配置和限制见 [MCP 集成说明](https://github.com/fuermocai/forgex/blob/main/docs/MCP.md)。
+- CLI 和桌面 Agent 支持按需加载 `SKILL.md` 与 `references/` 下的 Markdown 引用：名称与描述进入 `load_skill` 工具目录，正文和单个引用仅在需要时读取。技能内容作为不可信数据处理，不执行脚本或扩展权限；目录与格式见 [Skills 说明](https://github.com/fuermocai/forgex/blob/main/docs/SKILLS.md)。
+
 ## 当前限制
 
-- `forgex run --workflow <id>` 目前把内置工作流的阶段作为**规划参考**，主流程仍由任务规划器、执行器与质量门禁驱动，不是强制按节点执行。
-- 工作流节点执行器与检查点机制已经在 `packages/workflows` 中实现，但 CLI 尚未把"选工作流"等同于"按工作流强制执行"。
 - Windows 原生 SRT 沙箱后端仍处于 Alpha，当前主要覆盖 `run_command`；另有 WSL 2 + Bubblewrap 路径，仅隔离 Linux 命令，详见[平台沙箱矩阵](/security/)。
 - 不能仅凭某个 package 存在就认定它已接入 CLI 主链路；以实际运行路径与命令输出为准。
 

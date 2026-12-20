@@ -20,6 +20,7 @@ export const IPC_CHANNELS = {
   openRemoteProject: 'forgex:open-remote-project',
   connectModel: 'forgex:connect-model',
   startSession: 'forgex:start-session',
+  startChatSession: 'forgex:start-chat-session',
   sendMessage: 'forgex:send-message',
   cancelTurn: 'forgex:cancel-turn',
   startTask: 'forgex:start-task',
@@ -352,6 +353,7 @@ export interface DesktopApi {
   openRemoteProject(input: { hostId: string; remoteRoot: string }): Promise<ProjectSelection>;
   connectModel(input: ConnectModelInput): Promise<ConnectModelResult>;
   startSession(input: { projectPath: string; sessionId?: string }): Promise<SessionSummary>;
+  startChatSession(input?: { sessionId?: string }): Promise<SessionSummary>;
   sendMessage(input: string | DesktopSendMessageInput): Promise<void>;
   cancelTurn(): Promise<void>;
   startTask(input: { prompt: string; options?: DesktopTaskRunOptions }): Promise<void>;

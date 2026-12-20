@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, realpath, stat } from 'node:fs/promises';
-import { basename, isAbsolute, resolve, sep } from 'node:path';
+import { basename, isAbsolute, join, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
 import { createRuntime, type CreateRuntimeOptions, type ForgeRuntime } from '../../../cli/src/runtime/create-runtime.js';
 import { runCommand } from '../../../cli/src/commands/run.js';
@@ -79,6 +79,8 @@ export class DesktopRuntime {
     private readonly sshService: DesktopSshService,
     /** 远端项目占位目录的父目录（app.getPath('userData')/remote-projects） */
     private readonly remoteProjectsRoot: string,
+    /** 未绑定项目的纯聊天工作区（app.getPath('userData')/chat-workspace） */
+    private readonly standaloneChatRoot: string,
   ) {
     this.approvals = new DesktopApprovalBroker(emit);
     for (const project of recentProjectStore.list()) {
@@ -411,6 +413,12 @@ export class DesktopRuntime {
       ...(binding ? { workspaceMode: 'remote' as const, systemPromptSuffix: remoteProjectSuffix(binding) } : {}),
     };
     const runtime = createRuntime(options);
+    try {
+      await runtime.connectMcp();
+    } catch (error) {
+      await runtime.close();
+      throw error;
+    }
     if (this.permissionModeOverride && (!this.permissionModeOverride.projectPath || isSamePath(this.permissionModeOverride.projectPath, absolutePath))) {
       runtime.agent.setPermissionMode(this.permissionModeOverride.mode);
       this.permissionModeOverride = { projectPath: absolutePath, mode: this.permissionModeOverride.mode };
@@ -436,6 +444,48 @@ export class DesktopRuntime {
     return toSessionSummary(session);
   }
 
+  async startChatSession(sessionId?: string): Promise<SessionSummary> {
+    if (this.activeRun) throw new Error('Agent 正在运行，请等待或取消当前回复再开始新会话');
+    await this.closeRuntime();
+    const chatRoot = resolve(this.standaloneChatRoot);
+    await mkdir(join(chatRoot, '.forgex'), { recursive: true });
+    const loaded = loadConfig({ cwd: chatRoot });
+    const runtime = createRuntime({
+      cwd: chatRoot,
+      loaded: {
+        ...loaded,
+        config: {
+          ...loaded.config,
+          security: { ...loaded.config.security, workspaceRoots: [chatRoot], writableRoots: [] },
+          session: { ...loaded.config.session, dbPath: join(chatRoot, '.forgex', 'events.jsonl') },
+          memory: { ...loaded.config.memory, enabled: false, autoRecall: false, autoSave: false },
+        },
+      },
+      ...(sessionId ? { sessionId } : {}),
+      approvalHandler: this.approvals.handler,
+    });
+    const workspaceRoot = runtime.settings.workspaceRoots[0] ?? chatRoot;
+    if (sessionId) {
+      const session = runtime.store.getSession(sessionId);
+      if (!session || !isSamePath(session.workspace, workspaceRoot)) {
+        await runtime.close();
+        throw new Error('聊天会话不存在或不属于纯聊天工作区');
+      }
+    }
+    const session = runtime.store.getSession(runtime.agent.sessionId);
+    if (!session) {
+      await runtime.close();
+      throw new Error('ForgeX 未能创建聊天会话');
+    }
+
+    // Chat has no project tools or MCP connections; its requests also pass an empty tool allowlist.
+    this.runtime = runtime;
+    this.projectPath = null;
+    this.workspaceRoot = workspaceRoot;
+    this.unsubscribeEvents = runtime.agent.events.on((event) => this.forwardAgentEvent(event));
+    return toSessionSummary(session);
+  }
+
   sendMessage(text: string, images: DesktopImageAttachment[] = []): void {
     const runtime = this.requireRuntime();
     const message = text.trim();
@@ -448,6 +498,8 @@ export class DesktopRuntime {
     this.activeRun = runtime.agent
       .run(message, {
         signal: controller.signal,
+        // Desktop Chat is a conversation only. Tasks use the task harness below.
+        allowedTools: new Set(),
         ...(images.length > 0 ? { images: images.map((image) => ({ ...image })) } : {}),
       })
       .then(() => undefined)
@@ -469,6 +521,7 @@ export class DesktopRuntime {
     if (!prompt) throw new Error('任务描述不能为空');
     if (prompt.length > 100_000) throw new Error('任务描述超出长度限制');
     if (this.activeRun) throw new Error('Agent 正在运行，请等待或取消当前任务');
+    if (!this.projectPath || !this.workspaceRoot) throw new Error('任务模式需要先选择一个本机项目');
     if (this.activeRemoteBinding()) {
       throw new Error('远端项目暂不支持任务模式：任务计划、质量门禁与 worktree 都依赖本地工作区和 Git，请改用对话模式配合 ssh_* 工具。');
     }

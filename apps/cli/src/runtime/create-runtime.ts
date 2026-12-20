@@ -22,8 +22,11 @@ import { createIsolatedCommandExecutor } from './isolated-command.js';
 import { isWindowsSrtBackend } from './sandbox-backend.js';
 import type { LoadedConfig, ResolvedConfig } from '../config/load-config.js';
 import { SubagentManager } from './subagent-manager.js';
+import { McpRuntime } from './mcp-runtime.js';
 import { createChatGptAccessTokenProvider } from './chatgpt-auth.js';
 import { dirname, join } from 'node:path';
+import { createLoadSkillTool, discoverSkills } from '@forgex/core';
+import { createSkillSearchRoots } from './skill-roots.js';
 
 export interface CreateRuntimeOptions {
   cwd: string;
@@ -84,6 +87,8 @@ export interface ForgeRuntime {
   /** 实际读取的配置文件路径；未找到为 null（TUI 切换模型时用于持久化） */
   configPath: string | null;
   logger: Logger;
+  /** Explicitly starts configured MCP stdio servers and registers their tools. */
+  connectMcp(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -235,6 +240,10 @@ export function createRuntime(options: CreateRuntimeOptions): ForgeRuntime {
     runCommand: { executeIsolated },
     backgroundTasks,
   }));
+  const discoveredSkills = discoverSkills(createSkillSearchRoots(workspaceCwd, { workspaceMode: options.workspaceMode }));
+  for (const warning of discoveredSkills.warnings) logger.warn('忽略无效 Skill', { warning });
+  if (discoveredSkills.skills.length > 0) registry.register(createLoadSkillTool(discoveredSkills.skills));
+  const mcp = new McpRuntime(registry, config.mcp.servers);
 
   // 工具的默认 cwd 必须是授权工作区根目录，而不是进程 cwd：
   // 否则用户在仓库外部启动 CLI 时，所有相对路径都会被判定为越界。
@@ -305,7 +314,9 @@ export function createRuntime(options: CreateRuntimeOptions): ForgeRuntime {
     settings,
     configPath: loaded.configPath,
     logger,
+    connectMcp: () => mcp.connect(),
     close: async () => {
+      await mcp.close();
       await backgroundTasks.close();
       await subagents.close();
       memory?.close();

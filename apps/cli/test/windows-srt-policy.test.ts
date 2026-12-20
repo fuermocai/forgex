@@ -2,10 +2,12 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   buildWindowsSrtConfig,
   buildPowerShellLaunchCommand,
+  resolveWindowsSrtWinExe,
 } from '../src/runtime/windows-srt-policy.js';
 import { isWindowsSrtBackend } from '../src/runtime/sandbox-backend.js';
 
@@ -51,6 +53,19 @@ describe('Windows SRT policy', () => {
       }
     },
   );
+
+  it('优先取 helper 同级的 srt-win，并保留显式覆盖与随包回退', () => {
+    const helperUrl = pathToFileURL(join(tmpdir(), 'forgex-srt-runtime', 'windows-srt-helper.js')).href;
+    const x64Exe = join(tmpdir(), 'forgex-srt-runtime', 'srt-win', 'x64', 'srt-win.exe');
+    const arm64Exe = join(tmpdir(), 'forgex-srt-runtime', 'srt-win', 'arm64', 'srt-win.exe');
+
+    expect(resolveWindowsSrtWinExe(helperUrl, {}, 'x64', (candidate) => candidate === x64Exe)).toBe(x64Exe);
+    expect(resolveWindowsSrtWinExe(helperUrl, {}, 'arm64', (candidate) => candidate === arm64Exe)).toBe(arm64Exe);
+    expect(resolveWindowsSrtWinExe(helperUrl, {}, 'x64', () => false)).toMatch(/srt-win\.exe$/);
+    expect(
+      resolveWindowsSrtWinExe(helperUrl, { FORGEX_SRT_WIN_EXE: 'C:\\custom\\srt-win.exe' }, 'x64', () => false),
+    ).toBe('C:\\custom\\srt-win.exe');
+  });
 
   it('passes a PowerShell encoded command with no raw program or argument text', () => {
     const command = buildPowerShellLaunchCommand({

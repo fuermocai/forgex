@@ -28,6 +28,7 @@ import { connectCommand } from './commands/connect.js';
 import { sandboxCommand } from './commands/sandbox.js';
 import { taskCommand } from './commands/task.js';
 import { workflowsCommand } from './commands/workflows.js';
+import { skillsCommand } from './commands/skills.js';
 import { authCommand } from './commands/auth.js';
 import { rpcCommand } from './commands/rpc.js';
 import { VERSION } from './version.js';
@@ -96,6 +97,8 @@ async function main(argv: string[]): Promise<number> {
       return await taskCommand(args, { cwd });
     case 'workflows':
       return workflowsCommand(args);
+    case 'skills':
+      return skillsCommand(args, { cwd });
     default:
       stderr.write(`未知命令: ${args.command}\n\n`);
       printHelp();
@@ -145,6 +148,8 @@ function printHelp(): void {
       '  sessions [--limit <n>] | sessions fork <sessionId> [--at <messageEventId>]',
       '      查看 JSONL 会话或从某条消息分叉继续',
       '  workflows [<id>]  查看内置工作流；run 可用 --workflow <id> 参考其规划阶段',
+      '  skills [list|validate] [--json] [--config <path>]',
+      '      列出当前工作区和用户 Skill；validate 检查可发现的技能元数据',
       '',
       '通用选项：',
       '  --mode <模式>      权限模式：readonly | standard | trusted | yolo，优先级高于配置文件与环境变量',
