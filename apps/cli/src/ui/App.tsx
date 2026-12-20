@@ -199,6 +199,10 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
   const [height, setHeight] = useState(stdout?.rows ?? 24);
   const streamingPreviewRows = Math.max(1, Math.min(8, height - 10));
   const streamingPreviewWidth = Math.max(8, width - 4);
+  // 带边框面板留 1 列余量：面板宽度等于终端列数时，最右侧边框正好落在最后一列，
+  // 一旦终端对歧义宽度字符或 CJK 宽度的判定与 Ink 不同，行会被自动折行，
+  // 而 Ink 的 eraseLines 按逻辑行数擦除，少擦一行就是可见的残影/颤动。
+  const panelWidth = Math.max(1, width - 1);
 
   const counter = useRef(0);
   const controllerRef = useRef<AbortController | null>(null);
@@ -1350,13 +1354,13 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
           pageCount={approvalPages.length}
           fullyReviewed={!approval.previewMustBeReviewed || highestReviewedPreviewPage >= approvalPages.length - 1}
           selectedChoice={approvalChoice}
-          width={width}
+          width={panelWidth}
         />
       ) : wizard ? (
-        <WizardPanel wizard={wizard} input={input} cursor={cursor} modelName={modelName} selectedIndex={wizardSelectionIndex} width={width} />
+        <WizardPanel wizard={wizard} input={input} cursor={cursor} modelName={modelName} selectedIndex={wizardSelectionIndex} width={panelWidth} />
       ) : (
         <>
-          {modePicker ? <ModePicker selectedIndex={modePickerIndex} current={mode} width={width} /> : null}
+          {modePicker ? <ModePicker selectedIndex={modePickerIndex} current={mode} width={panelWidth} /> : null}
           {visiblePalette.length > 0 ? (
             <CommandPalette
               commands={visiblePalette}
@@ -1364,12 +1368,12 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
               offset={paletteStart}
               total={palette.length}
               nameWidth={paletteNameWidth}
-              width={width}
+              width={panelWidth}
             />
           ) : null}
           <Box
             marginTop={1}
-            width={Math.max(1, width)}
+            width={panelWidth}
             borderStyle="round"
             borderColor={busy || connecting ? THEME.muted : THEME.accent}
             paddingX={1}
@@ -1379,7 +1383,7 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
               <Box>
                 <Text color={THEME.accent} bold>❯ </Text>
                 {busy || connecting ? null : <Text inverse> </Text>}
-                <Text dimColor>
+                <Text dimColor wrap="truncate-end">
                   {keyEntry
                     ? '输入 API Key（已隐藏），回车确认 / Esc 取消'
                     : busy
@@ -1390,7 +1394,7 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
                 </Text>
               </Box>
             ) : (
-              renderComposerInput(input, cursor, keyEntry, Math.max(1, width - 6), height)
+              renderComposerInput(input, cursor, keyEntry, Math.max(1, panelWidth - 7), height)
             )}
           </Box>
         </>
