@@ -18,19 +18,6 @@
 import { stderr, stdout } from 'node:process';
 import { ForgeError } from '@forgex/shared';
 import { parseArgs, flagBool, flagsMissingValue, unknownFlags, type ParsedArgs } from './args.js';
-import { chatCommand } from './commands/chat.js';
-import { runCommand } from './commands/run.js';
-import { doctorCommand } from './commands/doctor.js';
-import { toolsCommand } from './commands/tools.js';
-import { sessionsCommand } from './commands/sessions.js';
-import { configCommand } from './commands/config.js';
-import { connectCommand } from './commands/connect.js';
-import { sandboxCommand } from './commands/sandbox.js';
-import { taskCommand } from './commands/task.js';
-import { workflowsCommand } from './commands/workflows.js';
-import { skillsCommand } from './commands/skills.js';
-import { authCommand } from './commands/auth.js';
-import { rpcCommand } from './commands/rpc.js';
 import { VERSION } from './version.js';
 
 async function main(argv: string[]): Promise<number> {
@@ -68,37 +55,64 @@ async function main(argv: string[]): Promise<number> {
   // 兼容把子命令写成开关的输入（如 `forgex --connect`）：
   // parseArgs 会把未知 `--xxx` 当作布尔 flag，此时 command 仍是默认的 chat。
   if (flagBool(args.flags, 'connect')) {
+    const { connectCommand } = await import('./commands/connect.js');
     return await connectCommand(args, { cwd });
   }
 
   switch (args.command) {
-    case 'chat':
+    case 'chat': {
+      const { chatCommand } = await import('./commands/chat.js');
       await chatCommand(args, { cwd });
       return 0;
-    case 'run':
+    }
+    case 'run': {
+      const { runCommand } = await import('./commands/run.js');
       return await runCommand(args, { cwd });
-    case 'doctor':
+    }
+    case 'doctor': {
+      const { doctorCommand } = await import('./commands/doctor.js');
       return await doctorCommand(args, { cwd });
-    case 'tools':
+    }
+    case 'tools': {
+      const { toolsCommand } = await import('./commands/tools.js');
       return toolsCommand();
-    case 'sessions':
+    }
+    case 'sessions': {
+      const { sessionsCommand } = await import('./commands/sessions.js');
       return await sessionsCommand(args, { cwd });
-    case 'config':
+    }
+    case 'config': {
+      const { configCommand } = await import('./commands/config.js');
       return configCommand(args, { cwd });
-    case 'connect':
+    }
+    case 'connect': {
+      const { connectCommand } = await import('./commands/connect.js');
       return await connectCommand(args, { cwd });
-    case 'auth':
+    }
+    case 'auth': {
+      const { authCommand } = await import('./commands/auth.js');
       return await authCommand(args, { cwd });
-    case 'rpc':
+    }
+    case 'rpc': {
+      const { rpcCommand } = await import('./commands/rpc.js');
       return await rpcCommand(args, { cwd });
-    case 'sandbox':
+    }
+    case 'sandbox': {
+      const { sandboxCommand } = await import('./commands/sandbox.js');
       return await sandboxCommand(args, { cwd });
-    case 'task':
+    }
+    case 'task': {
+      const { taskCommand } = await import('./commands/task.js');
       return await taskCommand(args, { cwd });
-    case 'workflows':
+    }
+    case 'workflows': {
+      const { workflowsCommand } = await import('./commands/workflows.js');
       return workflowsCommand(args);
-    case 'skills':
+    }
+    case 'skills': {
+      const { skillsCommand } = await import('./commands/skills.js');
       return skillsCommand(args, { cwd });
+    }
     default:
       stderr.write(`未知命令: ${args.command}\n\n`);
       printHelp();

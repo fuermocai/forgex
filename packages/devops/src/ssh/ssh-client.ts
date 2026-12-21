@@ -2,7 +2,7 @@ import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
-import ssh2, { type Client, type ConnectConfig, type SFTPWrapper } from 'ssh2';
+import type { Client, ConnectConfig, SFTPWrapper } from 'ssh2';
 import { ForgeError, type JsonValue } from '@forgex/shared';
 import type { GuardedSpec } from './ssh-guard.js';
 import { buildRemoteCommand } from './ssh-remote.js';
@@ -54,6 +54,9 @@ async function readPrivateKey(path: string, signal: AbortSignal): Promise<Buffer
 async function withClient<T>(signal: AbortSignal | undefined, start: (
   client: Client, resolve: (value: T) => void, reject: (error: Error) => void,
 ) => void): Promise<T> {
+  // ssh2 optionally loads the native cpu-features addon. Keep it out of CLI
+  // startup so commands such as --version do not initialize SSH dependencies.
+  const { default: ssh2 } = await import('ssh2');
   const client = new ssh2.Client();
   let abort: (() => void) | undefined;
   try {
