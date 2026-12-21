@@ -31,6 +31,8 @@ forgex --version
 forgex connect
 ```
 
+安装时会通过 `optionalDependencies` 自动安装与当前平台匹配的 Rust 执行器子包（`forgex-executor-<platform>-<arch>`，支持 Linux x64/arm64、macOS x64/arm64、Windows x64）；不支持的平台或安装失败时，可使用 `FORGEX_EXECUTOR` 指定手动编译的执行器。OS 沙箱仍依赖系统级隔离能力（Linux 需要 bubblewrap，Windows 使用 SRT），缺失时按 fail-closed 拒绝执行。
+
 `forgex connect` 会引导配置模型端点和凭据。API Key 可通过环境变量提供，避免把密钥写入项目文件。
 
 本机开源使用也可运行 `forgex auth login`，在浏览器中登录 ChatGPT 并授权计划用量；访问令牌保存在用户目录的 ForgeX 凭据文件中，不会写入项目配置。登录成功后，ChatGPT 计划模型会加入模型目录并设为默认模型。该授权受 OpenAI 当前支持的国家/地区与账号资格限制；ForgeX 不绕过这些限制。

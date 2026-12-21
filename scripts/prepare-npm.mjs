@@ -10,36 +10,24 @@ import { cp, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
+import {
+  EXECUTOR_PLATFORMS,
+  executorPackageName,
+  resolveExecutorBinaryForPackaging,
+  stageExecutorPackage,
+} from './executor-platforms.mjs';
+import { packageMetadata, readReleaseVersion } from './npm-release.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const outDir = join(root, 'dist-npm');
 const cliRequire = createRequire(join(root, 'apps/cli/package.json'));
-const versionSource = await readFile(join(root, 'apps/cli/src/version.ts'), 'utf8');
-const version = /VERSION\s*=\s*['"]([^'"]+)['"]/.exec(versionSource)?.[1];
+const version = await readReleaseVersion(root);
 
-if (!version) {
-  throw new Error('无法从 apps/cli/src/version.ts 读取 VERSION');
-}
 if (!existsSync(join(outDir, 'main.js')) || !existsSync(join(outDir, 'sdk.js')) || !existsSync(join(outDir, 'sdk.d.ts'))) {
   throw new Error('dist-npm/main.js、sdk.js 或 sdk.d.ts 不存在，请先运行 tsup --config tsup.npm.config.ts');
 }
 
-// 版本号必须三处一致：version.ts、根 package.json、apps/cli/package.json。
-// 不一致时直接失败，防止发出与仓库版本不符的包。
-const cliPkg = JSON.parse(await readFile(join(root, 'apps/cli/package.json'), 'utf8'));
-const rootPkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
-const mismatches = [
-  ['apps/cli/package.json', cliPkg.version],
-  ['package.json（根）', rootPkg.version],
-].filter(([, v]) => v !== version);
-if (mismatches.length > 0) {
-  throw new Error(
-    `版本号不一致：version.ts=${version}，${mismatches.map(([f, v]) => `${f}=${v}`).join('，')}。发布前三处必须同步。`,
-  );
-}
-
 const packageName = process.env.FORGEX_NPM_PACKAGE ?? 'forgex-agent';
-const repositoryUrl = 'https://github.com/fuermocai/forgex';
 
 const manifest = {
   name: packageName,
@@ -81,19 +69,16 @@ const manifest = {
     yaml: '2.9.1',
     zod: '4.6.7',
   },
+  // 按 os/cpu 自动选择平台子包；子包由 pnpm prepare:npm:executor 生成并单独发布。
+  optionalDependencies: Object.fromEntries(
+    EXECUTOR_PLATFORMS.map(({ platform, arch }) => [executorPackageName(platform, arch), version]),
+  ),
   publishConfig: {
     access: 'public',
     // 发布必须指向官方 registry：npmmirror 等镜像只读，不接受 publish。
     registry: 'https://registry.npmjs.org/',
   },
-  repository: {
-    type: 'git',
-    url: `git+${repositoryUrl}.git`,
-  },
-  homepage: `${repositoryUrl}#readme`,
-  bugs: {
-    url: `${repositoryUrl}/issues`,
-  },
+  ...packageMetadata(),
   keywords: [
     'forgex',
     'agent',
@@ -131,5 +116,11 @@ if (existsSync(join(root, 'LICENSE'))) {
   await copyFile(join(root, 'LICENSE'), join(outDir, 'LICENSE'));
 }
 
+const platform = process.env.FORGEX_EXECUTOR_PLATFORM ?? process.platform;
+const arch = process.env.FORGEX_EXECUTOR_ARCH ?? process.arch;
+const binaryPath = resolveExecutorBinaryForPackaging(root, { platform, arch });
+const stagedExecutor = await stageExecutorPackage({ root, version, platform, arch, binaryPath });
+
 console.log(`npm 发布目录已生成: ${outDir}`);
 console.log(`包名: ${packageName}@${version}`);
+console.log(`平台执行器子包已生成: ${stagedExecutor.outDir}（${stagedExecutor.packageName}@${version}）`);

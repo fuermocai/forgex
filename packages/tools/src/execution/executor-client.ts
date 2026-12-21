@@ -12,12 +12,14 @@
  */
 import { spawn } from 'node:child_process';
 import { existsSync, realpathSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ForgeError } from '@forgex/shared';
 
 const MODULE_DIRECTORY = dirname(fileURLToPath(import.meta.url));
+const requireFromModule = createRequire(import.meta.url);
 
 export interface ExecutorSpec {
   program: string;
@@ -48,8 +50,33 @@ export interface ExecutorResult {
 const MAX_PROTOCOL_BYTES = 1024 * 1024;
 
 /**
+ * 平台独立执行器子包名，必须与 scripts/executor-platforms.mjs 保持一致。
+ */
+export function executorPlatformPackageName(
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+): string {
+  return `forgex-executor-${platform}-${arch}`;
+}
+
+interface PlatformPackageCandidate {
+  path: string;
+  windowsTrustRoots: readonly string[];
+}
+
+function platformPackageExecutorCandidates(name: string): PlatformPackageCandidate[] {
+  try {
+    const packageRoot = dirname(requireFromModule.resolve(`${executorPlatformPackageName()}/package.json`));
+    return [{ path: join(packageRoot, 'bin', name), windowsTrustRoots: [packageRoot] }];
+  } catch {
+    return [];
+  }
+}
+
+/**
  * 查找可用的 Rust 执行器。
- * 优先显式配置，其次 ForgeX 安装目录、用户/系统安装目录，最后是 ForgeX 源码树内的 Cargo 产物。
+ * 优先显式配置，其次 npm 可选依赖安装的平台子包，再其次 ForgeX 安装目录、
+ * 用户/系统安装目录，最后是 ForgeX 源码树内的 Cargo 产物。
  * 不从当前项目的 `.forgex/bin` 加载可执行文件。
  */
 export function resolveExecutorBinary(workspaceRoot: string, env: NodeJS.ProcessEnv = process.env): string | null {
@@ -57,6 +84,10 @@ export function resolveExecutorBinary(workspaceRoot: string, env: NodeJS.Process
   if (explicit) return existsSync(explicit) ? explicit : null;
 
   const name = process.platform === 'win32' ? 'forgex-executor.exe' : 'forgex-executor';
+  for (const candidate of platformPackageExecutorCandidates(name)) {
+    if (isTrustedExecutorFile(candidate.path, candidate.windowsTrustRoots)) return candidate.path;
+  }
+
   const home = env.HOME || env.USERPROFILE || homedir();
   const candidates = [
     join(MODULE_DIRECTORY, 'bin', name),
@@ -121,11 +152,11 @@ function isWindowsDevelopmentCargoArtifact(candidate: string, workspaceRoot: str
   }
 }
 
-function isTrustedExecutorFile(candidate: string): boolean {
+function isTrustedExecutorFile(candidate: string, extraWindowsTrustRoots: readonly string[] = []): boolean {
   try {
     const realPath = realpathSync(candidate);
     const file = statSync(realPath);
-    if (!file.isFile() || !isTrustedExecutorDirectory(dirname(realPath))) return false;
+    if (!file.isFile() || !isTrustedExecutorDirectory(dirname(realPath), extraWindowsTrustRoots)) return false;
 
     if (process.platform === 'win32') return true;
     const currentUserId = typeof process.getuid === 'function' ? process.getuid() : null;
@@ -136,12 +167,12 @@ function isTrustedExecutorFile(candidate: string): boolean {
   }
 }
 
-function isTrustedExecutorDirectory(directory: string): boolean {
+function isTrustedExecutorDirectory(directory: string, extraWindowsTrustRoots: readonly string[] = []): boolean {
   try {
     const realPath = realpathSync(directory);
     const info = statSync(realPath);
     if (!info.isDirectory()) return false;
-    if (process.platform === 'win32') return isTrustedWindowsInstallPath(realPath);
+    if (process.platform === 'win32') return isTrustedWindowsInstallPath(realPath, extraWindowsTrustRoots);
 
     const currentUserId = typeof process.getuid === 'function' ? process.getuid() : null;
     const ownedByTrustedUser = info.uid === 0 || (currentUserId !== null && info.uid === currentUserId);
@@ -151,7 +182,7 @@ function isTrustedExecutorDirectory(directory: string): boolean {
   }
 }
 
-function isTrustedWindowsInstallPath(path: string): boolean {
+function isTrustedWindowsInstallPath(path: string, extraTrustRoots: readonly string[] = []): boolean {
   const normalizedPath = resolve(path).toLowerCase();
   const trustedRoots = [
     MODULE_DIRECTORY,
@@ -159,6 +190,7 @@ function isTrustedWindowsInstallPath(path: string): boolean {
     process.env.ProgramFiles,
     process.env['ProgramFiles(x86)'],
     process.env.ProgramData,
+    ...extraTrustRoots,
   ].filter((root): root is string => Boolean(root)).map((root) => resolve(root).toLowerCase());
 
   return trustedRoots.some((root) => normalizedPath === root || normalizedPath.startsWith(`${root}${sep}`));

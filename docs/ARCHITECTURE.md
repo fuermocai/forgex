@@ -13,7 +13,7 @@
 | 各工具自行判断权限 | 规则重复、易绕过、无法统一审计 | 所有模型工具调用必须经统一 Dispatcher；工具内的 `CommandGuard.validateStructure` 只是纵深防御 |
 | 工具输出"统一结构"但无大小上限 | 大日志会撑爆上下文与内存 | 工具级 `maxOutputBytes` + Dispatcher 二次限流；超限时 `data` 替换为截断预览并标记 `truncated` |
 | 审计、会话、任务分别落盘 | 多套写入可能不一致，故障时难以关联 | 共享 JSONL 事件流保存会话、审计、指标与任务；事件 ID 和父节点支持追溯与分支 |
-| 一开始就上 Rust Sandbox | 跨语言协议、构建链、离线分发成本高，收益在 MVP 阶段有限 | Rust 只承担"进程执行"这一明确系统职责；Node 执行器保留为默认兜底；通过 `FORGEX_EXECUTOR` / `.forgex/bin` 启用 |
+| 一开始就上 Rust Sandbox | 跨语言协议、构建链、离线分发成本高，收益在 MVP 阶段有限 | Rust 只承担"进程执行"这一明确系统职责；Node 执行器保留为默认兜底；npm 安装通过平台子包 `forgex-executor-<platform>-<arch>` 自动获取，也可用 `FORGEX_EXECUTOR` 指定 |
 | TUI 直接调用 Agent 内部方法 | UI 与 Runtime 强耦合，难以测试 | Agent 只暴露 `run()` 与 `EventBus`；审批通过 `ApprovalBridge` 解耦，TUI/纯文本复用同一 Runtime |
 | 依赖第三方 zod→JSON Schema 转换 | 增加供应链面，离线安装负担 | 自实现 `zodToJsonSchema` 子集（object/string/number/enum/array/union/record 等），只覆盖工具参数所需语法 |
 | 只在配置里写 API Key | 密钥易被提交到仓库 | 支持 `apiKeyEnv` 间接引用环境变量；日志/审计统一脱敏，Key 只存在于 Provider 请求头 |

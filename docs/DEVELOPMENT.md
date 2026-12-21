@@ -32,7 +32,7 @@ pnpm desktop:build            # typecheck + electron-vite build
 pnpm desktop:package:win      # electron-builder --win nsis
 ```
 
-发布相关：`pnpm build:npm`、`pnpm pack:npm:dry`（dry-run 打包）、`pnpm smoke:npm`（安装冒烟）。
+发布相关：`pnpm build:npm`（构建主包并生成当前平台执行器子包 `dist-npm-executor/<platform>-<arch>/`）、`pnpm prepare:npm:executor`（仅生成执行器子包）、`pnpm pack:npm` / `pnpm pack:npm:dry`（打包主包与已生成的平台子包）、`pnpm publish:npm`（先发布平台子包再发布主包）、`pnpm smoke:npm`（安装冒烟，含执行器子包验证）。`build:npm` 需要先有 `target/release/forgex-executor(.exe)`，可先运行 `pnpm cargo:build` 或设置 `FORGEX_EXECUTOR_BIN`。
 
 单独运行某个包的测试：`pnpm vitest run packages/core/test`。
 
@@ -235,8 +235,9 @@ cargo build --release --manifest-path crates/executor/Cargo.toml
 
 启用方式（任选其一）：
 
+- 通过 npm 安装时自动获取的当前平台子包 `forgex-executor-<platform>-<arch>`（位于 `node_modules/forgex-executor-<platform>-<arch>/bin/`）；
 - 设置 `FORGEX_EXECUTOR=<绝对路径>`；
-- 将二进制放到 `<workspace>/.forgex/bin/forgex-executor(.exe)`。
+- 安装到 ForgeX 安装目录、`~/.forgex/bin`、用户/系统 bin 目录，或源码树内 cargo 构建产物。
 
 协议：
 

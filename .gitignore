@@ -2,6 +2,7 @@ node_modules/
 .pnpm-store/
 dist/
 dist-npm/
+dist-npm-executor/
 apps/desktop/out/
 apps/desktop/release/
 coverage/

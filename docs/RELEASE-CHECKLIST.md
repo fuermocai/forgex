@@ -16,15 +16,20 @@ A successful build alone is not a stable release. The package and task-eval work
 
 After the PR is merged and the exact main commit passes all gates, create a matching `v<version>` tag. The package workflow runs build/tests, install smoke, sandbox checks, desktop installer and task evaluation for the tag. Only if all succeed does it create a **draft** GitHub Release with the Windows installer, npm tarball and SHA256SUMS.txt. Existing releases are never silently overwritten.
 
-The Rust executor CI currently verifies source build; the npm tarball does not bundle a verified multi-platform executor. Optional OS sandbox availability must be checked with `forgex doctor` / `forgex sandbox`. If advertising a platform-specific executor binary, build/test and checksum it before attaching it.
+The Rust executor CI builds and tests a native binary for each supported platform and the package workflow attaches the platform tarballs (`forgex-executor-<platform>-<arch>-<version>.tgz`) to the draft release. The main `forgex-agent` npm package declares them as `optionalDependencies`, so npm installs only the matching platform. Optional OS sandbox availability must still be checked with `forgex doctor` / `forgex sandbox`; the executor provides resource limits, not OS isolation.
 
 ## Explicit publication
 
-Review the draft, confirm checksums and verify the npm tarball locally. The maintainer may then publish the **same verified tarball**, not a fresh unverified rebuild:
+Review the draft, confirm checksums and verify the npm tarballs locally. Publish the **same verified tarballs**, not a fresh unverified rebuild, **platform executor packages first and the main package last** (the main package's `optionalDependencies` point at those exact versions):
 
 ```sh
+for id in linux-x64 linux-arm64 darwin-x64 darwin-arm64 win32-x64; do
+  npm publish "./forgex-executor-$id-<version>.tgz" --access public --registry=https://registry.npmjs.org/
+done
 npm publish ./forgex-agent-<version>.tgz --access public --tag next --registry=https://registry.npmjs.org/
 ```
+
+If all platform subpackages are staged under `dist-npm-executor/`, `pnpm publish:npm` performs the same ordering (`--allow-missing-platforms` permits a partial platform release, `--executor-only` publishes only the executor packages).
 
 Use `next` for beta/RC; move `latest` only after verification (or publish with `--tag latest` for an explicitly approved stable release). Configure npm trusted publishing/2FA before automating public publication. Do not put tokens in the repository.
 

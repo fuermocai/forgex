@@ -102,7 +102,16 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - name: 构建 npm 发布目录（含三处版本一致性校验）
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/executor
+
+      - name: 构建 Rust 执行器（供平台子包打包）
+        run: pnpm cargo:build
+
+      - name: 构建 npm 发布目录（含三处版本一致性校验与当前平台执行器子包）
         run: pnpm build:npm
 
       - name: tarball 清单检查 + 隔离安装 + CLI 冒烟
@@ -135,6 +144,67 @@ jobs:
 
       - name: cargo test
         run: cargo test --manifest-path crates/executor/Cargo.toml
+
+  executor-npm-packages:
+    name: executor npm package (${{ matrix.platform }}-${{ matrix.arch }})
+    needs: release-version-check
+    # 各平台原生编译 Rust 执行器并打包为 forgex-executor-<platform>-<arch> 子包，
+    # 发布时需先发布这些子包，再发布 forgex-agent 主包。
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            platform: linux
+            arch: x64
+          - runner: ubuntu-24.04-arm
+            platform: linux
+            arch: arm64
+          - runner: macos-15-intel
+            platform: darwin
+            arch: x64
+          - runner: macos-14
+            platform: darwin
+            arch: arm64
+          - runner: windows-latest
+            platform: win32
+            arch: x64
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/executor
+
+      - name: cargo test
+        run: cargo test --manifest-path crates/executor/Cargo.toml
+
+      - name: cargo build
+        run: cargo build --release --manifest-path crates/executor/Cargo.toml
+
+      - name: 生成并打包平台执行器子包
+        shell: bash
+        env:
+          FORGEX_EXECUTOR_PLATFORM: ${{ matrix.platform }}
+          FORGEX_EXECUTOR_ARCH: ${{ matrix.arch }}
+        run: |
+          node scripts/prepare-npm-executor.mjs
+          id="${{ matrix.platform }}-${{ matrix.arch }}"
+          npm pack "dist-npm-executor/$id" --pack-destination "dist-npm-executor/$id"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: executor-npm-${{ matrix.platform }}-${{ matrix.arch }}
+          path: dist-npm-executor/${{ matrix.platform }}-${{ matrix.arch }}/*.tgz
+          if-no-files-found: error
+          retention-days: 14
 
   os-sandbox-integration:
     name: os sandbox integration (linux + bwrap + rust executor)
@@ -227,7 +297,7 @@ jobs:
   draft-release:
     name: prepare verified draft release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [release-version-check, build-test, pack-install-smoke, rust-executor, os-sandbox-integration, desktop-windows, task-release-eval]
+    needs: [release-version-check, build-test, pack-install-smoke, rust-executor, executor-npm-packages, os-sandbox-integration, desktop-windows, task-release-eval]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -241,6 +311,11 @@ jobs:
         with:
           name: tarball-ubuntu-latest
           path: release-artifacts
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: executor-npm-*
+          path: release-artifacts
+          merge-multiple: true
       - name: Validate artifact names and create checksums
         shell: bash
         run: |
@@ -249,7 +324,10 @@ jobs:
           cd release-artifacts
           test -f "ForgeX-$version-win-x64.exe"
           test -f "forgex-agent-$version.tgz"
-          sha256sum "ForgeX-$version-win-x64.exe" "forgex-agent-$version.tgz" > SHA256SUMS.txt
+          for id in linux-x64 linux-arm64 darwin-x64 darwin-arm64 win32-x64; do
+            test -f "forgex-executor-$id-$version.tgz"
+          done
+          sha256sum "ForgeX-$version-win-x64.exe" "forgex-agent-$version.tgz" forgex-executor-*-"$version".tgz > SHA256SUMS.txt
       - name: Create draft only (no npm publication)
         env:
           GH_TOKEN: ${{ github.token }}

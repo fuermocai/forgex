@@ -89,7 +89,7 @@ function detectRustExecutor(workspaceRoot: string): SandboxCapability {
       category: 'resource_limits',
       available: false,
       verified: false,
-      reason: '未找到 Rust 执行器（请设置 FORGEX_EXECUTOR，或安装到 ForgeX/用户/系统目录）',
+      reason: '未找到 Rust 执行器（请重新安装 forgex-agent 以获取平台执行器包，或设置 FORGEX_EXECUTOR）',
     };
   } catch (err) {
     return {

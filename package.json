@@ -13,9 +13,10 @@
   "scripts": {
     "build": "tsc -b tsconfig.build.json",
     "build:npm": "pnpm build && tsup --config tsup.npm.config.ts && node scripts/prepare-npm.mjs",
-    "pack:npm": "pnpm build:npm && npm pack ./dist-npm",
-    "pack:npm:dry": "pnpm build:npm && npm pack ./dist-npm --dry-run",
-    "publish:npm": "pnpm build:npm && npm publish ./dist-npm --access public",
+    "prepare:npm:executor": "node scripts/prepare-npm-executor.mjs",
+    "pack:npm": "pnpm build:npm && node scripts/pack-npm.mjs",
+    "pack:npm:dry": "pnpm build:npm && node scripts/pack-npm.mjs --dry-run",
+    "publish:npm": "pnpm build:npm && node scripts/publish-npm.mjs",
     "desktop:dev": "pnpm --filter forgex-desktop dev",
     "desktop:build": "pnpm --filter forgex-desktop build",
     "desktop:package:win": "pnpm --filter forgex-desktop package:win",

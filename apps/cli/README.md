@@ -31,6 +31,8 @@ npm install -g forgex-agent
 forgex --version
 ```
 
+npm 会通过 `optionalDependencies` 自动安装当前平台的 Rust 执行器子包（`forgex-executor-<platform>-<arch>`）。如果安装环境不支持对应平台，可手动编译执行器并通过 `FORGEX_EXECUTOR` 指定路径。
+
 ## 快速开始
 
 ```bash
