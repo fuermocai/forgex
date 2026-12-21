@@ -1,6 +1,6 @@
 # ForgeX 架构设计与阶段验收
 
-本文记录架构决策、对原始需求的评审结论、模块依赖、最小可运行闭环、工具清单与阶段验收方式。当前仓库版本为 **1.0.3**（根 `package.json`、`apps/cli/package.json`、`apps/desktop/package.json`、各 `packages/*/package.json` 与 `apps/cli/src/version.ts` 保持一致）。第 1 节的评审结论与第 7 节的设计取舍自 v0.1.0 起未变；模块清单、闭环、会话扩展和工具清单按当前仓库同步，第 5 节保留原始落地顺序作为历史记录。
+本文记录架构决策、对原始需求的评审结论、模块依赖、最小可运行闭环、工具清单与阶段验收方式。当前仓库版本为 **1.0.4**（根 `package.json`、`apps/cli/package.json`、`apps/desktop/package.json`、各 `packages/*/package.json` 与 `apps/cli/src/version.ts` 保持一致）。第 1 节的评审结论与第 7 节的设计取舍自 v0.1.0 起未变；模块清单、闭环、会话扩展和工具清单按当前仓库同步，第 5 节保留原始落地顺序作为历史记录。
 
 ## 1. 架构评审：原方案的问题与调整
 

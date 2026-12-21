@@ -12,12 +12,12 @@ ForgeX 桌面端基于 Electron，把同一套运行时包装成原生窗口体�
 
 上面的下载卡片在**页面访问时**从 GitHub Releases 实时读取：自动选择非草稿 Release 中最新的一条，取其中的 `win-x64.exe` 安装包，并展示版本、大小、下载次数与发布日期。发布新 Release 后官网无需重新部署。
 
-下载卡片以 GitHub Releases 中实际发布的安装包为准。仓库准备中的 CLI 与桌面包版本为 **1.0.3**；GitHub 上最新的稳定桌面 Release 目前是 **v1.0.0**。CLI npm 包和桌面安装包分别发布，仓库版本不代表安装包已经公开。
+下载卡片以 GitHub Releases 中实际发布的安装包为准。仓库准备中的 CLI 与桌面包版本为 **1.0.4**；GitHub 上最新的稳定桌面 Release 目前是 **v1.0.0**。CLI npm 包和桌面安装包分别发布，仓库版本不代表安装包已经公开。
 
 版本门禁说明：
 
 - GitHub 的 `/releases/latest` 接口返回最新稳定版；站点使用 Releases 列表接口，以便在稳定版之后也能展示预发行版。
-- 新的 `v*` tag 会触发 `package` 工作流中的版本门禁：根 `package.json`、`apps/desktop/package.json` 与 tag 必须匹配（例如 `1.0.3` ↔ `v1.0.3`）。所有门禁通过后，工作流会生成包含 Windows 安装包和校验和的 GitHub Draft Release；维护者还需发布草稿。仓库版本领先于当前稳定桌面 Release 时，不代表该版本的安装包已经公开发布。
+- 新的 `v*` tag 会触发 `package` 工作流中的版本门禁：根 `package.json`、`apps/desktop/package.json` 与 tag 必须匹配（例如 `1.0.4` ↔ `v1.0.4`）。所有门禁通过后，工作流会生成包含 Windows 安装包和校验和的 GitHub Draft Release；维护者还需发布草稿。仓库版本领先于当前稳定桌面 Release 时，不代表该版本的安装包已经公开发布。
 - 卡片加载失败（通常是 GitHub API 匿名限流，60 次/小时/IP）时会退回 [Releases 页面](https://github.com/fuermocai/forgex/releases) 链接，下载入口不会消失。
 
 ## 与 CLI 的关系

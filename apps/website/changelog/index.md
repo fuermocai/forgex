@@ -1,8 +1,14 @@
 # 版本与更新日志
 
-当前仓库准备版本为 **1.0.3**（npm 发布状态以 npm registry 为准）。GitHub 最新稳定桌面 Release 目前为 **v1.0.0**；CLI npm 版本与桌面安装包发布版本独立推进。
+当前仓库准备版本为 **1.0.4**（npm 发布状态以 npm registry 为准）。GitHub 最新稳定桌面 Release 目前为 **v1.0.0**；CLI npm 版本与桌面安装包发布版本独立推进。
 
 完整发布记录、安装包与变更明细见 [GitHub Releases](https://github.com/fuermocai/forgex/releases)。
+
+## ForgeX 1.0.4
+
+- npm 发布改为通过 `optionalDependencies` 分发平台独立的 Rust 执行器子包（`forgex-executor-linux-x64` / `linux-arm64` / `darwin-x64` / `darwin-arm64` / `win32-x64`），安装 `forgex-agent` 时自动获取当前平台执行器。
+- CLI 延迟加载子命令与 `ssh2`，减少启动阶段依赖初始化。
+- 限制：不支持的平台或执行器子包安装失败时，OS 沙箱相关操作继续按 fail-closed 拒绝执行，可手动编译并通过 `FORGEX_EXECUTOR` 指定。
 
 ## ForgeX 1.0.3
 
@@ -30,7 +36,7 @@
 升级命令：
 
 ```bash
-npm install -g forgex-agent@1.0.3
+npm install -g forgex-agent@1.0.4
 forgex doctor
 forgex sandbox
 ```
