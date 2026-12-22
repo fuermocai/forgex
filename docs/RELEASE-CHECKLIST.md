@@ -16,7 +16,7 @@ A successful build alone is not a stable release. The package and task-eval work
 
 After the PR is merged and the exact main commit passes all gates, create a matching `v<version>` tag. The package workflow runs build/tests, install smoke, sandbox checks, desktop installer and task evaluation for the tag. Only if all succeed does it create a **draft** GitHub Release with the Windows installer, npm tarball and SHA256SUMS.txt. Existing releases are never silently overwritten.
 
-The Rust executor CI builds and tests a native binary for each supported platform and the package workflow attaches the platform tarballs (`forgex-executor-<platform>-<arch>-<version>.tgz`) to the draft release. The main `forgex-agent` npm package declares them as `optionalDependencies`, so npm installs only the matching platform. Optional OS sandbox availability must still be checked with `forgex doctor` / `forgex sandbox`; the executor provides resource limits, not OS isolation.
+The Rust executor CI builds and tests a native binary for each supported platform and the package workflow attaches the platform tarballs (`forgex-executor-<platform>-<arch>-<version>.tgz`) to the draft release. The main `forgex-agent` npm package declares only executor packages that were staged with the same version as `optionalDependencies`; npm installs only the matching platform. In a partial release, unstaged Linux/macOS packages are not requested, and ForgeX 1.0.5+ uses its bounded Node runner to start the real Bubblewrap/Seatbelt backend when no Rust executor is found. The backend must still pass its real probe; the executor provides resource limits, not OS isolation.
 
 ## Explicit publication
 
@@ -29,7 +29,7 @@ done
 npm publish ./forgex-agent-<version>.tgz --access public --tag next --registry=https://registry.npmjs.org/
 ```
 
-If all platform subpackages are staged under `dist-npm-executor/`, `pnpm publish:npm` performs the same ordering (`--allow-missing-platforms` permits a partial platform release, `--executor-only` publishes only the executor packages).
+If all platform subpackages are staged under `dist-npm-executor/`, `pnpm publish:npm` performs the same ordering. For a partial platform release, use `pnpm publish:npm -- --allow-missing-platforms`; it publishes only matching staged executor packages and then the main package. `--executor-only` publishes only the executor packages.
 
 Use `next` for beta/RC; move `latest` only after verification (or publish with `--tag latest` for an explicitly approved stable release). Configure npm trusted publishing/2FA before automating public publication. Do not put tokens in the repository.
 

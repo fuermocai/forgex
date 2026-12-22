@@ -41,7 +41,7 @@ pnpm desktop:package:win  # 打包 Windows 安装包
 | --- | --- |
 | Windows x64 | 当前唯一提供的桌面安装包目标，也是主要开发与验证平台；安装包为预览版。 |
 | macOS | 源码构建可用；尚未完成桌面安装包发布验证。运行时沙箱使用 Seatbelt，并以本机探测结果为准。 |
-| Linux | 源码构建可用；尚未完成桌面安装包发布验证。CLI 的 Linux Bubblewrap 隔离有真实 CI 集成验证，但不代表 Electron 安装包已验证。 |
+| Linux | 源码构建可用；尚未完成桌面安装包发布验证。CLI 的 Linux Bubblewrap 隔离有真实 CI 集成验证，1.0.5 也验证了无 Rust 执行器时由 Node runner 启动 bwrap；这些结果不代表 Electron 安装包已验证。 |
 
 Windows 下的进程隔离依赖平台沙箱后端：原生 SRT 仍处于 Alpha；WSL 2 + Bubblewrap 可隔离 Linux 命令，不能隔离 Windows 原生程序。`forgex sandbox` 可以查看本机实际能力。
 

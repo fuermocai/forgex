@@ -31,7 +31,7 @@ npm install -g forgex-agent
 forgex --version
 ```
 
-npm 会通过 `optionalDependencies` 自动安装当前平台的 Rust 执行器子包（`forgex-executor-<platform>-<arch>`）。Linux/macOS 缺少对应 Rust 包时，OS 沙箱会用 Node runner 启动真实的 bubblewrap / Seatbelt 后端；后端探针失败仍会拒绝执行，不会回退到裸进程。Windows SRT 仍要求 Rust 执行器。其他情况也可手动编译执行器并通过 `FORGEX_EXECUTOR` 指定路径。
+npm 会通过 `optionalDependencies` 自动安装本次构建中实际生成的 Rust 执行器子包（`forgex-executor-<platform>-<arch>`）。Linux/macOS 找到 Rust 执行器时优先使用 Rust；没有时由受限 Node runner 启动真实的 bubblewrap / Seatbelt 后端。后端探针失败仍会拒绝执行，不会回退到裸进程。Windows SRT 仍要求 Rust 执行器。其他情况也可手动编译执行器并通过 `FORGEX_EXECUTOR` 指定路径。
 
 ## 快速开始
 
@@ -239,10 +239,20 @@ Advisor 默认关闭。启用后可按轮检查计划、工具调用、工具结
 - 写文件、执行命令默认需要人工审批。
 - 审计日志写入 `~/.forgex/audit.jsonl`，敏感字段会脱敏。
 - 会话、审计、指标与任务状态默认保存在当前工作区的 `.forgex/events.jsonl`。
-- 临时目录 / Git worktree 只隔离文件视图；Rust 执行器只提供超时、输出限额与进程树清理——
-  都**不是** OS 沙箱。OS 级隔离（bubblewrap）目前仅 Linux 可用，需通过启动探针验证；
-  其它平台或验证失败时，不可信代码执行（`trustLevel: untrusted`）一律拒绝，不降级、不静默裸跑。
+- 临时目录 / Git worktree 只隔离文件视图；Rust 执行器或受限 Node runner 只提供超时、输出限额与进程树清理——
+  都**不是** OS 沙箱。OS 级隔离由 Linux bubblewrap、macOS Seatbelt 或 Windows SRT / WSL 2 bubblewrap 提供，需满足对应后端的可用性检查；
+  平台不支持或后端不可用时，不可信代码执行（`trustLevel: untrusted`）一律拒绝，不降级、不静默裸跑。
 - 命令白名单不是内核级沙箱；不要在不可信目录中随意授予执行权限。
+
+### 验证 Linux/macOS Node 回退
+
+ForgeX 1.0.5 及之后版本可用以下命令对单次调用禁用 Rust 执行器发现，无需删除系统中已有的执行器：
+
+```bash
+FORGEX_EXECUTOR=/tmp/forgex-no-executor "$(npm prefix -g)/bin/forgex" sandbox --json
+```
+
+先确认该安装路径运行的是 1.0.5 或更新版本。Linux 预期报告 `rustExecutor.available=false`、`osSandbox.available=true`、`osSandbox.mechanism="bubblewrap"`，并且 `osSandbox.details.execution_runner="node-sandbox-runner"`；macOS 的机制应为 `seatbelt`。此命令会实际运行沙箱探针。`FORGEX_EXECUTOR` 只对该命令生效；若后端缺失或探针失败，`osSandbox.available` 会是 `false`。
 
 ## 本地编码计划的收敛与预算
 

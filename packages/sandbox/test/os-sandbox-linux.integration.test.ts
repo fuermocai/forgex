@@ -7,8 +7,8 @@
  * 跳过条件（任一不满足即 skip，并在理由里说明）：
  *   - 平台不是 Linux；
  *   - 没有可执行的 bwrap；
- *   - 没有 Rust 执行器（forgex-executor）——我们不允许用 Node spawn 兜底，
- *     否则会丢掉超时/输出截断/进程树清理语义。
+ *   - 没有 Rust 执行器（forgex-executor）——此套件专门验证 Rust executor 路径；
+ *     不存在 Rust 执行器时的 Node runner 路径不属于本套件的验证目标。
  *
  * 本地验证方式：
  *   cargo build --release --manifest-path crates/executor/Cargo.toml

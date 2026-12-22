@@ -129,7 +129,7 @@ Rust 执行器（`crates/executor`）额外保证：`env_clear()`、独立进程
 | 层次 | 实现 | 提供的保证 | 能跑 untrusted 吗 |
 | --- | --- | --- | --- |
 | 工作区隔离 | `TempDirProvider` / `GitWorktreeProvider` | 只隔离文件视图（新目录 / 独立 worktree）。仍以当前用户权限、正常网络、正常进程表运行 | **不能** |
-| 资源限制 | `ResourceLimiter` + Rust executor | 进程超时、输出限额、`env_clear()`、进程树清理。不降权、无命名空间 | **不能** |
+| 资源限制 | `ResourceLimiter` + Rust executor 或 Node process runner | 进程超时、输出限额、进程树清理；Rust executor 另使用 `env_clear()`。不降权、无命名空间 | **不能** |
 | OS 级隔离 | Linux bubblewrap；macOS Seatbelt；Windows SRT（默认）或 WSL 2 + bubblewrap | Linux 使用 mount / pid / net / ipc / uts / user 命名空间；macOS 由 Seatbelt 限制文件写入与网络；Windows 上 SRT 限制可写范围与网络，WSL 2 后端在 Linux 环境隔离 Linux 命令。默认断网；工作区可写、配置的敏感路径只读 | **能**（且是唯一途径），但 Windows SRT 目前只覆盖 `run_command` 且为 Alpha |
 
 `forgex sandbox` 与 `forgex doctor` 会按这三层输出，并直接给出「不可信执行：允许 / 拒绝」。
@@ -183,7 +183,17 @@ Windows 首次配置可在 WSL 2 的 Ubuntu 发行版中运行 `sudo apt update 
 - **生命周期**：Rust executor 与 POSIX Node runner 都执行超时、输出截断和进程组清理；Linux / WSL 另用 `--die-with-parent` 与 pid namespace 回收沙箱内进程。
 - **fail closed**：后端缺失、探针失败、沙箱初始化错误或执行器启动错误 —— 全部抛 `SANDBOX_UNAVAILABLE` / `SANDBOX_CREATE_FAILED`，**不降级**到临时目录、worktree 或普通进程。
 
-### 实测记录（Ubuntu 24.04 + bwrap 0.9.0）
+### Node 回退探针记录（ForgeX 1.0.5 + Ubuntu）
+
+在保留系统 `/usr/local/bin/forgex-executor` 的主机上，通过给单条命令设置不存在的 `FORGEX_EXECUTOR` 路径，强制验证 Node 回退；不会删除或改动系统执行器：
+
+```bash
+FORGEX_EXECUTOR=/tmp/forgex-no-executor "$(npm prefix -g)/bin/forgex" sandbox --json
+```
+
+实测报告为 `rustExecutor.available=false`，`osSandbox.available=true`、`verified=true`，`mechanism=bubblewrap`；`details.execution_runner=node-sandbox-runner`，实际调用 `/usr/bin/bwrap` 运行 `/bin/true` 探针，网络隔离为 disabled，探针耗时 6ms。该结果同时确认了 Node runner 的选择和真实 bwrap 探针通过。未设置 `FORGEX_EXECUTOR` 时，系统中可发现的可信 Rust 执行器仍优先使用。
+
+### OS 沙箱集成记录（Ubuntu 24.04 + bwrap 0.9.0）
 
 在真实 Linux 主机上跑生产代码路径（`status()` 探针 → `buildBubblewrapPlan()` → runner → 溯源校验），只用 Node `spawn` 替掉 Rust 执行器，观测到的实际效果：
 
