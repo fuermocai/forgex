@@ -1,8 +1,14 @@
 # 版本与更新日志
 
-当前仓库准备版本为 **1.0.4**（npm 发布状态以 npm registry 为准）。GitHub 最新稳定桌面 Release 目前为 **v1.0.0**；CLI npm 版本与桌面安装包发布版本独立推进。
+当前仓库准备版本为 **1.0.5**（npm 发布状态以 npm registry 为准）。GitHub 最新稳定桌面 Release 目前为 **v1.0.0**；CLI npm 版本与桌面安装包发布版本独立推进。
 
 完整发布记录、安装包与变更明细见 [GitHub Releases](https://github.com/fuermocai/forgex/releases)。
+
+## ForgeX 1.0.5
+
+- Linux/macOS 缺少 Rust 执行器平台包时，OS 沙箱改用有超时、输出限额与进程组清理的 Node runner 启动真实的 bubblewrap / Seatbelt 后端。
+- npm 主包只声明本次构建中实际生成的执行器子包；未生成 Linux/macOS 子包时，安装不会请求不存在的包，OS 沙箱由 Node runner 承接。
+- 仍要求 OS 沙箱探针实际成功；缺少后端、启动失败或探针失败时拒绝不可信执行，不会裸跑目标命令。Windows SRT 仍要求 Rust 执行器。
 
 ## ForgeX 1.0.4
 
@@ -36,7 +42,7 @@
 升级命令：
 
 ```bash
-npm install -g forgex-agent@1.0.4
+npm install -g forgex-agent@1.0.5
 forgex doctor
 forgex sandbox
 ```

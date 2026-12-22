@@ -12,7 +12,9 @@ import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import {
   EXECUTOR_PLATFORMS,
+  executorBinaryName,
   executorPackageName,
+  getExecutorPackageDir,
   resolveExecutorBinaryForPackaging,
   stageExecutorPackage,
 } from './executor-platforms.mjs';
@@ -22,6 +24,28 @@ const root = resolve(import.meta.dirname, '..');
 const outDir = join(root, 'dist-npm');
 const cliRequire = createRequire(join(root, 'apps/cli/package.json'));
 const version = await readReleaseVersion(root);
+
+const platform = process.env.FORGEX_EXECUTOR_PLATFORM ?? process.platform;
+const arch = process.env.FORGEX_EXECUTOR_ARCH ?? process.arch;
+const binaryPath = resolveExecutorBinaryForPackaging(root, { platform, arch });
+const stagedExecutor = await stageExecutorPackage({ root, version, platform, arch, binaryPath });
+
+async function collectStagedExecutorDependencies() {
+  const dependencies = {};
+  for (const item of EXECUTOR_PLATFORMS) {
+    const dir = getExecutorPackageDir(root, item.platform, item.arch);
+    const manifestPath = join(dir, 'package.json');
+    const binaryPath = join(dir, 'bin', executorBinaryName(item.platform));
+    if (!existsSync(manifestPath) || !existsSync(binaryPath)) continue;
+
+    const staged = JSON.parse(await readFile(manifestPath, 'utf8'));
+    const expectedName = executorPackageName(item.platform, item.arch);
+    if (staged.name === expectedName && staged.version === version) {
+      dependencies[expectedName] = version;
+    }
+  }
+  return dependencies;
+}
 
 if (!existsSync(join(outDir, 'main.js')) || !existsSync(join(outDir, 'sdk.js')) || !existsSync(join(outDir, 'sdk.d.ts'))) {
   throw new Error('dist-npm/main.js、sdk.js 或 sdk.d.ts 不存在，请先运行 tsup --config tsup.npm.config.ts');
@@ -70,9 +94,7 @@ const manifest = {
     zod: '4.6.7',
   },
   // 按 os/cpu 自动选择平台子包；子包由 pnpm prepare:npm:executor 生成并单独发布。
-  optionalDependencies: Object.fromEntries(
-    EXECUTOR_PLATFORMS.map(({ platform, arch }) => [executorPackageName(platform, arch), version]),
-  ),
+  optionalDependencies: await collectStagedExecutorDependencies(),
   publishConfig: {
     access: 'public',
     // 发布必须指向官方 registry：npmmirror 等镜像只读，不接受 publish。
@@ -115,11 +137,6 @@ await copyFile(join(root, 'apps/cli/dist/runtime/windows-srt-policy.js'), join(o
 if (existsSync(join(root, 'LICENSE'))) {
   await copyFile(join(root, 'LICENSE'), join(outDir, 'LICENSE'));
 }
-
-const platform = process.env.FORGEX_EXECUTOR_PLATFORM ?? process.platform;
-const arch = process.env.FORGEX_EXECUTOR_ARCH ?? process.arch;
-const binaryPath = resolveExecutorBinaryForPackaging(root, { platform, arch });
-const stagedExecutor = await stageExecutorPackage({ root, version, platform, arch, binaryPath });
 
 console.log(`npm 发布目录已生成: ${outDir}`);
 console.log(`包名: ${packageName}@${version}`);

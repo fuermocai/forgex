@@ -32,7 +32,7 @@ pnpm desktop:build            # typecheck + electron-vite build
 pnpm desktop:package:win      # electron-builder --win nsis
 ```
 
-发布相关：`pnpm build:npm`（构建主包并生成当前平台执行器子包 `dist-npm-executor/<platform>-<arch>/`）、`pnpm prepare:npm:executor`（仅生成执行器子包）、`pnpm pack:npm` / `pnpm pack:npm:dry`（打包主包与已生成的平台子包）、`pnpm publish:npm`（先发布平台子包再发布主包）、`pnpm smoke:npm`（安装冒烟，含执行器子包验证）。`build:npm` 需要先有 `target/release/forgex-executor(.exe)`，可先运行 `pnpm cargo:build` 或设置 `FORGEX_EXECUTOR_BIN`。
+发布相关：`pnpm build:npm`（构建主包并生成当前平台执行器子包 `dist-npm-executor/<platform>-<arch>/`）、`pnpm prepare:npm:executor`（仅生成执行器子包）、`pnpm pack:npm` / `pnpm pack:npm:dry`（打包主包与已生成的平台子包）、`pnpm publish:npm`（先发布平台子包再发布主包；平台包未齐时可用 `pnpm publish:npm -- --allow-missing-platforms` 发布已生成的平台包和主包）、`pnpm smoke:npm`（安装冒烟，含执行器子包验证）。`build:npm` 需要先有 `target/release/forgex-executor(.exe)`，可先运行 `pnpm cargo:build` 或设置 `FORGEX_EXECUTOR_BIN`。Linux/macOS 缺少 Rust 平台包时，OS 沙箱由 Node runner 启动真实后端；后端不可用或探针失败时仍拒绝不可信执行。
 
 单独运行某个包的测试：`pnpm vitest run packages/core/test`。
 

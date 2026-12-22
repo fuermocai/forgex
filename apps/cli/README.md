@@ -31,7 +31,7 @@ npm install -g forgex-agent
 forgex --version
 ```
 
-npm 会通过 `optionalDependencies` 自动安装当前平台的 Rust 执行器子包（`forgex-executor-<platform>-<arch>`）。如果安装环境不支持对应平台，可手动编译执行器并通过 `FORGEX_EXECUTOR` 指定路径。
+npm 会通过 `optionalDependencies` 自动安装当前平台的 Rust 执行器子包（`forgex-executor-<platform>-<arch>`）。Linux/macOS 缺少对应 Rust 包时，OS 沙箱会用 Node runner 启动真实的 bubblewrap / Seatbelt 后端；后端探针失败仍会拒绝执行，不会回退到裸进程。Windows SRT 仍要求 Rust 执行器。其他情况也可手动编译执行器并通过 `FORGEX_EXECUTOR` 指定路径。
 
 ## 快速开始
 

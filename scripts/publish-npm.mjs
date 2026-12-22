@@ -10,7 +10,12 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import { EXECUTOR_PLATFORMS, executorPackageName, getExecutorPackageDir } from './executor-platforms.mjs';
+import {
+  EXECUTOR_PLATFORMS,
+  executorBinaryName,
+  executorPackageName,
+  getExecutorPackageDir,
+} from './executor-platforms.mjs';
 import { readReleaseVersion } from './npm-release.mjs';
 
 const root = resolve(import.meta.dirname, '..');
@@ -42,11 +47,20 @@ const stagedPlatforms = [];
 const missingPlatforms = [];
 for (const { platform, arch } of EXECUTOR_PLATFORMS) {
   const dir = getExecutorPackageDir(root, platform, arch);
-  if (existsSync(join(dir, 'package.json'))) {
-    stagedPlatforms.push({ dir, packageName: executorPackageName(platform, arch) });
-  } else {
-    missingPlatforms.push(executorPackageName(platform, arch));
+  const packageName = executorPackageName(platform, arch);
+  const manifestPath = join(dir, 'package.json');
+  const binaryPath = join(dir, 'bin', executorBinaryName(platform));
+  if (!existsSync(manifestPath) || !existsSync(binaryPath)) {
+    missingPlatforms.push(packageName);
+    continue;
   }
+
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+  if (manifest.name !== packageName || manifest.version !== version) {
+    missingPlatforms.push(`${packageName} (staged package name/version mismatch)`);
+    continue;
+  }
+  stagedPlatforms.push({ dir, packageName });
 }
 
 if (missingPlatforms.length > 0 && !flags.has('--allow-missing-platforms')) {
@@ -55,6 +69,9 @@ if (missingPlatforms.length > 0 && !flags.has('--allow-missing-platforms')) {
       '请先在对应平台运行 pnpm build:npm / pnpm prepare:npm:executor 并把 dist-npm-executor/<platform>-<arch> 放到本目录，' +
       '或显式传入 --allow-missing-platforms。',
   );
+}
+if (missingPlatforms.length > 0) {
+  console.log(`跳过未准备或版本不匹配的平台执行器: ${missingPlatforms.join(', ')}`);
 }
 
 for (const item of stagedPlatforms) {

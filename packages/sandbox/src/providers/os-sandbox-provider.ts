@@ -45,7 +45,7 @@ export interface OsSandboxProviderOptions {
   env?: NodeJS.ProcessEnv;
   /** bwrap 路径解析（测试注入） */
   lookupBwrap?: () => BwrapLookup;
-  /** 命令执行器（测试注入；默认 Rust executor） */
+  /** 命令执行器（测试注入；默认优先 Rust，Linux/macOS 可用受限 Node runner） */
   runner?: SandboxRunner;
   /** Rust 执行器路径；未提供时按 workspaceRoot 自动解析 */
   executorBinary?: string | null;
@@ -285,6 +285,7 @@ export class OsSandboxProvider implements SandboxProvider {
         this.executorBinary === undefined
           ? resolveExecutorBinary(this.workspaceRoot)
           : this.executorBinary,
+      allowNodeFallback: this.platform === 'linux' || this.platform === 'darwin',
       ...(this.callerToken ? { callerToken: this.callerToken } : {}),
       ...(this.allowedCwdRoots ? { allowedCwdRoots: this.allowedCwdRoots } : {}),
     });
@@ -293,6 +294,9 @@ export class OsSandboxProvider implements SandboxProvider {
 
   private async runProbe(): Promise<OsSandboxStatus> {
     const details: Record<string, string> = { platform: this.platform };
+    if (this.platform === 'linux' || this.platform === 'darwin') {
+      details.execution_runner = this.getRunner().kind;
+    }
 
     if (this.platform === 'darwin') return this.probeSeatbelt(details);
     if (this.platform === 'win32') return this.probeWslBubblewrap(details);

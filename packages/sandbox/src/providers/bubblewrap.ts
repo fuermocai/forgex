@@ -15,12 +15,12 @@
  *   - 只有 `workDir` 是 writable bind，其余挂载点一律只读。
  *
  * 不做 `--new-session`：它会 setsid()，让目标程序脱离进程组，
- * 破坏 Rust 执行器基于进程组的 kill -PID 语义。pid 命名空间 + --die-with-parent
+ * 破坏 POSIX runner 基于进程组的 kill -PID 语义。pid 命名空间 + --die-with-parent
  * 已经能保证 bwrap 死后沙箱内进程全部回收。
  */
 import { accessSync, constants, existsSync, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join, parse, relative, resolve as resolvePath, sep } from 'node:path';
-import { runViaExecutor, type ExecutorSpec } from '@forgex/tools';
+import { runProcess, runViaExecutor, type ExecutorSpec } from '@forgex/tools';
 import { ForgeError } from '@forgex/shared';
 import type { SandboxExecResult } from '../types.js';
 
@@ -66,7 +66,7 @@ const RO_BIND_TARGETS = [
 /** 探针目标程序候选（真存在才用） */
 const PROBE_PROGRAMS = ['/bin/true', '/usr/bin/true'] as const;
 
-/** 可注入的命令执行器：默认走 Rust executor（自带超时 / 输出截断 / 进程树清理） */
+/** 可注入的命令执行器：优先 Rust executor，Linux/macOS 可用 Node 启动真实 OS 沙箱 */
 export interface SandboxRunnerSpec {
   program: string;
   args: readonly string[];
@@ -284,25 +284,42 @@ export function buildBubblewrapPlan(input: BubblewrapPlanInput): BubblewrapPlan 
   };
 }
 
-/**
- * 默认 runner：通过 Rust executor 启动 bwrap。
- *
- * 不提供 Node `child_process` 兜底——那会丢掉超时后的进程树清理与输出截断语义，
- * 变成"看起来在沙箱里、实际资源失控"。缺少执行器时直接拒绝。
- */
+/** Start the platform sandbox wrapper with Rust, or a bounded Node process runner. */
 export function createExecutorRunner(options: {
   executorBinary: string | null;
   callerToken?: string;
   allowedCwdRoots?: readonly string[];
+  allowNodeFallback?: boolean;
 }): SandboxRunner {
   return {
-    kind: 'rust-executor',
+    kind: options.executorBinary ? 'rust-executor' : options.allowNodeFallback ? 'node-sandbox-runner' : 'unavailable',
     async run(spec, signal) {
       if (!options.executorBinary) {
-        throw new ForgeError(
-          'SANDBOX_UNAVAILABLE',
-          'OS 沙箱需要 Rust 执行器来保证超时、输出截断与进程树清理，但未找到 forgex-executor',
-        );
+        if (!options.allowNodeFallback) {
+          throw new ForgeError(
+            'SANDBOX_UNAVAILABLE',
+            'OS 沙箱需要 Rust 执行器来保证超时、输出截断与进程树清理，但未找到 forgex-executor',
+          );
+        }
+        assertCwdWithinRoots(spec.cwd, options.allowedCwdRoots);
+        const result = await runProcess({
+          program: spec.program,
+          args: [...spec.args],
+          cwd: spec.cwd,
+          env: spec.env,
+          timeoutMs: spec.timeoutMs,
+          maxOutputBytes: spec.maxOutputBytes,
+          ...(signal ? { signal } : {}),
+        });
+        return {
+          code: result.code,
+          stdout: result.stdout,
+          stderr: result.stderr,
+          timedOut: result.timedOut,
+          truncated: result.truncated,
+          durationMs: result.durationMs,
+          program: spec.program,
+        };
       }
       const executorSpec: ExecutorSpec = {
         program: spec.program,
@@ -328,6 +345,18 @@ export function createExecutorRunner(options: {
       };
     },
   };
+}
+
+function assertCwdWithinRoots(cwd: string, roots: readonly string[] | undefined): void {
+  if (!roots?.length) return;
+  const absoluteCwd = resolvePath(cwd);
+  const allowed = roots.some((root) => {
+    const relativeCwd = relative(resolvePath(root), absoluteCwd);
+    return relativeCwd === '' || (!relativeCwd.startsWith('..') && !isAbsolute(relativeCwd));
+  });
+  if (!allowed) {
+    throw new ForgeError('SANDBOX_UNAVAILABLE', `OS 沙箱执行目录不在允许的工作区内: ${absoluteCwd}`);
+  }
 }
 
 export interface BwrapProbeOutcome {

@@ -3,7 +3,7 @@
  *
  * 隔离能力分三层，命名上不得混用：
  *   - 工作区隔离：TempDirProvider / GitWorktreeProvider（只隔离文件视图）；
- *   - 资源限制：ResourceLimiter / Rust executor（超时、输出限额、进程树清理）；
+ *   - 资源限制：ResourceLimiter / Rust executor 或 POSIX Node runner（超时、输出限额、进程树清理）；
  *   - OS 级隔离：OsSandboxProvider + 平台原生后端（文件系统/网络/进程隔离）。
  * 只有第三层可以支撑 `trustLevel: 'untrusted'`。
  */

@@ -4,6 +4,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
@@ -34,6 +35,7 @@ const mainDir = join(root, 'dist-npm');
 if (!existsSync(join(mainDir, 'main.js'))) {
   throw new Error('dist-npm/main.js 不存在，请先运行 pnpm build:npm');
 }
+const mainManifest = JSON.parse(await readFile(join(mainDir, 'package.json'), 'utf8'));
 
 const executorRoot = join(root, 'dist-npm-executor');
 if (existsSync(executorRoot)) {
@@ -41,7 +43,9 @@ if (existsSync(executorRoot)) {
     .filter((entry) => entry.isDirectory() && existsSync(join(executorRoot, entry.name, 'package.json')))
     .sort((a, b) => a.name.localeCompare(b.name));
   for (const entry of entries) {
-    pack(join(executorRoot, entry.name));
+    const dir = join(executorRoot, entry.name);
+    const manifest = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'));
+    if (manifest.version === mainManifest.version) pack(dir);
   }
 }
 pack(mainDir);

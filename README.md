@@ -31,7 +31,7 @@ forgex --version
 forgex connect
 ```
 
-安装时会通过 `optionalDependencies` 自动安装与当前平台匹配的 Rust 执行器子包（`forgex-executor-<platform>-<arch>`，支持 Linux x64/arm64、macOS x64/arm64、Windows x64）；不支持的平台或安装失败时，可使用 `FORGEX_EXECUTOR` 指定手动编译的执行器。OS 沙箱仍依赖系统级隔离能力（Linux 需要 bubblewrap，Windows 使用 SRT），缺失时按 fail-closed 拒绝执行。
+安装时会通过 `optionalDependencies` 自动安装 Rust 执行器子包（`forgex-executor-<platform>-<arch>`）。Linux/macOS 找不到该子包时，OS 沙箱可由 Node runner 启动真实的 bubblewrap / Seatbelt 后端，并继续执行超时、输出限额与进程组清理；Windows SRT 仍需要 Rust 执行器。所有平台都必须通过真实沙箱探针，后端缺失或探针失败时仍按 fail-closed 拒绝执行，不会裸跑目标命令。
 
 `forgex connect` 会引导配置模型端点和凭据。API Key 可通过环境变量提供，避免把密钥写入项目文件。
 
