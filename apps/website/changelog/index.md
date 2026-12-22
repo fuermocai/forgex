@@ -1,8 +1,13 @@
 # 版本与更新日志
 
-当前仓库准备版本为 **1.0.5**（npm 发布状态以 npm registry 为准）。GitHub 最新稳定桌面 Release 目前为 **v1.0.0**；CLI npm 版本与桌面安装包发布版本独立推进。
+当前仓库准备版本为 **1.0.6**（npm 发布状态以 npm registry 为准）。GitHub 最新稳定桌面 Release 目前为 **v1.0.0**；CLI npm 版本与桌面安装包发布版本独立推进。
 
 完整发布记录、安装包与变更明细见 [GitHub Releases](https://github.com/fuermocai/forgex/releases)。
+
+## ForgeX 1.0.6
+
+- 修复 OS 沙箱探针在命令 cwd 白名单启用时仍默认从 /tmp 启动，导致 CWD_OUT_OF_WHITELIST 并把可用沙箱误报为不可用的问题。探针现在使用首个授权 cwd 根目录；forgex sandbox 也按工作区根目录执行相同白名单检查。
+- run_command 的默认 cwd 仍由 WorkspaceGuard 解析为授权工作区；显式越界 cwd 继续返回 WORKSPACE_ESCAPE，不扩大允许目录。
 
 ## ForgeX 1.0.5
 
@@ -42,7 +47,7 @@
 升级命令：
 
 ```bash
-npm install -g forgex-agent@1.0.5
+npm install -g forgex-agent@1.0.6
 forgex doctor
 forgex sandbox
 ```

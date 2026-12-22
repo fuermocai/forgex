@@ -55,7 +55,7 @@ export interface OsSandboxProviderOptions {
   allowedCwdRoots?: readonly string[];
   /** Workspace-relative paths that remain read-only inside the writable worktree. */
   protectedPaths?: readonly string[];
-  /** 探针使用的已存在可写目录，默认 os.tmpdir() */
+  /** 探针使用的已存在可写目录；设置 cwd 白名单时默认用首个授权根目录，否则用 os.tmpdir() */
   probeWorkDir?: string;
   /** 探针目标程序，默认 /bin/true（或 /usr/bin/true）；测试可注入 */
   probeProgram?: string;
@@ -120,7 +120,7 @@ export class OsSandboxProvider implements SandboxProvider {
     this.callerToken = options.callerToken;
     this.allowedCwdRoots = options.allowedCwdRoots;
     this.protectedPaths = options.protectedPaths ?? [];
-    this.probeWorkDir = options.probeWorkDir ?? tmpdir();
+    this.probeWorkDir = options.probeWorkDir ?? options.allowedCwdRoots?.[0] ?? tmpdir();
     this.probeProgram = options.probeProgram;
     this.probeTimeoutMs = options.probeTimeoutMs ?? 5_000;
   }

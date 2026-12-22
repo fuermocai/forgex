@@ -46,6 +46,7 @@ export async function detectCapabilities(
     options.osSandboxProvider ??
     new OsSandboxProvider({
       workspaceRoot,
+      allowedCwdRoots: [workspaceRoot],
       ...(options.platform ? { platform: options.platform } : {}),
     });
 

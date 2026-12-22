@@ -218,6 +218,23 @@ describe('TempDirProvider', () => {
 /* ------------------------------------------------------------------ */
 
 describe('OsSandboxProvider — 能力判定', () => {
+  it('配置 cwd 白名单时，默认探针目录位于授权工作区内', async () => {
+    const runner = new RecordingRunner();
+    const provider = new OsSandboxProvider({
+      platform: 'linux',
+      lookupBwrap: () => FOUND_BWRAP,
+      runner,
+      workspaceRoot: tempWorkspace,
+      allowedCwdRoots: [tempWorkspace],
+      probeProgram: process.execPath,
+    });
+
+    const status = await provider.status();
+
+    expect(status.available).toBe(true);
+    expect(runner.calls[0]?.cwd).toBe(tempWorkspace);
+  });
+
   it('无平台沙箱实现的平台：不可用、不探测、拒绝执行', async () => {
     const runner = new RecordingRunner();
     const provider = new OsSandboxProvider({

@@ -177,6 +177,7 @@ Rust 执行器（`crates/executor`）额外保证：`env_clear()`、独立进程
 Windows 首次配置可在 WSL 2 的 Ubuntu 发行版中运行 `sudo apt update && sudo apt install bubblewrap`，然后用 `forgex sandbox` 检查探针结果。若安装了多个发行版，可在启动 ForgeX 前设置 `FORGEX_WSL_DISTRO=Ubuntu`。Agent 要运行的编译器、测试工具和运行时也必须安装在该发行版内。
 
 - **执行链**：`SandboxManager` → `OsSandboxProvider.execUntrusted()` → Rust executor 或受限 Node runner 启动平台入口（Linux bwrap、macOS `sandbox-exec` 或 Windows `wsl.exe` 启动 bwrap），目标程序始终由沙箱入口启动。Linux/macOS 缺少 Rust 子包时，Node runner 只启动并监控真实 OS 沙箱，不直接运行目标命令。
+- **探针 cwd 白名单**：配置 `allowedCwdRoots` 时，OS 沙箱探针使用首个授权根目录作为宿主执行 cwd；未配置白名单时才使用系统临时目录。探针和真实 runner 共用同一 cwd 白名单，不会为探针放宽执行器边界。
 - **能力判定**：`isAvailable()` 只有在实际沙箱后端成功运行探针后才为 `true`。仅检测到沙箱程序存在 → `available=false` + 原因。执行器回报的 program 不是预期后端 → 同样判为不可用。
 - **挂载最小化（Linux / WSL）**：`--unshare-all`、`--die-with-parent`、`--clearenv`、`--proc /proc`、`--dev /dev`、`--tmpfs /tmp`；`/usr`、`/usr/local`、`/bin`、`/sbin`、`/lib*` 与少量 `/etc` 文件用 `--ro-bind-try` **只读**挂载；**只有沙箱 workDir 是可写**，`--chdir` 锁定在其中。
 - **网络**：Linux / WSL 默认 `--unshare-all`（无网络）；macOS profile 默认拒绝网络；只有调用方显式 `allowNetwork` 才启用网络。
