@@ -53,6 +53,9 @@ importers:
       '@forgex/observability':
         specifier: workspace:*
         version: link:../../packages/observability
+      '@forgex/quality-gate':
+        specifier: workspace:*
+        version: link:../../packages/quality-gate
       '@forgex/requirement-engine':
         specifier: workspace:*
         version: link:../../packages/requirement-engine
