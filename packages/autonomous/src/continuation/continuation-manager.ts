@@ -2,10 +2,10 @@
  * ContinuationManager：长任务检查点与恢复（v0.5.0 Phase 2）。
  *
  * 职责：
- *   - 每 N 步保存检查点；
- *   - 支持暂停（持久化状态 + 幂等键）；
- *   - 支持恢复（复用 v0.4.0 RecoveryVerifier 的环境/策略校验）；
- *   - 自动续跑（手动触发暂停时继续执行）。
+ *   - 宿主通过 saveCheckpoint 显式持久化工作流检查点；
+ *   - 复用 RecoveryVerifier 的环境/策略校验；
+ *   - 兼容旧 onStep/pause 接口；不负责停止执行器或自动续跑。
+ * 生产 CLI 任务恢复请使用 @forgex/recovery 的 task-recovery。
  *
  * 复用：v0.4.0 CheckpointStore + RecoveryVerifier。
  */
@@ -16,14 +16,13 @@ import {
   RecoveryVerifier,
   type EnvironmentSnapshot,
 } from '@forgex/recovery';
-import { newWorkflowInstanceId } from '@forgex/workflows';
 
 export interface ContinuationManagerOptions {
   /** v0.4.0 检查点存储 */
   checkpointStore: CheckpointStore;
   /** v0.4.0 恢复验证器 */
   recoveryVerifier: RecoveryVerifier;
-  /** 每 N 步保存一次检查点 */
+  /** @deprecated Retained for compatibility; hosts must save checkpoints explicitly. */
   checkpointInterval: number;
 }
 
@@ -56,13 +55,11 @@ export interface ContinuationCheckpoint {
 export class ContinuationManager {
   private readonly store: CheckpointStore;
   private readonly verifier: RecoveryVerifier;
-  private readonly interval: number;
   private stepCount = 0;
 
   constructor(options: ContinuationManagerOptions) {
     this.store = options.checkpointStore;
     this.verifier = options.recoveryVerifier;
-    this.interval = Math.max(1, options.checkpointInterval);
   }
 
   /**
@@ -71,7 +68,6 @@ export class ContinuationManager {
    */
   startRun(requirementId: string): string {
     const runId = `run_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
-    const now = new Date().toISOString();
     const env = this.captureEnvironment();
 
     this.store.create({
@@ -87,10 +83,9 @@ export class ContinuationManager {
     return runId;
   }
 
-  /** 每步调用（当前是空 hook，Phase 2 后续增强） */
+  /** @deprecated Compatibility counter only; this method does not persist progress. */
   onStep(_stepId: string, _completedStepIds: string[]): void {
     this.stepCount++;
-    // 后续可在此触发自动保存检查点
   }
 
   /** 手动保存检查点 */
@@ -134,10 +129,8 @@ export class ContinuationManager {
     return true;
   }
 
-  /** 暂停（保存当前状态） */
+  /** @deprecated Compatibility counter reset only; the host must pause execution and persist its checkpoint. */
   pause(runId: string): void {
-    // 实际检查点持久化在 saveCheckpoint 中完成
-    // 这里只是标记 run 状态（简化版，Phase 2 后续增强）
     this.stepCount = 0;
   }
 
@@ -158,5 +151,3 @@ export class ContinuationManager {
   }
 }
 
-/* 避免 unused import 警告 */
-void newWorkflowInstanceId;
