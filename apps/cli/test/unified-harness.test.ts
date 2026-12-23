@@ -297,3 +297,53 @@ describe('isTerminalPhase', () => {
     }
   });
 });
+
+describe('UnifiedHarness durable recovery boundaries', () => {
+  it.each(['gate', 'rerun_gate'] as const)('blocks an interrupted %s without calling collaborators', async (phase) => {
+    const deps = makeDeps();
+    const result = await new UnifiedHarness(deps).resume({
+      goal: 'x', phase, plan: { steps: ['a'] }, execution: okExecution(),
+    });
+    expect(result.status).toBe('blocked');
+    expect(deps.generatePlan).not.toHaveBeenCalled();
+    expect(deps.executePlan).not.toHaveBeenCalled();
+    expect(deps.runGate).not.toHaveBeenCalled();
+  });
+
+  it('does not repeat repair after a completed rerun failed', async () => {
+    const repair = vi.fn(async () => ({ ok: true }));
+    const deps = makeDeps({ repair, assessRepair: () => ({ eligible: true, reason: 'safe failure' }) });
+    const result = await new UnifiedHarness(deps).resume({
+      goal: 'x', phase: 'rerun_gate', plan: { steps: ['a'] }, execution: okExecution(),
+      gate: gate('failed'), repair: { eligible: true, attempted: true, reason: 'already repaired', rerunVerdict: 'failed' },
+    }, { repairEnabled: true });
+    expect(result.status).toBe('failed');
+    expect(repair).not.toHaveBeenCalled();
+    expect(deps.runGate).not.toHaveBeenCalled();
+    expect(UnifiedHarness.toSnapshot(result).repair?.attempted).toBe(true);
+  });
+
+  it('asks for approval again when resuming an unapproved snapshot', async () => {
+    const deps = makeDeps();
+    const approve = vi.fn(() => false);
+    const result = await new UnifiedHarness(deps).resume({
+      goal: 'x', phase: 'awaiting_approval', plan: { steps: ['a'] },
+    }, { approve });
+    expect(result.status).toBe('aborted');
+    expect(approve).toHaveBeenCalledTimes(1);
+    expect(deps.executePlan).not.toHaveBeenCalled();
+  });
+
+  it('persists the gate intent before invoking the gate collaborator', async () => {
+    const snapshots: Array<HarnessSnapshot<TestPlan, TestGate>> = [];
+    const deps = makeDeps({
+      persistSnapshot: (snapshot) => { snapshots.push(structuredClone(snapshot)); },
+      runGate: async () => {
+        expect(snapshots.at(-1)?.phase).toBe('gate');
+        expect(snapshots.at(-1)?.gate).toBeUndefined();
+        return gate('passed');
+      },
+    });
+    expect((await new UnifiedHarness(deps).run({ goal: 'x' })).status).toBe('completed');
+  });
+});
