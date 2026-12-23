@@ -6,7 +6,7 @@
 export * from './types.js';
 export { TraceManager } from './tracing/trace-manager.js';
 export { SpanRecorder } from './tracing/span-recorder.js';
-export { MetricsCollector } from './metrics/metrics-collector.js';
+export { AggregateMetricsCollector, MetricsCollector } from './metrics/metrics-collector.js';
 export { AuditEventStore } from './audit/audit-event-store.js';
 export { ExecutionReporter } from './reports/execution-reporter.js';
 export { createUsageReport, type UsageMetricsEvent, type UsageRates, type UsageReport, type UsageRunInput, type UsageRunReport } from './reports/usage-reporter.js';
