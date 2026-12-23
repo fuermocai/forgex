@@ -27,7 +27,7 @@
 apps/cli
   ├── config/load-config ──► shared
   ├── runtime/create-runtime ──► models / security / tools / core / sandbox
-  ├── task-run (统一任务 Harness) ──► workflows / requirement-engine
+  ├── task-run (Harness 装配) ──► core / quality-gate / recovery / workflows / requirement-engine
   └── ui (Ink / plain) ──► core(Agent, EventBus) + shared
 
 apps/desktop（Electron 预览）
@@ -38,7 +38,7 @@ core
   ├── agent (Agent, AgentLoop, system-prompt)
   ├── context (ContextManager)
   ├── session (SessionStore, 实现 AuditSink)
-  ├── runtime (ToolDispatcher, MetricsCollector)
+  ├── runtime (ToolDispatcher, RunMetricsCollector, UnifiedHarness)
   └── events (EventBus)
      依赖 ──► models(ModelProvider) / tools(ToolRegistry) / security(Guard/Policy/Approval/Audit) / shared
 
@@ -53,7 +53,7 @@ devops   ──► shared
 models   ──► shared
 sandbox  ──► shared / security / tools
 workflows ──► core / security / shared
-recovery ──► shared / security / workflows
+recovery ──► core / shared / security / workflows
 approval ──► shared / security
 observability ──► shared / security
 requirement-engine ──► shared / models
@@ -61,14 +61,15 @@ autonomous ──► shared / core / security / workflows / approval / recovery 
 orchestrator ──► shared / autonomous / requirement-engine
 integrations ──► shared
 quality-gate ──► shared / security / observability / sandbox
+sdk ──► core / models / security / shared / tools
 shared   ──► zod（仅类型）
 crates/executor ──► serde / serde_json（独立进程，无 TS 依赖）
 ```
 
 `sandbox → tools`、`workflows → core` 与 `autonomous → core` 是从上到下的单向依赖，不会再反向引用 CLI；
-`quality-gate` 只提供可注入的测试、静态分析和安全扫描器，门禁编排由 CLI 侧的 `ProductionQualityGate` 负责。
+`UnifiedHarness` 位于 Core，CLI 注入计划、执行、门禁与持久化协作者。`quality-gate` 提供生产 `CommandQualityGate` 与项目探测，CLI 的 `ProductionQualityGate` 仅为装配适配层，复用既有 ToolDispatcher。
 
-工作区包不都属于 CLI/桌面主运行时：`workflows` 与 `requirement-engine` 接入 CLI 任务计划和执行；`observability` 被 CLI 用于用量报告；`integrations` 的 MCP stdio 客户端由 CLI 和桌面项目运行时显式连接。`autonomous` 与 `orchestrator` 目前没有直接接入 CLI/桌面运行时；`recovery` 由 `autonomous` 使用；`quality-gate` 的扫描器与测试执行器也没有替代 CLI 当前的生产门禁编排。这些包可由宿主单独组合，不能据此推断主产品已经启用其全部功能。
+工作区包不都属于 CLI/桌面主运行时：`workflows` 与 `requirement-engine` 接入 CLI 任务计划和执行；`observability` 被 CLI 用于用量报告；`integrations` 的 MCP stdio 客户端由 CLI 和桌面项目运行时显式连接。`autonomous` 与 `orchestrator` 目前没有直接接入 CLI/桌面运行时；`approval` 提供独立持久化审批策略，复用 security 的人工等待机制；CLI 仍使用 security 的逐次审批。`recovery` 同时提供 CLI 安全恢复与工作流检查点能力。生产门禁已接入 `quality-gate`，但其独立扫描器和测试执行器并非全部接入。Git/CI 与 Docker/K8s 扩展适配器不能仅凭导出认定已启用。这些包可由宿主单独组合，不能据此推断主产品已经启用其全部功能。
 
 CLI 的 `forgex run --workflow <id>` 已接入工作流节点执行：`workflow-plan` 将可执行节点确定性映射为任务步骤，CLI 先做 fail-closed 预检，再由 `WorkflowRunner` 按依赖调度；节点执行复用 `StepExecutor` 的工具白名单、验收、预算和检查点。Approval 节点必须人工确认，`--yes` 不能替代；含 `condition` 分支的工作流目前会在预检时拒绝。
 
@@ -174,7 +175,7 @@ CLI 的 `forgex run --workflow <id>` 已接入工作流节点执行：`workflow-
 2. **确定性压缩优先**：不引入摘要模型，压缩行为可预测、可测试、离线可复现。
 3. **安全集中化**：Dispatcher 是唯一执行入口，避免"某个工具忘了鉴权"。
 4. **Rust 克制使用**：只做系统级执行器；Linux/macOS 的 Node 回退仅负责启动真实 OS 沙箱，避免为跨语言而跨语言。
-5. **只为必要依赖付费**：zod、ink/react、serde；提供单 Agent 的 SDK façade，不引入向量数据库或在线 CDN。CLI 的任务 Harness 仍属于应用层。
+5. **只为必要依赖付费**：zod、ink/react、serde；提供单 Agent 的 SDK façade 与宿主注入式 Task Harness façade，不引入向量数据库或在线 CDN。CLI 专属配置、任务存储与 worktree 装配仍属于应用层。
 
 ## 8. 工具清单与注册条件
 
