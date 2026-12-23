@@ -87,12 +87,13 @@ export class CommandQualityGate {
         runCount++;
         if (def.name === 'tests') hasTestScript = true;
       }
+      if (r.executionState === 'outcome_unknown' || r.executionState === 'timed_out' || r.executionState === 'cancelled') break;
     }
 
     const anyFailed = stages.some((s) => s.note === undefined && !s.passed);
     const allPassed = runCount > 0 && stages.filter((s) => s.note === undefined).every((s) => s.passed);
     // 构建或类型检查通过不能替代测试：没有可运行的测试命令时，禁止把任务标记为 completed。
-    const verdict: QGResult['verdict'] = anyFailed ? 'failed' : !hasTestScript ? 'unverified' : allPassed ? 'passed' : 'failed';
+    const verdict: QGResult['verdict'] = options.signal.aborted || anyFailed ? 'failed' : !hasTestScript ? 'unverified' : allPassed ? 'passed' : 'failed';
 
     return { verdict, stages, run_count: runCount, total_count: stages.length };
   }
@@ -123,7 +124,9 @@ export class CommandQualityGate {
 
     let exitCode: number | null = null;
     let failureSummary: string | undefined;
-    let truncated = false;
+    let truncated = Boolean(result.truncated);
+    const executionState = result.error?.outcomeUnknown || result.backgroundTaskId
+      ? 'outcome_unknown' as const : result.executionState;
 
     if (result.ok && result.data && typeof result.data === 'object' && !Array.isArray(result.data)) {
       const d = result.data as Record<string, unknown>;
@@ -136,7 +139,9 @@ export class CommandQualityGate {
       failureSummary = result.error?.message ?? '工具调用被拒绝或失败';
     }
 
-    const passed = exitCode === 0 && result.ok;
+    const passed = exitCode === 0 && result.ok && !result.error && !options.signal.aborted
+      && (executionState === undefined || executionState === 'completed');
+    if (!passed && !failureSummary) failureSummary = '未获得可确认的完整执行结果';
     return {
       name: def.name,
       command,
@@ -144,8 +149,8 @@ export class CommandQualityGate {
       exit_code: exitCode,
       duration_ms: durationMs,
       truncated,
-      ...(failureSummary ? { failure_summary: failureSummary } : {}),
-      ...(result.executionState ? { executionState: result.executionState } : {}),
+      ...(failureSummary ? { failure_summary: redactText(failureSummary).slice(0, 2400) } : {}),
+      ...(executionState ? { executionState } : {}),
       ...(result.error?.code ? { errorCode: result.error.code } : {}),
     };
   }
