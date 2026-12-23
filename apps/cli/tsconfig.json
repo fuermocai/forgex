@@ -37,6 +37,9 @@
       "path": "../../packages/observability"
     },
     {
+      "path": "../../packages/quality-gate"
+    },
+    {
       "path": "../../packages/sandbox"
     },
     {
