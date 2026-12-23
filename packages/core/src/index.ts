@@ -62,3 +62,14 @@ export * from './memory/memory-manager.js';
 
 /* Phase 6: Engineering Knowledge (v0.5.0) */
 export * from './memory/engineering-knowledge-store.js';
+
+/* Host-independent task orchestration */
+export { UnifiedHarness, isTerminalPhase as isTerminalHarnessPhase } from './runtime/unified-harness.js';
+export type {
+  HarnessPhase, HarnessStatus, HarnessEvent, HarnessResult, HarnessSnapshot,
+  HarnessContext, HarnessDeps, HarnessRunOptions,
+  ExecutionSummary as HarnessExecutionSummary,
+  GateVerdictLike as HarnessGateVerdict,
+  RepairAssessment as HarnessRepairAssessment,
+  RepairOutcome as HarnessRepairOutcome,
+} from './runtime/unified-harness.js';
