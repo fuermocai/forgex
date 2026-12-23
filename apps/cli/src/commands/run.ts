@@ -43,8 +43,10 @@
  *   1  failed / blocked / unverified / aborted（含 worktree 创建失败）
  *   2  invalid_plan — 计划校验失败
  */
+import { prepareRun } from '../task-run/run-preflight.js';
+import { emitResult, emitText, emitWorktreeFooter, worktreeInfo } from '../task-run/run-report.js';
 import { createInterface } from 'node:readline/promises';
-import { stdin, stdout, stderr } from 'node:process';
+import { stdin, stderr } from 'node:process';
 import { ForgeError, JsonlEventStore, createLogger, type FileChangePreview, type Logger } from '@forgex/shared';
 import { watchTaskFileChanges } from '../ui/file-changes.js';
 import { createProvider } from '@forgex/models';
@@ -57,9 +59,8 @@ import { modelSetupHint } from '../config/setup-hint.js';
 import { createRuntime, type CreateRuntimeOptions, type ForgeRuntime } from '../runtime/create-runtime.js';
 import { createChatGptAccessTokenProvider } from '../runtime/chatgpt-auth.js';
 import { TaskPlanGenerator, TaskPlanGeneratorError } from '../task-run/task-plan-generator.js';
-import { createFastStep, createRepairStep, REPAIR_TOOLS, resolveExecutionRoute } from '../task-run/execution-router.js';
-import { configuredTest, isScopedCodingPlan, isLocalCodingPlan, isLocalSourceStep, buildScopedStepContext, executeConfiguredTestStep, scopedAdmissionReserve, scopedInitialSource, canCheckpointSource } from '../task-run/plan-step-execution.js';
-import { getWorkflow } from '../task-run/workflow-catalog.js';
+import { createFastStep, createRepairStep, REPAIR_TOOLS } from '../task-run/execution-router.js';
+import { isScopedCodingPlan, isLocalCodingPlan, isLocalSourceStep, buildScopedStepContext, executeConfiguredTestStep, scopedAdmissionReserve, scopedInitialSource, canCheckpointSource } from '../task-run/plan-step-execution.js';
 import { deriveWorkflowPlan, preflightWorkflow, toRunnerDefinition } from '../task-run/workflow-plan.js';
 import { WorkflowNodeExecutor } from '../task-run/workflow-node-executor.js';
 import { WorkflowCheckpoint, WorkflowRunner } from '@forgex/workflows';
@@ -115,48 +116,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
     throw new ForgeError('CONFIG_INVALID', modelSetupHint({ interactive: false }));
   }
 
-  const resumeRunId = flagString(args.flags, 'resume');
-  const prompt = (args.positionals.join(' ').trim() || (resumeRunId ? '' : await readStdin())).trim();
-  if (!prompt && !resumeRunId) {
-    throw new ForgeError('CONFIG_INVALID', '缺少任务内容：请传入 prompt 或通过标准输入提供');
-  }
-  const json = flagBool(args.flags, 'json');
-  const autoApprove = flagBool(args.flags, 'yes');
-  const planOnly = flagBool(args.flags, 'plan');
-  const useWorktree = flagBool(args.flags, 'worktree');
-  const workflowId = flagString(args.flags, 'workflow');
-  const useRequirements = flagBool(args.flags, 'requirements');
-  const requestedExecution = flagString(args.flags, 'execution');
-  const specialMode = Boolean(resumeRunId || planOnly || workflowId || useRequirements);
-  const configuredTests = loaded.config.verification.auto === false && loaded.config.verification.commands.some(c => c.name === 'tests');
-  const route = resolveExecutionRoute(requestedExecution, specialMode, prompt, configuredTests);
-  const executionPath = route.path;
-  const explicitPlanTest=executionPath==='plan'&&!specialMode?configuredTest(loaded.config.verification):undefined;
-  const requestedProfile = flagString(args.flags, 'context-profile') ?? 'standard';
-  if (requestedProfile !== 'standard' && requestedProfile !== 'compact') throw new ForgeError('CONFIG_INVALID', '--context-profile must be standard or compact');
-  const contextProfile = specialMode ? 'standard' : requestedProfile;
-  if (requestedExecution === 'auto') emitText(stderr,json,`Auto route: ${executionPath}, reason: ${route.reason}, context: ${contextProfile}\n`);
-  const workflow = workflowId ? getWorkflow(workflowId) : undefined;
-  if (workflowId && !workflow) {
-    throw new ForgeError('CONFIG_INVALID', `没有找到工作流 ${workflowId}；运行 forgex workflows 查看可用项`);
-  }
-  // 工作流节点现在就是执行步骤（不再是"规划参考"）。执行前先做 fail closed 预检：
-  // 永远无法验收的节点、无法安全执行的节点，直接拒绝，不产生任何副作用。
-  // 人工审批通道 = 交互式 readline（--json / 宿主审批钩子下都没有可提问的终端）。
-  const humanApprovalAvailable = Boolean(stdin.isTTY) && !json && !options.approvePlan;
-  const workflowPreflightErrors = workflow
-    ? preflightWorkflow(workflow, { humanApprovalAvailable })
-    : [];
-  if (workflow && workflowPreflightErrors.length > 0) {
-    throw new ForgeError(
-      'CONFIG_INVALID',
-      `工作流 ${workflow.id} 无法执行：\n${workflowPreflightErrors.map((error) => `  - ${error.message}`).join('\n')}`,
-      { details: { workflowId: workflow.id, errors: workflowPreflightErrors } },
-    );
-  }
-  if (resumeRunId && (useWorktree || planOnly || workflowId || useRequirements)) {
-    throw new ForgeError('CONFIG_INVALID', '--resume 不能与 --worktree / --plan / --workflow / --requirements 组合：恢复任务沿用中断前的计划和记录');
-  }
+  const { resumeRunId, prompt, json, autoApprove, planOnly, useWorktree, workflowId, useRequirements, specialMode, configuredTests, route, executionPath, explicitPlanTest, contextProfile, workflow, humanApprovalAvailable } = await prepareRun(args, loaded, Boolean(options.approvePlan));
   const interactive = Boolean(stdin.isTTY) && !json && !options.approvePlan;
   const rl = interactive ? createInterface({ input: stdin, output: stderr, terminal: true }) : null;
 
@@ -1072,104 +1032,4 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
     store.close();
     if (ownsRuntime) await runtime?.close();
   }
-}
-
-/* ========================================================================== */
-/* 输出辅助                                                                    */
-/* ========================================================================== */
-
-interface EmitPayload {
-  runId?: string;
-  plan?: unknown;
-  execution?: unknown;
-  gateResult?: unknown;
-  repair?: unknown;
-  planError?: string;
-  planErrorCode?: string;
-  cancellationReason?: string;
-  finalStatus?: TaskRunStatus;
-  exitCode?: number;
-  worktree?: { path: string; branch: string; baseCommit: string; runId: string };
-  worktreeError?: string;
-  resumeError?: string;
-  analysis?: unknown;
-  isolation?: 'in_place' | 'worktree';
-  workflowId?: string;
-  requirementReport?: RequirementReport;
-}
-
-function worktreeInfo(worktree: ReviewWorktreeRecord): NonNullable<EmitPayload['worktree']> {
-  return {
-    runId: worktree.runId,
-    path: worktree.path,
-    branch: worktree.branch,
-    baseCommit: worktree.baseCommit,
-  };
-}
-
-/** 产物落在哪、怎么看、怎么清——每次 worktree 运行结束都要说清楚 */
-function emitWorktreeFooter(worktree: ReviewWorktreeRecord, json: boolean): void {
-  if (json) return;
-  stdout.write(
-    [
-      '',
-      '📦 产物保存在隔离 worktree（未合并、未复制回原工作区、未删除）',
-      `   路径: ${worktree.path}`,
-      `   分支: ${worktree.branch}（基线 ${worktree.baseCommit.slice(0, 8)}）`,
-      `   查看差异: forgex task diff ${worktree.runId}`,
-      `   清理产物: forgex task clean ${worktree.runId}`,
-      '',
-    ].join('\n'),
-  );
-}
-
-function emitResult(payload: EmitPayload, json: boolean, status: TaskRunStatus | 'planned' | 'invalid_plan', exitCode: number): void {
-  if (json) {
-    stdout.write(
-      JSON.stringify(
-        {
-          runId: payload.runId ?? null,
-          taskStatus: status,
-          exitCode,
-          ...payload,
-        },
-        null,
-        2,
-      ) + '\n',
-    );
-  } else {
-    const banner =
-      status === 'completed' ? '🎉 任务完成（质量门禁通过）'
-      : status === 'failed' ? '❌ 任务失败'
-      : status === 'blocked' ? '⚠️  任务被阻塞'
-      : status === 'unverified' ? '🔎 任务执行但未验证（无可用测试脚本）'
-      : status === 'aborted' ? '⏹️  任务取消'
-      : status === 'invalid_plan' ? '🚫 计划生成失败'
-      : '📋 计划已生成';
-    stdout.write(`\n${banner}\n`);
-    if (status !== 'planned' && status !== 'invalid_plan') {
-      const plan = payload.plan as { steps: { description: string; step_id: string; status?: string }[] } | undefined;
-      const exec = payload.execution as { completed?: number; failed?: number; cancelled?: number; total_steps?: number; results?: unknown[] } | undefined;
-      if (plan && exec) {
-        stdout.write(`   ${exec.completed ?? 0}/${exec.total_steps ?? plan.steps.length} 步完成，${exec.failed ?? 0} 失败，${exec.cancelled ?? 0} 取消\n`);
-      }
-      const gate = payload.gateResult as { verdict?: string; run_count?: number; total_count?: number } | null;
-      if (gate) stdout.write(`   质量门禁: ${gate.verdict}（${gate.run_count}/${gate.total_count} 阶段）\n`);
-      if (payload.worktree) stdout.write(`   隔离 worktree: ${payload.worktree.path}（分支 ${payload.worktree.branch}）\n`);
-    }
-    if (payload.planError) stdout.write(`   计划错误: ${payload.planError}\n`);
-    if (payload.worktreeError) stdout.write(`   隔离失败: ${payload.worktreeError}\n`);
-    if (payload.cancellationReason) stdout.write(`   ${payload.cancellationReason}\n`);
-  }
-}
-
-function emitText(stream: NodeJS.WritableStream, json: boolean, text: string): void {
-  if (!json) stream.write(text);
-}
-
-async function readStdin(): Promise<string> {
-  if (stdin.isTTY) return '';
-  const chunks: Buffer[] = [];
-  for await (const chunk of stdin) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
-  return Buffer.concat(chunks).toString('utf8');
 }
