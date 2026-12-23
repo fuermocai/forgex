@@ -21,6 +21,7 @@
     "@forgex/models": "workspace:*",
     "@forgex/observability": "workspace:*",
     "@forgex/quality-gate": "workspace:*",
+    "@forgex/recovery": "workspace:*",
     "@forgex/requirement-engine": "workspace:*",
     "@forgex/sandbox": "workspace:*",
     "@forgex/security": "workspace:*",
