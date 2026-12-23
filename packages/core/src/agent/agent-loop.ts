@@ -34,7 +34,7 @@ import type { ChatResponse, ModelProvider } from '@forgex/models';
 import type { ToolRegistry } from '@forgex/tools';
 import type { ContextManager } from '../context/context-manager.js';
 import type { EventBus } from '../events/event-bus.js';
-import type { MetricsCollector } from '../runtime/metrics.js';
+import type { RunMetricsCollector } from '../runtime/metrics.js';
 import type { ToolDispatcher } from '../runtime/tool-dispatcher.js';
 import type { TaskBudgetController } from '@forgex/shared';
 import { Advisor, type AdvisorStage, type AdvisorReview } from './advisor.js';
@@ -110,7 +110,7 @@ export interface BackgroundLoopBridge {
 
 export interface LoopRunOptions {
   signal: AbortSignal;
-  metrics: MetricsCollector;
+  metrics: RunMetricsCollector;
   budgetLedger?: TaskBudgetController;
   contextProfile?: 'standard' | 'compact';
   verificationCommands?: readonly CodingVerificationCommand[];
