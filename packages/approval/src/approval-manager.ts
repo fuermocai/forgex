@@ -22,7 +22,6 @@ import type {
   ApprovalRequest,
   ApprovalRiskLevel,
   ApprovalScope,
-  ApprovalStatus,
 } from './types.js';
 import {
   newApprovalId,
@@ -38,6 +37,21 @@ import { ApprovalAudit } from './audit/approval-audit.js';
 export type HumanApprovalHandler = (
   request: ApprovalRequest,
 ) => Promise<{ approved: boolean; approver: string; reason?: string }>;
+
+export interface ApprovalWaitOptions {
+  signal?: AbortSignal;
+  /** Maximum time to wait for a human decision, default 120 seconds. */
+  timeoutMs?: number;
+}
+
+type HumanDecision = Awaited<ReturnType<HumanApprovalHandler>>;
+type ApprovalInterruption = 'timeout' | 'cancelled';
+type WaitDecision = HumanDecision & { interruption?: ApprovalInterruption };
+export interface ApprovalResult {
+  approved: boolean;
+  record: ApprovalRecord;
+  interruption?: ApprovalInterruption;
+}
 
 export interface ApprovalManagerOptions {
   /** 审批存储 */
@@ -80,6 +94,10 @@ export class ApprovalManager {
     this.applicant = options.applicant ?? 'forgex-agent';
   }
 
+  get interactive(): boolean {
+    return typeof this.handler === 'function';
+  }
+
   /**
    * 请求审批。
    *
@@ -92,7 +110,7 @@ export class ApprovalManager {
    *
    * @returns 审批结果（approved/denied）和审批记录
    */
-  async requestApproval(params: RequestApprovalParams): Promise<{ approved: boolean; record: ApprovalRecord }> {
+  async requestApproval(params: RequestApprovalParams, options: ApprovalWaitOptions = {}): Promise<ApprovalResult> {
     const paramHash = hashParams(params.operation, params.params);
     const scope: ApprovalScope = {
       operation: params.operation,
@@ -101,10 +119,19 @@ export class ApprovalManager {
       expiresAt: expiryIso(params.ttlMs ?? this.defaultTtlMs),
     };
 
-    // 检查是否已有有效审批
-    if (this.store.hasValidApproval(paramHash)) {
+    // Cached approvals cannot override the current policy or cross scope boundaries.
+    const productionDenied = this.policy.isProductionDefaultDeny(params.riskLevel);
+    const requiresDecision = !this.policy.isAutoAllowed(params.riskLevel)
+      && this.policy.getRequirement(params.riskLevel) !== 'optional';
+    if (!options.signal?.aborted && !productionDenied) {
       const existing = this.store.listByScope(paramHash).find(
-        (r) => r.status === 'approved' && r.scope.expiresAt > approvalNowIso(),
+        (r) => r.status === 'approved'
+          && r.scope.expiresAt > approvalNowIso()
+          && r.scope.operation === params.operation
+          && r.scope.targetEnvironment === params.targetEnvironment
+          && r.riskLevel === params.riskLevel
+          && r.applicant === this.applicant
+          && (!requiresDecision || !['', 'auto', 'auto-optional', 'system'].includes(r.approver)),
       );
       if (existing) {
         return { approved: true, record: existing };
@@ -126,80 +153,20 @@ export class ApprovalManager {
     this.store.create(record);
     await this.audit.recordRequest(record);
 
-    // L0 自动放行
+    if (options.signal?.aborted) {
+      return this.finish(record, { approved: false, approver: 'system', reason: '审批已取消', interruption: 'cancelled' });
+    }
+    if (productionDenied) {
+      return this.finish(record, { approved: false, approver: 'system', reason: '生产环境 L3 操作默认拒绝' });
+    }
     if (this.policy.isAutoAllowed(params.riskLevel)) {
-      this.store.updateStatus(record.id, 'approved', 'auto');
-      record.status = 'approved';
-      record.approver = 'auto';
-      record.decidedAt = approvalNowIso();
-      return { approved: true, record };
+      return this.finish(record, { approved: true, approver: 'auto' });
     }
-
-    // 生产环境 L3 默认拒绝
-    if (this.policy.isProductionDefaultDeny(params.riskLevel)) {
-      this.store.updateStatus(record.id, 'denied', 'system', '生产环境 L3 操作默认拒绝');
-      record.status = 'denied';
-      record.denialReason = '生产环境 L3 操作默认拒绝';
-      return { approved: false, record };
+    if (this.policy.getRequirement(params.riskLevel) === 'optional') {
+      return this.finish(record, { approved: true, approver: 'auto-optional' });
     }
-
-    // L3 必须人工审批
-    if (this.policy.requiresHumanApproval(params.riskLevel)) {
-      if (!this.handler) {
-        // 非交互模式，默认拒绝
-        this.store.updateStatus(record.id, 'denied', 'system', '非交互模式，L3 操作默认拒绝');
-        record.status = 'denied';
-        record.denialReason = '非交互模式，L3 操作默认拒绝';
-        return { approved: false, record };
-      }
-
-      const request: ApprovalRequest = {
-        id: record.id,
-        operation: record.operation,
-        riskLevel: record.riskLevel,
-        summary: record.summary,
-        params: params.params,
-        scope: record.scope,
-        applicant: record.applicant,
-        createdAt: record.createdAt,
-      };
-
-      const decision = await this.handler(request);
-      if (decision.approved) {
-        this.store.updateStatus(record.id, 'approved', decision.approver);
-        record.status = 'approved';
-        record.approver = decision.approver;
-        record.decidedAt = approvalNowIso();
-        await this.audit.recordDecision(record, 'approved', decision.approver);
-        return { approved: true, record };
-      } else {
-        this.store.updateStatus(record.id, 'denied', decision.approver, decision.reason ?? '用户拒绝');
-        record.status = 'denied';
-        record.approver = decision.approver;
-        record.denialReason = decision.reason ?? '用户拒绝';
-        record.decidedAt = approvalNowIso();
-        await this.audit.recordDecision(record, 'denied', decision.approver);
-        return { approved: false, record };
-      }
-    }
-
-    // L1 可选、L2 必须（但无 handler 时 L2 也拒绝）
-    const requirement = this.policy.getRequirement(params.riskLevel);
-    if (requirement === 'optional') {
-      // L1 可选：无 handler 时放行
-      this.store.updateStatus(record.id, 'approved', 'auto-optional');
-      record.status = 'approved';
-      record.approver = 'auto-optional';
-      record.decidedAt = approvalNowIso();
-      return { approved: true, record };
-    }
-
-    // L2 必须：无 handler 时拒绝
     if (!this.handler) {
-      this.store.updateStatus(record.id, 'denied', 'system', '非交互模式，L2 操作被拒绝');
-      record.status = 'denied';
-      record.denialReason = '非交互模式，L2 操作被拒绝';
-      return { approved: false, record };
+      return this.finish(record, { approved: false, approver: 'system', reason: '非交互模式，操作默认拒绝' });
     }
 
     const request: ApprovalRequest = {
@@ -212,22 +179,69 @@ export class ApprovalManager {
       applicant: record.applicant,
       createdAt: record.createdAt,
     };
-
-    const decision = await this.handler(request);
-    if (decision.approved) {
-      this.store.updateStatus(record.id, 'approved', decision.approver);
-      record.status = 'approved';
-      record.approver = decision.approver;
-      record.decidedAt = approvalNowIso();
-      await this.audit.recordDecision(record, 'approved', decision.approver);
-      return { approved: true, record };
-    } else {
-      this.store.updateStatus(record.id, 'denied', decision.approver, decision.reason ?? '用户拒绝');
-      record.status = 'denied';
-      record.denialReason = decision.reason ?? '用户拒绝';
-      await this.audit.recordDecision(record, 'denied', decision.approver);
-      return { approved: false, record };
+    const decision = await this.waitForHuman(this.handler, request, options);
+    // A late handler result must never become a reusable approval.
+    if (options.signal?.aborted) {
+      return this.finish(record, { approved: false, approver: 'system', reason: '审批已取消', interruption: 'cancelled' });
     }
+    if (decision.approved && record.scope.expiresAt <= approvalNowIso()) {
+      return this.finish(record, { approved: false, approver: 'system', reason: '审批已过期' });
+    }
+    return this.finish(record, decision);
+  }
+
+  private waitForHuman(
+    handler: HumanApprovalHandler,
+    request: ApprovalRequest,
+    options: ApprovalWaitOptions,
+  ): Promise<WaitDecision> {
+    const requestedTimeout = options.timeoutMs ?? 120_000;
+    const timeoutMs = Number.isFinite(requestedTimeout)
+      ? Math.min(2_147_483_647, Math.max(1, requestedTimeout))
+      : 120_000;
+    const signal = options.signal;
+    return new Promise<WaitDecision>((resolve) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const finish = (decision: WaitDecision) => {
+        if (settled) return;
+        settled = true;
+        if (timer !== undefined) clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+        resolve(decision);
+      };
+      const onAbort = () => finish({
+        approved: false, approver: 'system', reason: '审批已取消', interruption: 'cancelled',
+      });
+      if (signal?.aborted) {
+        onAbort();
+        return;
+      }
+      signal?.addEventListener('abort', onAbort, { once: true });
+      timer = setTimeout(() => finish({
+        approved: false, approver: 'system', reason: '审批超时', interruption: 'timeout',
+      }), timeoutMs);
+      void Promise.resolve().then(() => handler(request)).then(
+        (decision) => finish(decision),
+        () => finish({ approved: false, approver: 'system', reason: '审批回调异常' }),
+      );
+    });
+  }
+
+  private async finish(record: ApprovalRecord, decision: WaitDecision): Promise<ApprovalResult> {
+    const status = decision.approved ? 'approved' : 'denied';
+    const reason = decision.approved ? undefined : (decision.reason ?? '用户拒绝');
+    this.store.updateStatus(record.id, status, decision.approver, reason);
+    record.status = status;
+    record.approver = decision.approver;
+    record.decidedAt = approvalNowIso();
+    if (reason !== undefined) record.denialReason = reason;
+    await this.audit.recordDecision(record, status, decision.approver);
+    return {
+      approved: decision.approved,
+      record,
+      ...(decision.interruption ? { interruption: decision.interruption } : {}),
+    };
   }
 
   /** 撤销审批 */
@@ -253,7 +267,7 @@ export class ApprovalManager {
     return this.store.expireOutdated();
   }
 
-  /** 检查指定操作+参数是否已有有效审批 */
+  /** Hash-only lookup for diagnostics; requestApproval performs authoritative scoped checks. */
   hasValidApproval(operation: string, params: Record<string, unknown>): boolean {
     const paramHash = hashParams(operation, params);
     return this.store.hasValidApproval(paramHash);
