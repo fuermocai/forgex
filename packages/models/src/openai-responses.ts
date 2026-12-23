@@ -159,6 +159,8 @@ function buildBody(config: Readonly<ModelConfig>, request: ChatRequest): Record<
     store: false,
     stream: true,
   };
+  // Opt-in only; preserve the existing request for hosts without a cache key.
+  if (config.promptCacheKey) body.prompt_cache_key = config.promptCacheKey;
   if (request.tools && request.tools.length > 0) {
     body.tools = request.tools.map((tool) => ({
       type: 'function',
