@@ -41,3 +41,7 @@ export type {
   ForgeXTurnEndReason,
   ForgeXWorkspaceResolver,
 } from './types.js';
+
+export { createForgeXTaskHarness } from './task-harness.js';
+export type { ForgeXTaskHarness, ForgeXTaskHarnessDeps, ForgeXTaskHarnessOptions, ForgeXTaskSnapshot, ForgeXTaskResult } from './task-harness.js';
+export type { HarnessExecutionSummary as ForgeXTaskExecutionSummary, HarnessGateVerdict as ForgeXTaskGateVerdict, HarnessEvent as ForgeXTaskEvent, HarnessPhase as ForgeXTaskPhase, HarnessStatus as ForgeXTaskStatus, HarnessContext as ForgeXTaskContext, HarnessRepairState as ForgeXTaskRepairState } from '@forgex/core';
