@@ -674,7 +674,7 @@ export class Agent {
     this.events.emit({
       type: 'notice',
       level: 'info',
-      message: `已切换会话 ${id}（${target.title ?? '未命名'}，已恢复 ${restored.length} 条消息）`,
+      message: `已切换到会话「${target.title?.trim() || '未命名会话'}」（恢复 ${restored.length} 条消息）`,
       ts: Date.now(),
     });
     return { sessionId: id, title: target.title, messageCount: restored.length };

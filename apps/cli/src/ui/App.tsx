@@ -16,6 +16,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Static, Text, useApp, useInput, useStdout } from 'ink';
 import stringWidth from 'string-width';
+import type { SessionRecord } from '@forgex/core';
 import { fileDisplayText, formatMs, redactText, type AgentEvent, type ApprovalRequest, type FileChangePreview, type RunMetrics } from '@forgex/shared';
 import type { ModelConfig } from '@forgex/models';
 import type { ForgeRuntime } from '../runtime/create-runtime.js';
@@ -109,7 +110,8 @@ const COMMANDS = [
   { name: '/plan', desc: '计划模式：只读，只出方案不改代码' },
   { name: '/connect', desc: '连接模型向导（provider → baseUrl → Key → 模型）' },
   { name: '/context', desc: '查看上下文 token 用量' },
-  { name: '/session', desc: '查看当前会话 ID，或列出/切换历史会话' },
+  { name: '/sessions', desc: '打开会话列表，用方向键切换历史会话' },
+  { name: '/session', desc: '打开会话列表，或按 ID / 序号直接切换' },
   { name: '/queue', desc: '查看运行中排队的指令' },
   { name: '/queue-remove', desc: '移除队列项：/queue-remove <id>' },
   { name: '/followup', desc: '当前任务完成后执行：/followup <指令>' },
@@ -143,9 +145,10 @@ const HELP = [
   '  /plan     进入/退出计划模式（只读，只出计划不改代码）',
   '  /connect  连接模型向导：选提供方 → 确认 baseUrl → 输入 Key → 选模型',
   '  /context  显示上下文 token 估算',
-  '  /session       显示当前会话 id',
-  '  /session list  列出当前工作区的最近会话',
-  '  /session <id>  切换到指定会话（恢复其历史上下文）',
+  '  /sessions      打开会话列表；↑/↓ 选择，Enter 切换，Esc 返回',
+  '  /session       同 /sessions',
+  '  /session current  显示当前会话标题',
+  '  /session <序号|id>  切换到列表中的序号或指定会话 id',
   '  /queue    查看运行中排队的指令；运行时普通输入会作为 steering 插入',
   '  /queue-remove <id>  移除尚未执行的队列项',
   '  /followup <指令>  当前任务完成后执行',
@@ -192,6 +195,9 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
   /** `/key` 不带参数时进入的隐藏输入态：输入内容以 • 显示，回车提交、Esc 取消 */
   const [keyEntry, setKeyEntry] = useState(false);
   const [activeTools, setActiveTools] = useState<ActiveTool[]>([]);
+  const [sessionPickerSessions, setSessionPickerSessions] = useState<SessionRecord[] | null>(null);
+  const [sessionPickerIndex, setSessionPickerIndex] = useState(0);
+  const [sessionTitle, setSessionTitle] = useState(() => runtime.store.getSession(agent.sessionId)?.title ?? '新会话');
   const [paletteIndex, setPaletteIndex] = useState(0);
   const [modePicker, setModePicker] = useState(false);
   const [modePickerIndex, setModePickerIndex] = useState(0);
@@ -341,13 +347,16 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
           push('tool', event.name, { detail, status: ok ? 'ok' : 'fail', fileChanges: ok ? event.fileChanges : undefined });
           break;
         }
-        case 'session:rotated':
+        case 'session:rotated': {
+          const nextTitle = runtime.store.getSession(event.toSessionId)?.title ?? '新会话';
+          setSessionTitle(nextTitle);
           push(
             'notice',
             `上下文已占用 ${Math.round(event.usageRatio * 100)}% ≥ ${Math.round(event.threshold * 100)}%：` +
-              `已交接至新会话 ${event.toSessionId}（父会话 ${event.fromSessionId} 记录保留）`,
+              `已交接至「${nextTitle}」，旧会话记录保留`,
           );
           break;
+        }
         case 'notice':
           push(event.level === 'error' ? 'error' : 'notice', event.message);
           break;
@@ -669,6 +678,24 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
 
   /* ---------------- 斜杠命令 ---------------- */
 
+  const switchSession = useCallback((sessionId: string) => {
+    if (busy || connecting) {
+      push('notice', '当前任务运行中，结束或 Ctrl+C 取消后再切换会话');
+      return;
+    }
+    try {
+      agent.switchSession(sessionId);
+      setSessionTitle(runtime.store.getSession(agent.sessionId)?.title ?? '未命名会话');
+      setContextTokens(agent.contextTokens());
+      setModelName(agent.modelName);
+      setMode(agent.permissionMode);
+      setPlanMode(agent.isPlanMode);
+      setMetrics(null);
+    } catch (err) {
+      push('error', `切换会话失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  }, [agent, busy, connecting, push, runtime]);
+
   const handleSlash = useCallback(
     (text: string) => {
       const [name = '', ...rest] = text.split(/\s+/);
@@ -702,41 +729,46 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
         case '/help':
           push('notice', [...HELP.split('\n'), ...agent.listExtensionCommands().map((command) => `  /${command.name}  ${command.description}`)].join('\n'));
           return;
-        case '/session': {
-          if (!arg) {
-            push('notice', `会话 id: ${agent.sessionId}（/session list 查看最近会话，/session <id> 切换）`);
+        case '/session':
+        case '/sessions': {
+          if (arg === 'current') {
+            push('notice', `当前会话：${runtime.store.getSession(agent.sessionId)?.title ?? '新会话'}`);
             return;
           }
-          if (arg === 'list') {
-            // 先按工作区过滤再截断数量（与桌面端 listSessions(100) 一致），避免其他工作区的会话占满窗口
-            const sessions = runtime.store.listSessions(100)
+          if (!arg || arg === 'list') {
+            if (busy || connecting) {
+              push('notice', '当前任务运行中，结束或 Ctrl+C 取消后再切换会话');
+              return;
+            }
+            const sessions = runtime.store.listSessions(Number.MAX_SAFE_INTEGER)
               .filter((item) => item.workspace === workspace)
-              .slice(0, 20);
+              .slice(0, 30);
             if (sessions.length === 0) {
               push('notice', '当前工作区暂无历史会话');
               return;
             }
-            push('notice', [
-              '最近会话（* 为当前会话）:',
-              ...sessions.map((item) =>
-                `${item.id === agent.sessionId ? '*' : ' '} ${item.id}  ${item.updatedAt}  ${item.model}  ${item.title ?? '(未命名)'}`),
-              '用法：/session <id> 切换会话',
-            ].join('\n'));
+            const currentIndex = sessions.findIndex((item) => item.id === agent.sessionId);
+            setSessionPickerIndex(Math.max(0, currentIndex));
+            setSessionPickerSessions(sessions);
             return;
           }
-          if (busy) {
+          if (busy || connecting) {
             push('notice', '当前任务运行中，结束或 Ctrl+C 取消后再切换会话');
             return;
           }
-          try {
-            agent.switchSession(arg);
-            setContextTokens(agent.contextTokens());
-            setModelName(agent.modelName);
-            setMode(agent.permissionMode);
-            setPlanMode(agent.isPlanMode);
-          } catch (err) {
-            push('error', `切换会话失败：${err instanceof Error ? err.message : String(err)}`);
+          if (/^\d+$/.test(arg)) {
+            const index = Number(arg) - 1;
+            const target = runtime.store.listSessions(Number.MAX_SAFE_INTEGER)
+              .filter((item) => item.workspace === workspace)
+              .slice(0, 30)[index];
+            if (!target) {
+              push('error', `会话序号无效：${arg}（输入 /sessions 查看列表）`);
+              return;
+            }
+            switchSession(target.id);
+            return;
           }
+          switchSession(arg);
           return;
         }
         case '/queue': {
@@ -911,7 +943,7 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
           }
       }
     },
-    [agent, applyKey, busy, exit, push, runReview, runtime, switchModel],
+    [agent, applyKey, busy, connecting, exit, push, runReview, runtime, switchModel, switchSession, workspace],
   );
 
   const rememberCommand = useCallback((text: string) => {
@@ -1027,6 +1059,7 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
         setActiveTools([]);
         setContextTokens(agent.contextTokens());
       });
+    setSessionTitle(runtime.store.getSession(agent.sessionId)?.title ?? '新会话');
   }, [advanceWizard, agent, applyKey, busy, connecting, handleSlash, input, keyEntry, push, rememberCommand, runtime, wizard, wizardSelectionIndex, workspace]);
 
   /* ---------------- 输入编辑 ---------------- */
@@ -1161,6 +1194,24 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
         bridge.cancel();
         setApproval(null);
         push('notice', '已取消审批（按拒绝处理）');
+      }
+      return;
+    }
+
+    if (sessionPickerSessions) {
+      if (key.upArrow || key.downArrow) {
+        setSessionPickerIndex((index) => (index + (key.downArrow ? 1 : -1) + sessionPickerSessions.length) % sessionPickerSessions.length);
+        return;
+      }
+      if (key.escape || (key.ctrl && char === 'c')) {
+        setSessionPickerSessions(null);
+        return;
+      }
+      if (key.return) {
+        const selected = sessionPickerSessions[sessionPickerIndex];
+        setSessionPickerSessions(null);
+        if (selected) switchSession(selected.id);
+        return;
       }
       return;
     }
@@ -1360,7 +1411,15 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
         <WizardPanel wizard={wizard} input={input} cursor={cursor} modelName={modelName} selectedIndex={wizardSelectionIndex} width={panelWidth} />
       ) : (
         <>
-          {modePicker ? <ModePicker selectedIndex={modePickerIndex} current={mode} width={panelWidth} /> : null}
+          {sessionPickerSessions ? (
+            <SessionPickerPanel
+              sessions={sessionPickerSessions}
+              selectedIndex={sessionPickerIndex}
+              currentSessionId={agent.sessionId}
+              width={panelWidth}
+              height={height}
+            />
+          ) : modePicker ? <ModePicker selectedIndex={modePickerIndex} current={mode} width={panelWidth} /> : null}
           {visiblePalette.length > 0 ? (
             <CommandPalette
               commands={visiblePalette}
@@ -1390,7 +1449,7 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
                       ? '运行中，Ctrl+C 取消'
                       : connecting
                         ? '连接中…'
-                        : '输入消息 · Enter 发送 · Shift+Enter 换行 · ↑/↓ 命令历史'}
+                        : `${sessionTitle} · 输入消息 · Enter 发送 · Shift+Enter 换行 · ↑/↓ 命令历史`}
                 </Text>
               </Box>
             ) : (
@@ -1870,6 +1929,45 @@ function renderInline(text: string): React.ReactNode[] {
 /* ------------------------------------------------------------------ */
 /* 文案与工具函数                                                      */
 /* ------------------------------------------------------------------ */
+
+function SessionPickerPanel({
+  sessions,
+  selectedIndex,
+  currentSessionId,
+  width,
+  height,
+}: {
+  sessions: ReadonlyArray<SessionRecord>;
+  selectedIndex: number;
+  currentSessionId: string;
+  width: number;
+  height: number;
+}): React.ReactElement {
+  const maxItems = Math.max(1, Math.min(7, height - 14));
+  const start = Math.min(Math.max(0, selectedIndex - maxItems + 1), Math.max(0, sessions.length - maxItems));
+  const visible = sessions.slice(start, start + maxItems);
+  return (
+    <Box marginTop={1} width={Math.max(1, width)} flexDirection="column" borderStyle="round" borderColor={THEME.accent} paddingX={1}>
+      <Text color={THEME.accent} bold>切换会话 · ↑/↓ 选择 · Enter 打开 · Esc 返回</Text>
+      {visible.map((session, offset) => {
+        const index = start + offset;
+        const current = session.id === currentSessionId;
+        const selected = index === selectedIndex;
+        const updatedAt = new Date(session.updatedAt);
+        const dateLabel = Number.isNaN(updatedAt.getTime())
+          ? session.updatedAt
+          : updatedAt.toLocaleString(undefined, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+        const title = session.title?.trim() || '新会话';
+        return (
+          <Text key={session.id} color={selected ? THEME.accent : THEME.muted} inverse={selected} wrap="truncate-end">
+            {selected ? ' ❯ ' : '   '}{index + 1}. {current ? '当前 · ' : ''}{title}  ·  {dateLabel}  ·  {session.model}
+          </Text>
+        );
+      })}
+      <Text dimColor>显示 {start + 1}-{Math.min(start + visible.length, sessions.length)} / {sessions.length} · 也可输入 /session 序号</Text>
+    </Box>
+  );
+}
 
 function ModePicker({ selectedIndex, current, width }: { selectedIndex: number; current: string; width: number }): React.ReactElement {
   return (

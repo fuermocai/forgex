@@ -45,13 +45,13 @@ async function promptConfirm(question: string): Promise<boolean> {
   }
 }
 
-/** 扁平列表文本：默认路径保持与旧版完全一致的输出 */
+/** 扁平列表文本：标题优先展示，ID 作为可复制的恢复定位符 */
 export function formatSessionList(sessions: ReadonlyArray<SessionRecord>, dbPath: string): string {
   if (sessions.length === 0) return '暂无会话记录\n';
   const lines = [`最近 ${sessions.length} 个会话（事件日志: ${dbPath}）`, ''];
   for (const session of sessions) {
     const title = session.title ?? '(未命名)';
-    lines.push(`${session.id}  ${session.updatedAt}  ${session.model}  ${title}`);
+    lines.push(`${title}  ${session.updatedAt}  ${session.model}  [id: ${session.id}]`);
   }
   lines.push('', '使用 forgex chat --session <id> 恢复会话；forgex run --session <id> "..." 继续任务。');
   return `${lines.join('\n')}\n`;
@@ -63,7 +63,7 @@ function describeNode(node: SessionTreeNode): string {
   const label = node.relation === 'orphan'
     ? `${RELATION_LABEL.orphan}，父会话 ${session.parentSessionId ?? '未知'} 已删除或不可见`
     : RELATION_LABEL[node.relation];
-  return `${session.id}  [${label}]  ${session.updatedAt}  ${session.model}  ${title}`;
+  return `${title}  [${label}]  ${session.updatedAt}  ${session.model}  [id: ${session.id}]`;
 }
 
 /** 树中包含的会话总数（含子树） */

@@ -83,7 +83,9 @@ forgex
 | `/connect` | 配置 Provider、API Key、模型，并测试连通性 |
 | `/key <API Key>` | 保存 API Key（持久化到凭据文件，重开会话仍可用） |
 | `/context` | 查看当前上下文 token 估算 |
-| `/session` | 查看当前会话 ID |
+| `/sessions`、`/session` | 打开当前工作区会话选择器；用 ↑/↓ 选择，Enter 切换，Esc 返回 |
+| `/session current` | 查看当前会话标题 |
+| `/session <序号或 id>` | 直接切换会话 |
 | `/workers`、`/worker <id>` | 查看本地 worker 状态、资源用量和摘要 |
 | `/steer <id> <指令>`、`/cancel-worker <id>` | 指引或取消运行中的 worker |
 | `/retry-worker <id>`、`/wait-worker <id>` | 重试或等待 worker |

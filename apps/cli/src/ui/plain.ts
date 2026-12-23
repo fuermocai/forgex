@@ -112,8 +112,8 @@ export async function runPlainChat(runtime: ForgeRuntime, bridge: ApprovalBridge
       printHelp(agent.listExtensionCommands());
       continue;
     }
-    if (text === '/session') {
-      stdout.write(`会话 id: ${agent.sessionId}\n`);
+    if (text === '/session' || text === '/session current') {
+      stdout.write(`当前会话：${runtime.store.getSession(agent.sessionId)?.title ?? '新会话'}\n`);
       continue;
     }
     if (text === '/context') {
@@ -266,10 +266,10 @@ export async function runPlainChat(runtime: ForgeRuntime, bridge: ApprovalBridge
       }
       // 上下文达到阈值后已交接给新会话：明确显示新会话 id（旧会话记录保留）
       if (result.rotation) {
+        const title = runtime.store.getSession(result.rotation.toSessionId)?.title ?? '新会话';
         stdout.write(
           `[会话轮换] 上下文已占用 ${Math.round(result.rotation.usageRatio * 100)}% ≥ ` +
-            `${Math.round(result.rotation.threshold * 100)}%，新会话 id: ${result.rotation.toSessionId}` +
-            `（父会话 ${result.rotation.fromSessionId} 记录与消息保留）\n`,
+            `${Math.round(result.rotation.threshold * 100)}%，已交接至「${title}」（旧会话记录与消息保留）\n`,
         );
       }
       if (result.reason !== 'completed') {
@@ -397,7 +397,7 @@ function printHelp(extensionCommands: ReadonlyArray<{ name: string; description:
       '  /mode [模式]      查看或切换权限模式（/mode plan、/mode agent 控制计划模式）',
       '  /plan             进入或退出计划模式（只读，只出计划）',
       '  /connect          提示退出后运行 forgex connect（完整向导）',
-      '  /session          显示当前会话 id',
+      '  /session          显示当前会话标题',
       '  /context          显示上下文 token 估算',
       '  /queue            查看运行中排队输入；普通输入会作为 steering',
       '  /followup <文本>  当前任务完成后执行',

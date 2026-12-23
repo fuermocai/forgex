@@ -2,7 +2,7 @@
  * `forgex sessions` 命令测试：默认扁平列表、--tree 会话树、delete 语义。
  *
  * 覆盖验收项：
- *  - 默认列表输出保持兼容（--tree 才切换为树）；
+ *  - 默认列表优先显示标题，--tree 才切换为树；
  *  - 删除的确认 / 拒绝 / --yes / 不存在 ID / 缺 ID；
  *  - 删除父会话后子会话仍可见；
  *  - 删除只追加删除事件，消息仍保留。
@@ -73,8 +73,8 @@ describe('sessions 参数解析', () => {
   });
 });
 
-describe('sessions 默认扁平列表（兼容）', () => {
-  it('输出格式与旧版一致，且不渲染树连接符', async () => {
+describe('sessions 默认扁平列表', () => {
+  it('标题优先显示并保留可复制 ID，且不渲染树连接符', async () => {
     seed((store) => {
       store.createSession({ id: 's_keep', workspace: dir, model: 'test-model', title: '旧格式会话' });
       store.appendMessage('s_keep', { role: 'user', content: 'hi' });
@@ -88,7 +88,7 @@ describe('sessions 默认扁平列表（兼容）', () => {
     expect(code).toBe(0);
     expect(text).toBe(formatSessionList([record], dbPath));
     expect(text).toContain(`最近 1 个会话（事件日志: ${dbPath}）`);
-    expect(text).toContain(`${record.id}  ${record.updatedAt}  ${record.model}  ${record.title}`);
+    expect(text).toContain(`${record.title}  ${record.updatedAt}  ${record.model}  [id: ${record.id}]`);
     expect(text).toContain('使用 forgex chat --session <id> 恢复会话');
     expect(text).not.toContain('会话树：');
     expect(text).not.toContain('├─');
