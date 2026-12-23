@@ -11,3 +11,4 @@ export * from './guards/workspace-guard.js';
 export * from './guards/command-guard.js';
 export * from './approval/approval-manager.js';
 export * from './audit/audit-logger.js';
+export * from './approval/decision-wait.js';
