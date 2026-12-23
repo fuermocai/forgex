@@ -84,7 +84,28 @@ For filesystem tools, resolve paths through `context.workspace.resolve()` and de
 - Permission mode defaults to `standard`; `write_file`, `edit_file`, and `edit_file_hashline` edits inside writable workspace roots are auto-approved. Other writes and command execution require approval by default. Set `requireApprovalForWrite: true` to ask before each ordinary file edit. If no approval handler is supplied, approval requests are denied.
 - Hard policy denials stay active in every permission mode.
 - Session events are kept in memory by default. `sessionPath` enables durable sessions; evidence and separate audit files are opt-in.
-- The SDK is the single-Agent runtime layer. CLI task Harness, TUI, Desktop UI, and CLI-managed subagent worktrees remain application-layer features.
+- The SDK provides the single-Agent runtime plus a host-injected task Harness facade. TUI, Desktop UI, CLI task persistence and CLI-managed subagent worktrees remain application-layer features.
+
+## Host-provided task orchestration
+
+The SDK also exposes `createForgeXTaskHarness`, a facade over the same state machine used by the CLI. The host supplies trusted planning, step execution and deterministic verification callbacks, an explicit approval hook where required, optional bounded repair, and snapshot persistence. The facade does not register tools, execute commands, or grant permissions. Use the runtime's policy-controlled tools for side effects; validate persisted snapshots and reconcile uncertain execution outcomes before resuming. An interrupted gate or repair is blocked rather than replayed automatically.
+
+```ts
+import { createForgeXTaskHarness } from 'forgex-agent/sdk';
+
+const harness = createForgeXTaskHarness({
+  generatePlan: async (goal) => ({ goal }),
+  executePlan: async (plan, ctx) => {
+    // Replace with host-managed, independently verified step execution.
+    // This deliberately reports no completed work rather than a fake pass.
+    return { completed: 0, failed: 0, cancelled: 0, total: 1, status: 'pending' };
+  },
+  runGate: async () => ({ verdict: 'unverified' as const }),
+});
+const result = await harness.run({ goal: 'A host-managed task', approve: async () => false });
+```
+
+CLI-specific project discovery, task storage, worktrees and policy configuration are not automatically installed by this factory. A host must implement those integrations explicitly.
 
 ## Build
 
