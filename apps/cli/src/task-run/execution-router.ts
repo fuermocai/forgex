@@ -37,6 +37,7 @@ export function resolveExecutionRoute(value: string | undefined, incompatible: b
   return configuredTests?{path:'repair',reason:'local_edit_configured_tests'}:{path:'fast',reason:'local_edit'};
 }
 
+/** @deprecated Use resolveExecutionRoute to retain the route reason. Kept for compatibility. */
 export function resolveExecutionPath(value: string | undefined, incompatible: boolean, prompt = '', configuredTests = false): ExecutionPath {
   return resolveExecutionRoute(value,incompatible,prompt,configuredTests).path;
 }
