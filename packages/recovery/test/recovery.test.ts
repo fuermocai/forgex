@@ -310,3 +310,16 @@ describe('RecoveryManager', () => {
     await expect(manager.recover('nonexistent', {})).rejects.toThrow('检查点不存在');
   });
 });
+
+describe('RecoveryPlanner unknown operations', () => {
+  it('does not retry operations without trusted idempotency classification', () => {
+    const cp = {
+      id: 'cp1', workflowRunId: 'r1', workflowId: 'wf', currentStepId: 'step-2',
+      completedSteps: ['step-1'], environmentSnapshot: makeEnv(), policyVersion: 'v1',
+      idempotencyKeys: ['k1'], createdAt: '', updatedAt: '',
+    };
+    const result = new RecoveryPlanner().plan(cp, 'step-2', { 'step-2': 'unknown' });
+    expect(result.requiresManualConfirmation).toEqual(['step-1', 'step-2']);
+    expect(result.retrySteps).toEqual([]);
+  });
+});
