@@ -21,16 +21,21 @@ ForgeX 是以 TypeScript 为主、本地运行的 Coding 与 DevOps Agent，并�
 - `apps/cli/src/main.ts`：命令入口和帮助信息。
 - `apps/cli/src/commands/`：CLI 命令实现。
 - `apps/cli/src/runtime/`：运行时创建和 CLI 专属 Worker 管理。
-- `apps/cli/src/task-run/`：任务计划、Harness 装配、质量门禁、持久化、worktree 和恢复。
+- `apps/cli/src/task-run/`：任务计划、Harness/门禁/恢复装配、持久化与 worktree 生命周期。
 - `packages/core/src/agent/`：Agent facade、模型与工具循环、上下文轮换和 Advisor。
 - `packages/core/src/planning/`：结构化计划、步骤执行、验收和 Checkpoint。
-- `packages/core/src/runtime/`：工具分发和运行时服务，包括分层任务预算账本。
+- `packages/core/src/runtime/`：工具分发、UnifiedHarness 和运行时服务，包括分层任务预算账本。
 - `packages/tools/`：文件、命令、Git、浏览器、LSP、DAP 和代码会话等工具。
 - `packages/security/`：策略、工作区校验、命令校验、审批和审计接入。
 - `packages/sandbox/`：OS 沙箱 Provider 和能力探测。
 - `packages/models/`：模型 Provider 和路由。
 - `packages/shared/`：跨 package 类型和运行时契约。
-- `packages/devops/`、`packages/integrations/`、`packages/workflows/`、`packages/recovery/`、`packages/requirement-engine/`：配套能力。
+- `packages/recovery/`：CLI 任务安全恢复与工作流检查点兼容能力；不自动重放未知副作用。
+- `packages/quality-gate/`：生产命令门禁与项目探测，执行器由宿主注入。
+- `packages/approval/`：持久化授权策略；人工等待生命周期复用 security，CLI 逐次审批仍由 security 管理。
+- `packages/sdk/`：宿主 Agent 和任务 Harness facade。
+- `packages/autonomous/`、`packages/orchestrator/`：独立实验/兼容能力，不作为 CLI 的第二条执行主链。
+- `packages/devops/`、`packages/integrations/`、`packages/workflows/`、`packages/requirement-engine/`：配套能力。
 - `crates/executor/`：Rust 进程执行器。
 - `eval/task/`：任务生命周期评测和场景。
 
