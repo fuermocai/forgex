@@ -34,7 +34,7 @@ const PLAN_PROMPT = `你是任务拆解器。根据下方用户请求，输出�
 - 只输出 JSON，不要任何解释文字或 Markdown 代码块标记。
 - step_id 必须唯一，用 step_ + 3位数字格式。
 - risk_level 只能是 read | modify | run | deploy | critical 之一。
-- verification.type 只能是 tool_return_ok | file_exists | file_changed | file_content | command_exit_zero | git_no_conflict | custom | auto。
+- verification.type 只能是 tool_return_ok | file_exists | file_changed | file_content | command_exit_zero | git_no_conflict | auto。
 - 验收本步骤创建或修改文件时必须用 file_changed；新建文件用 write_file，修改已有文件用 edit_file 或 edit_file_hashline；file_exists 仅用于只要求文件已存在的步骤。
 - 需要验证文件内容时使用 file_content，并提供 target 与 expected_content（目标文件的完整预期内容）。
 - 每个 step 的 dependencies 必须引用前面已声明的 step_id，不能悬空。
@@ -50,7 +50,7 @@ import type { VerificationCommand } from '../config/verification.js';
 
 const ALLOWED_RISK: ReadonlySet<string> = new Set(['read', 'modify', 'run', 'deploy', 'critical']);
 const ALLOWED_VERIFY: ReadonlySet<string> = new Set([
-  'tool_return_ok', 'file_exists', 'file_changed', 'file_content', 'command_exit_zero', 'git_no_conflict', 'custom', 'auto',
+  'tool_return_ok', 'file_exists', 'file_changed', 'file_content', 'command_exit_zero', 'git_no_conflict', 'auto',
 ]);
 const ALLOWED_TOOLS: ReadonlySet<string> = new Set([
   'read_file', 'list_directory', 'grep_search', 'edit_file', 'edit_file_hashline', 'write_file', 'delete_file',
