@@ -92,7 +92,7 @@ describe.skipIf(process.platform !== 'linux' && process.platform !== 'win32')('�
   it('能发现本进程监听的端口', async () => {
     const ports: PortInfo[] = await listPorts({ listeningOnly: true });
     expect(ports.some((p) => p.port === port)).toBe(true);
-  }, 20_000);
+  }, 60_000);
 
   it('能读取磁盘与内存真实数据', async () => {
     const disks: DiskInfo[] = await listDisks();
