@@ -40,6 +40,9 @@
       "path": "../../packages/quality-gate"
     },
     {
+      "path": "../../packages/recovery"
+    },
+    {
       "path": "../../packages/sandbox"
     },
     {
