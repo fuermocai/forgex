@@ -181,7 +181,7 @@ export class AutonomousRunner {
           summary: `${step.name}: ${step.description}`,
           params: { requirementId: requirement.id, stepId: step.id, description: step.description },
           targetEnvironment: step.riskLevel === 'production-deploy' ? 'production' : 'unknown',
-        });
+        }, { signal: controller.signal });
         if (!approval.approved) {
           steps.push({ stepId: step.id, status: 'cancelled', message: approval.record.denialReason ?? '高风险步骤未获批准' });
           break;
