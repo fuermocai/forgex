@@ -9,3 +9,7 @@ export { RecoveryPlanner } from './coordinator/recovery-planner.js';
 export { RollbackCoordinator } from './coordinator/rollback-coordinator.js';
 export { RecoveryVerifier, type RecoveryVerifierOptions } from './verification/recovery-verifier.js';
 export { RecoveryManager, type RecoverResult } from './recovery-manager.js';
+
+export * from './task-recovery-types.js';
+export * from './task-recovery.js';
+export * from './worktree-paths.js';
