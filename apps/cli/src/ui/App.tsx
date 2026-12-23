@@ -14,7 +14,7 @@
  *  - /connect 在 TUI 内完成 Key 校验、持久化与配置落盘
  */
 import { THEME } from './theme.js';
-import type { Line, LineKind, ToolStatus, WizardStep } from './view-types.js';
+import type { Line, LineKind, WizardStep } from './view-types.js';
 import { AnimatedSpinner, LineView } from './line-view.js';
 import { CommandPalette, ApprovalPanel, WizardPanel, SessionPickerPanel, ModePicker } from './panels.js';
 import { renderComposerInput, moveCursorVertically } from './composer-view.js';
@@ -23,7 +23,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Box, Static, Text, useApp, useInput, useStdout } from 'ink';
 import stringWidth from 'string-width';
 import type { SessionRecord } from '@forgex/core';
-import { fileDisplayText, formatMs, redactText, type AgentEvent, type ApprovalRequest, type FileChangePreview, type RunMetrics } from '@forgex/shared';
+import { fileDisplayText, formatMs, redactText, type AgentEvent, type ApprovalRequest, type RunMetrics } from '@forgex/shared';
 import type { ModelConfig } from '@forgex/models';
 import type { ForgeRuntime } from '../runtime/create-runtime.js';
 import { REVIEW_TOOLS, buildReviewPrompt } from '../runtime/review-prompt.js';
@@ -56,22 +56,16 @@ import {
   testConnectivity,
 } from '../runtime/connect-core.js';
 
-
-
 interface ActiveTool {
   callId: string;
   name: string;
   detail: string;
 }
 
-
-
 export interface AppProps {
   runtime: ForgeRuntime;
   bridge: ApprovalBridge;
 }
-
-
 
 const COMMANDS = [
   { name: '/review', desc: '只读审查改动：正确性、规范、格式、测试与安全' },
