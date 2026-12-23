@@ -67,7 +67,7 @@ export * from './memory/engineering-knowledge-store.js';
 export { UnifiedHarness, isTerminalPhase as isTerminalHarnessPhase } from './runtime/unified-harness.js';
 export type {
   HarnessPhase, HarnessStatus, HarnessEvent, HarnessResult, HarnessSnapshot,
-  HarnessContext, HarnessDeps, HarnessRunOptions,
+  HarnessContext, HarnessDeps, HarnessRunOptions, HarnessRepairState,
   ExecutionSummary as HarnessExecutionSummary,
   GateVerdictLike as HarnessGateVerdict,
   RepairAssessment as HarnessRepairAssessment,
