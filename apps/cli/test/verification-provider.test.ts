@@ -284,3 +284,16 @@ describe('ProductionQualityGate 与 Provider 集成', () => {
     expect(assessGateRepair(result, { enabled: true }).eligible).toBe(false);
   });
 });
+
+describe('ProductionQualityGate uncertain outcomes', () => {
+  it.each(['outcome_unknown', 'timed_out', 'cancelled'] as const)('rejects exit zero with %s state and stops remaining checks', async (executionState) => {
+    const cwd = workspace({ 'Cargo.toml': '[package]\nname = "demo"\n' });
+    const { runtime, calls } = fakeRuntime(() => ({ ok: true, data: { code: 0 }, executionState }));
+    const result = await runGate(runtime, cwd);
+    expect(result.verdict).toBe('failed');
+    expect(result.stages[0]?.passed).toBe(false);
+    expect(result.stages[0]?.executionState).toBe(executionState);
+    expect(calls).toHaveLength(1);
+    expect(assessGateRepair(result, { enabled: true }).eligible).toBe(false);
+  });
+});
