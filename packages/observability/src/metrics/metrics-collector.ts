@@ -1,5 +1,5 @@
 /**
- * MetricsCollector：指标收集器（v0.4.0 Phase 5）。
+ * AggregateMetricsCollector：指标收集器（v0.4.0 Phase 5）。
  *
  * 支持：
  *   - 指标记录；
@@ -8,7 +8,7 @@
  */
 import type { MetricRecord } from '../types.js';
 
-export class MetricsCollector {
+export class AggregateMetricsCollector {
   private readonly records: MetricRecord[] = [];
   private readonly maxRecords: number;
 
@@ -91,3 +91,6 @@ export class MetricsCollector {
     return values[Math.max(0, Math.min(idx, values.length - 1))] ?? 0;
   }
 }
+
+/** @deprecated Use AggregateMetricsCollector to make the collector's scope explicit. */
+export { AggregateMetricsCollector as MetricsCollector };
