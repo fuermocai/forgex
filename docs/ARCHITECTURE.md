@@ -75,6 +75,13 @@ CLI 的 `forgex run --workflow <id>` 已接入工作流节点执行：`workflow-
 
 `packages/integrations` 提供 MCP stdio 客户端和 `createMcpTools` 适配器。CLI 及桌面项目运行时显式启动已启用的服务器，并把工具注册进 `ToolRegistry`；实际调用仍经 `ToolDispatcher`。当前没有 MCP 服务端或 HTTP/SSE transport；`forgex rpc` 仍是独立的 JSONL 协议，不是 MCP。MCP 子进程以当前用户权限运行，不受 ForgeX OS 沙箱隔离。
 
+### 2.1 扩展模块接线边界
+
+- CLI / Desktop 已通过运行时装配使用 MCP stdio、SSH 和本机诊断。Git/CI 模块的 GitService、RepositoryManager、GitLabAdapter、JenkinsAdapter，以及 Docker/K8s 诊断能力属于独立可组合接口；不因 package 存在就自动注册成工具或启用远端调用。接入前须确认配置、权限、输入验证、审计和实际调用链。
+- 任务路由以 `resolveExecutionRoute` 为主，保留 route reason 供指标与诊断；`resolveExecutionPath` 仅作为兼容包装。
+- `promptCacheKey` 在 OpenAI-compatible 与 OpenAI Responses 请求中按显式配置透传；未配置不发送。Anthropic Messages 保持自身缓存协议。缓存是否命中以 Provider 返回的 usage 为准，不保证节省比例。
+- CLI 界面中的渲染与格式化、任务启动预检与输出报告、AgentLoop 的消息协议与工具签名均由独立模块承担；主入口仍负责状态编排。
+
 关键接口契约：
 
 - `ModelProvider.chat(request, handlers)`：返回完整 assistant 消息与 usage，支持流式回调与 `AbortSignal`。
