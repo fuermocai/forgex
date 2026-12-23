@@ -5,17 +5,17 @@
  */
 import type { ExecutionReport, SpanRecord } from '../types.js';
 import type { TraceManager } from '../tracing/trace-manager.js';
-import type { MetricsCollector } from '../metrics/metrics-collector.js';
+import type { AggregateMetricsCollector } from '../metrics/metrics-collector.js';
 import type { AuditEventStore } from '../audit/audit-event-store.js';
 
 export class ExecutionReporter {
   private readonly traceManager: TraceManager;
-  private readonly metrics: MetricsCollector;
+  private readonly metrics: AggregateMetricsCollector;
   private readonly auditStore: AuditEventStore;
 
   constructor(
     traceManager: TraceManager,
-    metrics: MetricsCollector,
+    metrics: AggregateMetricsCollector,
     auditStore: AuditEventStore,
   ) {
     this.traceManager = traceManager;
