@@ -8,6 +8,7 @@
  *  - 回调抛错视为拒绝，并记录日志，不让异常冒泡到 Agent Loop。
  */
 import type { ApprovalRequest, Logger } from '@forgex/shared';
+import { waitForHumanDecision } from './decision-wait.js';
 
 export type ApprovalDecision = 'approved' | 'denied' | 'timeout';
 
@@ -53,37 +54,18 @@ export class ApprovalManager {
       reason: request.reason,
     });
 
-    return new Promise<ApprovalDecision>((resolve) => {
-      let settled = false;
-      let timer: NodeJS.Timeout | undefined;
-
-      const finish = (decision: ApprovalDecision) => {
-        if (settled) return;
-        settled = true;
-        if (timer) clearTimeout(timer);
-        signal?.removeEventListener('abort', onAbort);
-        this.logger?.info('审批结束', { id: request.id, decision });
-        resolve(decision);
-      };
-
-      const onAbort = () => finish('denied');
-      signal?.addEventListener('abort', onAbort, { once: true });
-
-      timer = setTimeout(() => finish('timeout'), this.timeoutMs);
-      timer.unref?.();
-
-      void (async () => {
-        try {
-          const approved = await this.handler!(request);
-          finish(approved ? 'approved' : 'denied');
-        } catch (err) {
-          this.logger?.error('审批回调异常，按拒绝处理', {
-            id: request.id,
-            error: err instanceof Error ? err.message : String(err),
-          });
-          finish('denied');
-        }
-      })();
+    const result = await waitForHumanDecision(() => this.handler!(request), {
+      signal, timeoutMs: this.timeoutMs,
     });
+    const decision: ApprovalDecision = result.kind === 'timeout' ? 'timeout'
+      : result.kind === 'decision' && result.value === true && !signal?.aborted ? 'approved' : 'denied';
+    if (result.kind === 'error') {
+      this.logger?.error('审批回调异常，按拒绝处理', {
+        id: request.id,
+        error: result.error instanceof Error ? result.error.message : String(result.error),
+      });
+    }
+    this.logger?.info('审批结束', { id: request.id, decision });
+    return decision;
   }
 }
