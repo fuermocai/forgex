@@ -29,7 +29,7 @@ export async function prepareRun(args: ParsedArgs, verification: VerificationCon
   const explicitPlanTest=executionPath==='plan'&&!specialMode?configuredTest(verification):undefined;
   const requestedProfile = flagString(args.flags, 'context-profile') ?? 'standard';
   if (requestedProfile !== 'standard' && requestedProfile !== 'compact') throw new ForgeError('CONFIG_INVALID', '--context-profile must be standard or compact');
-  const contextProfile = specialMode ? 'standard' : requestedProfile;
+  const contextProfile: 'standard' | 'compact' = specialMode ? 'standard' : requestedProfile;
   if (requestedExecution === 'auto') emitText(stderr,json,`Auto route: ${executionPath}, reason: ${route.reason}, context: ${contextProfile}\n`);
   const workflow = workflowId ? getWorkflow(workflowId) : undefined;
   if (workflowId && !workflow) {
