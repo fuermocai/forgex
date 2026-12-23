@@ -21,15 +21,17 @@ export interface OrchestratorPlan {
 }
 
 export class ProjectOrchestrator {
-  private readonly depGraph = new DependencyGraph();
+  private depGraph = new DependencyGraph();
   private readonly packages = new Map<string, PackageInfo>();
 
   register(pkg: PackageInfo): void {
-    this.packages.set(pkg.name, pkg);
-    this.depGraph.addNode(pkg.name);
-    for (const dep of pkg.dependencies) {
-      this.depGraph.addNode(dep);
-      this.depGraph.addEdge(pkg.name, dep);
+    this.packages.set(pkg.name, { ...pkg, dependencies: [...new Set(pkg.dependencies)] });
+    // Rebuild when a package is registered again so removed dependencies cannot
+    // remain as phantom prerequisites or introduce a false cycle.
+    this.depGraph = new DependencyGraph();
+    for (const registered of this.packages.values()) {
+      this.depGraph.addNode(registered.name);
+      for (const dep of registered.dependencies) this.depGraph.addEdge(registered.name, dep);
     }
   }
 
