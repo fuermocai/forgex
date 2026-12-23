@@ -18,7 +18,7 @@ import { existsSync } from 'node:fs';
 import { basename } from 'node:path';
 import { worktreeDirName, assertPathInsideRoot } from './worktree-paths.js';
 import type { TaskRecoveryStore, TaskRunSummary, StepResultRecord } from './task-recovery-types.js';
-import type { CheckpointRecord, TaskStep } from '@forgex/core';
+import { validateCheckpointRecord, computePlanStatus, type CheckpointRecord, type TaskStep } from '@forgex/core';
 
 export type StepClassification =
   | 'verified_done' // 已完成且验收通过 → 恢复时直接跳过
@@ -276,6 +276,8 @@ export async function analyzeTaskRun(store: TaskRecoveryStore, runId: string): P
         snapshotAt: null,
       };
     }
+    validateCheckpointRecord(loaded);
+    if (loaded.plan_id !== planId) throw new Error('快照计划 ID 与请求不一致');
     record = loaded;
   } catch (err) {
     blockers.push(err instanceof Error ? err.message : String(err));
@@ -458,6 +460,9 @@ export async function applyReconcileDecision(
     }
   }
 
+  record.plan.status = computePlanStatus(record.plan.steps);
+  record.plan.updated_at = now;
+  record.snapshot_at = now;
   store.saveCheckpoint(record);
   store.updateRun(runId, { status: 'blocked' });
   return {
@@ -483,7 +488,10 @@ export async function assertResumable(store: TaskRecoveryStore, runId: string): 
   if (analysis.blockers.length > 0) {
     throw new Error(`存在未解决的环境问题：${analysis.blockers.join('；')}`);
   }
-  const record = store.loadCheckpoint(analysis.planId!)!;
+  const record = store.loadCheckpoint(analysis.planId!);
+  if (!record) throw new Error('快照已不存在，拒绝恢复');
+  validateCheckpointRecord(record);
+  if (record.plan_id !== analysis.planId) throw new Error('快照计划 ID 与请求不一致');
   if (record.abort_requested) {
     throw new Error('快照带有取消标记（abort_requested），恢复被拒绝；请重新发起任务');
   }
