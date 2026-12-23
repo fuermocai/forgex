@@ -205,7 +205,8 @@ export class UnifiedHarness<
     const skipExecution = execution !== undefined
       && resumePhase !== 'executing'
       && resumePhase !== 'planning'
-      && resumePhase !== 'awaiting_approval';
+      && resumePhase !== 'awaiting_approval'
+      && resumePhase !== 'idle';
 
     try {
       if (ctx.isAborted) return result('aborted', '任务已取消', { plan, execution, gate, repair });
