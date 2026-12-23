@@ -38,7 +38,7 @@ import { buildSystemPrompt, buildCodingSystemPrompt } from './system-prompt.js';
 import { CONTEXT_ROTATION_THRESHOLD, ContextManager } from '../context/context-manager.js';
 import { renderRepositoryContext } from '../context/repository-context.js';
 import { EventBus } from '../events/event-bus.js';
-import { MetricsCollector } from '../runtime/metrics.js';
+import { RunMetricsCollector } from '../runtime/metrics.js';
 import { ToolDispatcher } from '../runtime/tool-dispatcher.js';
 import { BudgetLedger } from '../runtime/budget-ledger.js';
 import type { BackgroundTaskManager } from '../runtime/background/background-task-manager.js';
@@ -199,7 +199,7 @@ export class Agent {
   private readonly audit: AuditLogger;
   private readonly logger: Logger | undefined;
   /** 当前轮次的指标收集器（审批回调需要） */
-  private activeMetrics: MetricsCollector | null = null;
+  private activeMetrics: RunMetricsCollector | null = null;
   private firstRun = true;
   private planMode = false;
   /** 进入计划模式前的权限模式，退出时还原 */
@@ -396,7 +396,7 @@ export class Agent {
     this.advisor?.beginTurn();
 
     const started = Date.now();
-    const metrics = new MetricsCollector(this.sessionId);
+    const metrics = new RunMetricsCollector(this.sessionId);
     this.activeMetrics = metrics;
 
     if (this.firstRun) {
