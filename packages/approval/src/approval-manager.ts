@@ -16,7 +16,7 @@
  *   - 默认不允许自动执行生产变更。
  */
 import { ForgeError } from '@forgex/shared';
-import type { AuditLogger } from '@forgex/security';
+import { waitForHumanDecision, type AuditLogger } from '@forgex/security';
 import type {
   ApprovalRecord,
   ApprovalRequest,
@@ -195,36 +195,17 @@ export class ApprovalManager {
     request: ApprovalRequest,
     options: ApprovalWaitOptions,
   ): Promise<WaitDecision> {
-    const requestedTimeout = options.timeoutMs ?? 120_000;
-    const timeoutMs = Number.isFinite(requestedTimeout)
-      ? Math.min(2_147_483_647, Math.max(1, requestedTimeout))
-      : 120_000;
-    const signal = options.signal;
-    return new Promise<WaitDecision>((resolve) => {
-      let settled = false;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const finish = (decision: WaitDecision) => {
-        if (settled) return;
-        settled = true;
-        if (timer !== undefined) clearTimeout(timer);
-        signal?.removeEventListener('abort', onAbort);
-        resolve(decision);
-      };
-      const onAbort = () => finish({
-        approved: false, approver: 'system', reason: '审批已取消', interruption: 'cancelled',
-      });
-      if (signal?.aborted) {
-        onAbort();
-        return;
+    return waitForHumanDecision(() => handler(request), options).then((result): WaitDecision => {
+      switch (result.kind) {
+        case 'decision':
+          return result.value;
+        case 'cancelled':
+          return { approved: false, approver: 'system', reason: '审批已取消', interruption: 'cancelled' };
+        case 'timeout':
+          return { approved: false, approver: 'system', reason: '审批超时', interruption: 'timeout' };
+        case 'error':
+          return { approved: false, approver: 'system', reason: '审批回调异常' };
       }
-      signal?.addEventListener('abort', onAbort, { once: true });
-      timer = setTimeout(() => finish({
-        approved: false, approver: 'system', reason: '审批超时', interruption: 'timeout',
-      }), timeoutMs);
-      void Promise.resolve().then(() => handler(request)).then(
-        (decision) => finish(decision),
-        () => finish({ approved: false, approver: 'system', reason: '审批回调异常' }),
-      );
     });
   }
 
