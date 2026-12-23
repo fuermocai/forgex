@@ -7,7 +7,7 @@
  * 映射关系：
  *   - 旧 riskLevel ('read'|'write'|'execute'|'privileged') → 新 L0-L3
  *   - 旧 ApprovalRequest.input → 新 params
- *   - 旧 'timeout' → 新 'denied'（超时视为拒绝）
+ *   - 新引擎超时拒绝 → 旧 'timeout'（取消仍为 'denied'）
  */
 import type { ApprovalRequest as SharedApprovalRequest, RiskLevel, Logger } from '@forgex/shared';
 import { ApprovalManager } from '../approval-manager.js';
@@ -51,9 +51,7 @@ export class LegacyApprovalManager {
 
   /** 是否具备交互审批能力 */
   get interactive(): boolean {
-    // 新 ApprovalManager 如果配置了 handler 则为交互模式
-    // 这里通过尝试 L3 操作是否会被默认拒绝来判断
-    return true; // 简化处理：总是返回 true，实际审批由内部 handler 决定
+    return this.manager.interactive;
   }
 
   /**
@@ -75,25 +73,6 @@ export class LegacyApprovalManager {
       reason: request.reason,
     });
 
-    // 设置超时
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        this.logger?.warn('审批超时', { id: request.id });
-      }
-    }, this.timeoutMs);
-    timer.unref?.();
-
-    // 信号监听
-    const onAbort = () => {
-      if (!settled) {
-        settled = true;
-        clearTimeout(timer);
-      }
-    };
-    signal?.addEventListener('abort', onAbort, { once: true });
-
     try {
       const result = await this.manager.requestApproval({
         operation: request.tool,
@@ -101,23 +80,15 @@ export class LegacyApprovalManager {
         summary: request.reason,
         params: { input: request.input, preview: request.preview },
         targetEnvironment: 'default',
-      });
+      }, { signal, timeoutMs: this.timeoutMs });
 
-      if (settled) {
-        // 已超时或取消
-        return signal?.aborted ? 'denied' : 'timeout';
+      if (signal?.aborted || result.interruption === 'cancelled') return 'denied';
+      if (result.interruption === 'timeout') {
+        this.logger?.warn('审批超时', { id: request.id });
+        return 'timeout';
       }
-      settled = true;
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', onAbort);
-
       return result.approved ? 'approved' : 'denied';
     } catch (err) {
-      if (!settled) {
-        settled = true;
-        clearTimeout(timer);
-        signal?.removeEventListener('abort', onAbort);
-      }
       this.logger?.error('审批异常，按拒绝处理', {
         id: request.id,
         error: err instanceof Error ? err.message : String(err),
