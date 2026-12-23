@@ -57,7 +57,7 @@ export class RecoveryPlanner {
       const operation = stepOperationMap[stepId];
       if (operation && IDEMPOTENT_OPERATIONS.has(operation)) {
         skippableSteps.push(stepId);
-      } else if (operation && SIDE_EFFECT_OPERATIONS.has(operation)) {
+      } else {
         // 已完成的副作用操作需要人工确认是否重复
         requiresManualConfirmation.push(stepId);
       }
@@ -65,10 +65,10 @@ export class RecoveryPlanner {
 
     // 当前步骤
     const currentOperation = stepOperationMap[currentStepId];
-    if (currentOperation && SIDE_EFFECT_OPERATIONS.has(currentOperation)) {
-      requiresManualConfirmation.push(currentStepId);
-    } else {
+    if (currentOperation && IDEMPOTENT_OPERATIONS.has(currentOperation)) {
       retrySteps.push(currentStepId);
+    } else {
+      requiresManualConfirmation.push(currentStepId);
     }
 
     // 决定恢复策略
@@ -85,7 +85,7 @@ export class RecoveryPlanner {
       checkpointId: checkpoint.id,
       skippableSteps,
       retrySteps,
-      requiresManualConfirmation,
+      requiresManualConfirmation: [...new Set(requiresManualConfirmation)],
       strategy,
     };
   }
