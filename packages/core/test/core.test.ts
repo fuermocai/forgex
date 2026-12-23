@@ -799,7 +799,7 @@ describe('运行时切换会话', () => {
     expect(info.sessionId).toBe(secondResult.sessionId);
     expect(info.messageCount).toBeGreaterThan(0);
     expect(first.agent.sessionId).toBe(secondResult.sessionId);
-    expect(first.events.find((event) => event.type === 'notice' && event.message.includes('已切换会话'))).toBeTruthy();
+    expect(first.events.find((event) => event.type === 'notice' && event.message.includes('已切换到会话'))).toBeTruthy();
     // 上下文已替换为目标会话历史，不再包含旧会话内容
     expect(first.agent.messages().some((m) => m.role === 'user' && m.content === '第二会话的问题')).toBe(true);
     expect(first.agent.messages().some((m) => m.role === 'user' && m.content === '第一会话的问题')).toBe(false);
