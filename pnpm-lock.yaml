@@ -56,6 +56,9 @@ importers:
       '@forgex/quality-gate':
         specifier: workspace:*
         version: link:../../packages/quality-gate
+      '@forgex/recovery':
+        specifier: workspace:*
+        version: link:../../packages/recovery
       '@forgex/requirement-engine':
         specifier: workspace:*
         version: link:../../packages/requirement-engine
@@ -346,6 +349,9 @@ importers:
 
   packages/recovery:
     dependencies:
+      '@forgex/core':
+        specifier: workspace:*
+        version: link:../core
       '@forgex/security':
         specifier: workspace:*
         version: link:../security
