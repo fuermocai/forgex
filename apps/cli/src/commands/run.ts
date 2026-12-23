@@ -116,7 +116,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
     throw new ForgeError('CONFIG_INVALID', modelSetupHint({ interactive: false }));
   }
 
-  const { resumeRunId, prompt, json, autoApprove, planOnly, useWorktree, workflowId, useRequirements, specialMode, configuredTests, route, executionPath, explicitPlanTest, contextProfile, workflow, humanApprovalAvailable } = await prepareRun(args, loaded, Boolean(options.approvePlan));
+  const { resumeRunId, prompt, json, autoApprove, planOnly, useWorktree, workflowId, useRequirements, specialMode, configuredTests, route, executionPath, explicitPlanTest, contextProfile, workflow, humanApprovalAvailable } = await prepareRun(args, loaded.config.verification, Boolean(options.approvePlan));
   const interactive = Boolean(stdin.isTTY) && !json && !options.approvePlan;
   const rl = interactive ? createInterface({ input: stdin, output: stderr, terminal: true }) : null;
 
