@@ -1,5 +1,5 @@
 /**
- * MetricsCollector：单轮运行的性能指标。
+ * RunMetricsCollector：单轮运行的性能指标。
  *
  * 指标只用于观测，不参与决策；任何字段异常都不能影响 Agent 执行。
  * 说明：模型内部重试次数无法从 Provider 外部精确获取，因此 retries
@@ -17,7 +17,7 @@ export interface ModelCallMetrics {
   cacheCreationPromptTokens?: number;
 }
 
-export class MetricsCollector {
+export class RunMetricsCollector {
   private readonly metrics: RunMetrics;
 
   constructor(sessionId: string) {
@@ -76,3 +76,6 @@ export class MetricsCollector {
     return { ...this.metrics };
   }
 }
+
+/** @deprecated Use RunMetricsCollector to make the collector's scope explicit. */
+export { RunMetricsCollector as MetricsCollector };
