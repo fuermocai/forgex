@@ -18,7 +18,6 @@
     { "path": "packages/quality-gate" },
     { "path": "packages/sdk" },
     { "path": "packages/orchestrator" },
-    { "path": "packages/sdk" },
     { "path": "apps/cli" }
   ]
 }
