@@ -85,3 +85,13 @@ describe('ProjectOrchestrator', () => {
     expect(plan.groups).toEqual([['only']]);
   });
 });
+
+describe('ProjectOrchestrator registration updates', () => {
+  it('removes stale dependency edges when a package is registered again', () => {
+    const o = new ProjectOrchestrator();
+    o.register({ name: 'app', dir: 'app', dependencies: ['old'] });
+    o.register({ name: 'app', dir: 'app', dependencies: ['new', 'new'] });
+    expect(o.getGraph().directUpstream('app')).toEqual(['new']);
+    expect(o.plan().executionOrder).toEqual(['new', 'app']);
+  });
+});
