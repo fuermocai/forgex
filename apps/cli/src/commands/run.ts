@@ -825,13 +825,21 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
       },
       persistSnapshot: async (snapshot) => store.saveHarnessSnapshot(runId!, snapshot),
     });
+    const savedHarness = resumed ? store.loadHarnessSnapshot<HarnessSnapshot<TaskPlan, QGResult>>(runId!) : null;
+    // The verified checkpoint is authoritative. Never substitute a stale plan or gate
+    // after a manual reconciliation has made an unfinished step runnable again.
+    const resumeFrom = savedHarness && resumed
+      ? (['repair', 'gate', 'rerun_gate'].includes(savedHarness.phase)
+        ? { ...savedHarness, plan }
+        : { goal: resumed.summary.prompt, phase: 'executing' as const, plan, repair: savedHarness.repair })
+      : undefined;
     const harnessResult = await harness.run({
-      goal: prompt,
+      goal: resumed?.summary.prompt ?? prompt,
       workspace: gateOptions.cwd,
       signal: abort.signal,
       // Scoped plan repairs at the failed configured terminal step, at most once.
       repairEnabled: repairRequested&&!scopedPlan,
-      ...(resumed ? { resumeFrom: store.loadHarnessSnapshot<HarnessSnapshot<TaskPlan, QGResult>>(runId!) ?? undefined } : {}),
+      ...(resumeFrom ? { resumeFrom } : {}),
       emit: (event) => {
         options.onHarnessEvent?.(event);
         if (event.phase === 'gate' && event.kind === 'start') emitText(stderr, json, '\n🔍 运行质量门禁...\n');
@@ -839,6 +847,12 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
       },
     });
     execResult ??= harnessResult.execution as typeof execResult;
+    gateResult ??= harnessResult.gate;
+    if (harnessResult.status === 'blocked' && (harnessResult.phase === 'repair' || harnessResult.phase === 'gate' || harnessResult.phase === 'rerun_gate')) {
+      store.updateRun(runId!, { status: 'blocked', final_message: harnessResult.reason, exit_code: 1 });
+      emitResult({ runId, plan, execution: execResult, gateResult: gateResult ?? null }, json, 'blocked', 1);
+      return 1;
+    }
     const execDurationMs = execResult?.duration_ms ?? 0;
     if (!execResult) throw new ForgeError('INTERNAL', `UnifiedHarness 未执行计划：${harnessResult.reason}`);
 
