@@ -3,30 +3,12 @@ import { JsonlEventStore, CheckpointManager, type CheckpointRecord, type TaskBud
 import { uuid } from '@forgex/shared';
 import type { ForgeRuntime } from '../runtime/create-runtime.js';
 
-export type TaskRunStatus = 'planned' | 'running' | 'completed' | 'failed' | 'blocked' | 'unverified' | 'aborted' | 'invalid_plan';
-export interface StepResultRecord {
-  step_id: string;
-  final_status: 'completed' | 'failed' | 'cancelled' | 'running' | 'needs_reconciliation' | 'pending';
-  attempts_used: number;
-  duration_ms: number;
-  verification_passed: boolean;
-  verification_reason?: string;
-  tool_call_count: number;
-  failure_reason?: string;
-  evidence_count: number;
-  summary?: string;
-  verified_by?: string;
-}
+import type { TaskRunStatus, StepResultRecord, TaskRunSummary } from '@forgex/recovery';
+export type { TaskRunStatus, StepResultRecord, TaskRunSummary } from '@forgex/recovery';
 export interface GateResultRecord { passed: boolean; stages_completed: string[]; stages_failed: string[]; details_json?: string; final_message: string; }
 export interface CreateTaskRunInput {
   user_prompt: string; plan_id?: string; session_id?: string; workspace: string; model: string;
   isolation?: 'in_place' | 'worktree'; metrics?: { toolCalls: number; modelCalls: number; totalTokens: number };
-}
-export interface TaskRunSummary {
-  runId: string; createdAt: string; updatedAt: string; prompt: string; status: TaskRunStatus; workspace: string; model: string;
-  exitCode: number | null; finalMessage: string | null; durationMs: number | null; toolCalls: number; modelCalls: number;
-  totalTokens: number; metricsSource: 'recorded' | 'partial' | 'backfilled_estimate' | 'unavailable';
-  isolation: 'in_place' | 'worktree'; worktreeRoot: string | null; worktreePath: string | null; worktreeBranch: string | null; baseCommit: string | null;
 }
 export interface WorktreeBinding { root: string; path: string; branch: string; baseCommit: string; }
 type Row = Record<string, unknown>;
