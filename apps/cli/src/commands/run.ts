@@ -828,6 +828,13 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
     const savedHarness = resumed ? store.loadHarnessSnapshot<HarnessSnapshot<TaskPlan, QGResult>>(runId!) : null;
     // The verified checkpoint is authoritative. Never substitute a stale plan or gate
     // after a manual reconciliation has made an unfinished step runnable again.
+    if (savedHarness && resumed && ['repair', 'gate', 'rerun_gate'].includes(savedHarness.phase)
+      && plan.steps.some(step => step.status !== 'completed')) {
+      const reason = '计划快照与门禁/修复快照不一致，需人工核对，拒绝自动恢复';
+      store.updateRun(runId!, { status: 'blocked', final_message: reason, exit_code: 1 });
+      emitResult({ runId, plan, resumeError: reason }, json, 'blocked', 1);
+      return 1;
+    }
     const resumeFrom = savedHarness && resumed
       ? (['repair', 'gate', 'rerun_gate'].includes(savedHarness.phase)
         ? { ...savedHarness, plan }
