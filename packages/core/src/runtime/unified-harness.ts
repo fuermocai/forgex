@@ -70,6 +70,13 @@ export interface RepairOutcome {
   reason?: string;
 }
 
+export interface HarnessRepairState {
+  eligible: boolean;
+  attempted: boolean;
+  reason: string;
+  rerunVerdict?: GateVerdictLike['verdict'];
+}
+
 export interface HarnessResult<TPlan, TExecution extends ExecutionSummary, TGate extends GateVerdictLike> {
   status: HarnessStatus;
   phase: HarnessPhase;
@@ -78,12 +85,7 @@ export interface HarnessResult<TPlan, TExecution extends ExecutionSummary, TGate
   plan?: TPlan;
   execution?: TExecution;
   gate?: TGate;
-  repair?: {
-    eligible: boolean;
-    attempted: boolean;
-    reason: string;
-    rerunVerdict?: GateVerdictLike['verdict'];
-  };
+  repair?: HarnessRepairState;
   events: HarnessEvent[];
 }
 
@@ -97,6 +99,8 @@ export interface HarnessSnapshot<TPlan, TGate extends GateVerdictLike = GateVerd
   plan?: TPlan;
   execution?: ExecutionSummary;
   gate?: TGate;
+  /** Durable attempt marker prevents a second repair after recovery. */
+  repair?: HarnessRepairState;
 }
 
 export interface HarnessContext {
@@ -185,6 +189,7 @@ export class UnifiedHarness<
       ...(plan !== undefined ? { plan } : {}),
       ...(execution !== undefined ? { execution } : {}),
       ...(gate !== undefined ? { gate } : {}),
+      ...(repair !== undefined ? { repair: { ...repair } } : {}),
     });
     const save = async (): Promise<void> => {
       if (this.deps.persistSnapshot) await this.deps.persistSnapshot(snapshotNow());
@@ -193,7 +198,7 @@ export class UnifiedHarness<
     let plan: TPlan | undefined = snapshot?.plan;
     let execution: TExecution | undefined = snapshot?.execution as TExecution | undefined;
     let gate: TGate | undefined = snapshot?.gate;
-    let repair: NonNullable<HarnessResult<TPlan, TExecution, TGate>['repair']> | undefined;
+    let repair: HarnessRepairState | undefined = snapshot?.repair ? { ...snapshot.repair } : undefined;
 
     // 快照停在门禁之后 → 计划与执行已完成，恢复时跳过
     const resumePhase = snapshot?.phase;
@@ -203,6 +208,16 @@ export class UnifiedHarness<
       && resumePhase !== 'awaiting_approval';
 
     try {
+      if (ctx.isAborted) return result('aborted', '任务已取消', { plan, execution, gate, repair });
+      // An in-flight side effect must be reconciled before any collaborator runs.
+      if (resumePhase === 'repair') {
+        phase = 'repair';
+        return result('blocked', '恢复时发现修复阶段中断，需先核对修复副作用再继续', { plan, execution, gate, repair });
+      }
+      if ((resumePhase === 'gate' || resumePhase === 'rerun_gate') && gate === undefined) {
+        phase = resumePhase;
+        return result('blocked', '恢复时发现质量门禁执行结果未知，需先人工核对，禁止自动重跑', { plan, execution, repair });
+      }
       // --------------------------------------------------------------
       // [1] 计划
       // --------------------------------------------------------------
@@ -221,7 +236,7 @@ export class UnifiedHarness<
       // [2] 审批（可选钩子，默认自动批准）
       // --------------------------------------------------------------
       phase = 'awaiting_approval';
-      if (options.approve && (snapshot === undefined || snapshot.phase === 'planning')) {
+      if (options.approve && (snapshot === undefined || snapshot.phase === 'idle' || snapshot.phase === 'planning' || snapshot.phase === 'awaiting_approval')) {
         const approved = await options.approve(plan, ctx);
         if (!approved) return result('aborted', '用户未批准计划', { plan });
       } else {
@@ -234,6 +249,7 @@ export class UnifiedHarness<
       // --------------------------------------------------------------
       phase = 'executing';
       if (execution === undefined || !skipExecution) {
+        gate = undefined; // A new execution invalidates an older gate verdict.
         ctx.emit('start', '开始执行计划');
         execution = await this.deps.executePlan(plan, ctx);
         ctx.emit('success', `执行完成：${execution.completed}/${execution.total} 步成功`, {
@@ -272,6 +288,7 @@ export class UnifiedHarness<
       if(incompleteMode)ctx.emit('warn','安全停止后运行配置验收；原步骤失败记录保持不变');
       if (gate === undefined) {
         ctx.emit('start', '运行质量门禁');
+        await save(); // Record the in-flight phase before invoking external scripts.
         gate = await this.deps.runGate(ctx);
         ctx.emit(gate.verdict === 'passed' ? 'success' : 'warn', `门禁结果：${gate.verdict}`);
         await save();
@@ -285,16 +302,13 @@ export class UnifiedHarness<
         await save();
         return result('failed','未完成计划，仅记录安全停止后的门禁结果',{plan,execution,gate});
       }
-      if (snapshot?.phase === 'repair') {
-        const reason = '恢复时发现修复阶段中断，需先核对修复副作用再继续';
-        ctx.emit('error', reason);
-        return result('blocked', reason, { plan, execution, gate });
-      }
 
       // --------------------------------------------------------------
       // [5] 可选修复闭环（一次修复 + 一次门禁重跑）
       // --------------------------------------------------------------
-      if (gate.verdict === 'failed' && options.repairEnabled && this.deps.repair) {
+      if (gate.verdict === 'failed' && options.repairEnabled && this.deps.repair
+        && !repair?.attempted && resumePhase !== 'rerun_gate'
+        && !(resumePhase && isTerminalPhase(resumePhase))) {
         const assessment = this.deps.assessRepair?.(gate, ctx) ?? {
           eligible: false, reason: '未提供修复资格判定，默认不修复',
         };
@@ -302,15 +316,17 @@ export class UnifiedHarness<
         if (assessment.eligible) {
           phase = 'repair';
           ctx.emit('warn', `准备修复：${assessment.reason}`);
+          repair.attempted = true;
           await save();
           const outcome = await this.deps.repair({ goal, gate, ctx });
-          repair.attempted = true;
           repair.reason = outcome.reason ?? (outcome.ok ? '修复回合完成' : '修复未正常完成');
           if (ctx.isAborted) {
             repair.reason = '修复过程中任务被取消';
           } else if (outcome.ok) {
             phase = 'rerun_gate';
             ctx.emit('start', '修复完成，重跑质量门禁（仅一次）');
+            gate = undefined;
+            await save();
             gate = await this.deps.runGate(ctx);
             repair.rerunVerdict = gate.verdict;
             ctx.emit('info', `门禁重跑结果：${gate.verdict}`);
@@ -325,6 +341,7 @@ export class UnifiedHarness<
       // --------------------------------------------------------------
       // [6] 终态
       // --------------------------------------------------------------
+      if (!gate) return result('blocked', '缺少质量门禁结果，拒绝标记完成', { plan, execution, repair });
       const status: HarnessStatus = gate.verdict === 'passed' ? 'completed'
         : gate.verdict === 'unverified' ? 'unverified'
         : 'failed';
@@ -362,6 +379,7 @@ export class UnifiedHarness<
       ...(result.plan !== undefined ? { plan: result.plan } : {}),
       ...(result.execution !== undefined ? { execution: result.execution } : {}),
       ...(result.gate !== undefined ? { gate: result.gate } : {}),
+      ...(result.repair !== undefined ? { repair: { ...result.repair } } : {}),
     };
   }
 }
