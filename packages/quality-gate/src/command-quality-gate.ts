@@ -71,7 +71,7 @@ export class CommandQualityGate {
     for (const def of resolveVerificationStages(options.cwd, this.config)) {
       if (options.signal.aborted) break;
       if (options.skip?.has(def.name)) continue;
-      const r = def.program
+      const r: QGStageResult = def.program
         ? await this.executeStage(def, options)
         : {
             name: def.name,
