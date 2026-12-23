@@ -98,7 +98,7 @@ describe('CheckpointStore', () => {
 
     const latest = store.getLatestByRun('run-1');
     expect(latest).not.toBeNull();
-    expect([cp1.id, cp2.id]).toContain(latest!.id);
+    expect(latest!.id).toBe(cp2.id);
     expect(latest!.workflowRunId).toBe('run-1');
   });
 });
