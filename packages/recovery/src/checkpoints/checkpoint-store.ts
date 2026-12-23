@@ -54,8 +54,8 @@ export class CheckpointStore {
 
   /** Returns the most recently updated checkpoint for a workflow run. */
   getLatestByRun(workflowRunId: string): RecoveryCheckpoint | null {
-    return [...this.latest().values()].filter((item) => item.workflowRunId === workflowRunId)
-      .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0] ?? null;
+    // The append-only event order breaks ties between writes in the same millisecond.
+    return [...this.latest().values()].reverse().find((item) => item.workflowRunId === workflowRunId) ?? null;
   }
 
   /** Returns all current checkpoints, newest first. */
@@ -82,6 +82,7 @@ export class CheckpointStore {
       if (event.type === 'recovery.checkpoint.saved' || event.type === 'recovery.checkpoint.updated') {
         const checkpoint = event.data.checkpoint;
         if (checkpoint && typeof checkpoint === 'object' && !Array.isArray(checkpoint)) {
+          records.delete(event.data.checkpointId);
           records.set(event.data.checkpointId, JSON.parse(JSON.stringify(checkpoint)) as RecoveryCheckpoint);
         }
       }
