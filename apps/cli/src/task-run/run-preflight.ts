@@ -1,7 +1,7 @@
 import { stdin, stderr } from 'node:process';
 import { ForgeError } from '@forgex/shared';
 import { flagBool, flagString, type ParsedArgs } from '../args.js';
-import type { LoadedConfig } from '../config/load-config.js';
+import type { VerificationConfig } from '../config/verification.js';
 import { resolveExecutionRoute } from './execution-router.js';
 import { configuredTest } from './plan-step-execution.js';
 import { getWorkflow } from './workflow-catalog.js';
@@ -9,7 +9,7 @@ import { preflightWorkflow } from './workflow-plan.js';
 import { emitText } from './run-report.js';
 
 /** Resolve task flags and reject invalid workflows before creating execution state. */
-export async function prepareRun(args: ParsedArgs, loaded: LoadedConfig, hasHostApproval: boolean) {
+export async function prepareRun(args: ParsedArgs, verification: VerificationConfig, hasHostApproval: boolean) {
   const resumeRunId = flagString(args.flags, 'resume');
   const prompt = (args.positionals.join(' ').trim() || (resumeRunId ? '' : await readStdin())).trim();
   if (!prompt && !resumeRunId) {
@@ -23,10 +23,10 @@ export async function prepareRun(args: ParsedArgs, loaded: LoadedConfig, hasHost
   const useRequirements = flagBool(args.flags, 'requirements');
   const requestedExecution = flagString(args.flags, 'execution');
   const specialMode = Boolean(resumeRunId || planOnly || workflowId || useRequirements);
-  const configuredTests = loaded.config.verification.auto === false && loaded.config.verification.commands.some(c => c.name === 'tests');
+  const configuredTests = verification.auto === false && verification.commands.some(c => c.name === 'tests');
   const route = resolveExecutionRoute(requestedExecution, specialMode, prompt, configuredTests);
   const executionPath = route.path;
-  const explicitPlanTest=executionPath==='plan'&&!specialMode?configuredTest(loaded.config.verification):undefined;
+  const explicitPlanTest=executionPath==='plan'&&!specialMode?configuredTest(verification):undefined;
   const requestedProfile = flagString(args.flags, 'context-profile') ?? 'standard';
   if (requestedProfile !== 'standard' && requestedProfile !== 'compact') throw new ForgeError('CONFIG_INVALID', '--context-profile must be standard or compact');
   const contextProfile = specialMode ? 'standard' : requestedProfile;
