@@ -19,27 +19,21 @@
  */
 import { createInterface } from 'node:readline/promises';
 import { stdin, stdout, stderr } from 'node:process';
-import React from 'react';
-import { render } from 'ink';
 import { ForgeError } from '@forgex/shared';
-import { PlanManager, StepExecutor, TaskPlanner, type TaskPlan } from '@forgex/core';
+import type { TaskPlan } from '@forgex/core';
 import { flagBool, flagString, type ParsedArgs } from '../args.js';
 import { loadConfig, type LoadedConfig } from '../config/load-config.js';
 import { modelSetupHint } from '../config/setup-hint.js';
-import { createRuntime, type ForgeRuntime } from '../runtime/create-runtime.js';
-import { TaskPlanGenerator } from '../task-run/task-plan-generator.js';
-import { ProductionQualityGate, type QGResult } from '../task-run/production-quality-gate.js';
-import { assessGateRepair, buildGateRepairPrompt } from '../task-run/gate-repair.js';
-import {
-  UnifiedHarness,
-  type ExecutionSummary,
-  type HarnessEvent,
-  type HarnessResult,
-} from '../task-run/unified-harness.js';
-import { App } from '../ui/App.js';
+import type { ForgeRuntime } from '../runtime/create-runtime.js';
+import type { QGResult } from '../task-run/production-quality-gate.js';
+import type { ExecutionSummary, HarnessEvent, HarnessResult } from '../task-run/unified-harness.js';
 import { ApprovalBridge } from '../ui/approval-bridge.js';
-import { runPlainChat } from '../ui/plain.js';
-import { watchTaskFileChanges } from '../ui/file-changes.js';
+
+/*
+ * 按需导入：Ink/React、运行时和统一闭环只在实际走到的分支里加载。
+ * 这样 `forgex chat` 在未配置模型或 `--plain`/管道模式下不会白付
+ * Ink(~45MB) 与运行时(~50MB) 的启动内存。
+ */
 
 export async function chatCommand(args: ParsedArgs, options: { cwd: string }): Promise<void> {
   const configFlag = flagString(args.flags, 'config');
@@ -69,7 +63,7 @@ export async function chatCommand(args: ParsedArgs, options: { cwd: string }): P
     return;
   }
 
-  const runtime = createRuntime({
+  const runtime = (await import('../runtime/create-runtime.js')).createRuntime({
     cwd: options.cwd,
     loaded,
     approvalHandler: bridge.handler,
@@ -89,12 +83,19 @@ export async function chatCommand(args: ParsedArgs, options: { cwd: string }): P
   // Ink 拿不到输入会一直挂着。stdin 不是 TTY 时必须走纯文本。
   const plain = flagBool(args.flags, 'plain') || !process.stdout.isTTY || !process.stdin.isTTY;
   if (plain) {
+    const { runPlainChat } = await import('../ui/plain.js');
     await runPlainChat(runtime, bridge);
     return;
   }
 
+  // Ink/React 只在真正渲染 TUI 时加载：纯文本与 RPC 路径不需要这两套依赖。
+  const [{ createElement }, { render }, { App }] = await Promise.all([
+    import('react'),
+    import('ink'),
+    import('../ui/App.js'),
+  ]);
   const app = render(
-    React.createElement(App, {
+    createElement(App, {
       runtime,
       bridge,
     }),
@@ -148,6 +149,25 @@ async function runHarnessGoal(
   let stopFileChanges: (() => void) | undefined;
   let rl: ReturnType<typeof createInterface> | undefined;
   try {
+    // 只有显式 `--prompt` 才需要规划/验收/门禁这条重链路，全部按需加载。
+    const [
+      { createRuntime },
+      { PlanManager, StepExecutor, TaskPlanner },
+      { TaskPlanGenerator },
+      { ProductionQualityGate },
+      { assessGateRepair, buildGateRepairPrompt },
+      { UnifiedHarness },
+      { watchTaskFileChanges },
+    ] = await Promise.all([
+      import('../runtime/create-runtime.js'),
+      import('@forgex/core'),
+      import('../task-run/task-plan-generator.js'),
+      import('../task-run/production-quality-gate.js'),
+      import('../task-run/gate-repair.js'),
+      import('../task-run/unified-harness.js'),
+      import('../ui/file-changes.js'),
+    ]);
+
     runtime = createRuntime({
       cwd: options.cwd,
       loaded,

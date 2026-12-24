@@ -8,14 +8,17 @@ import { execFile } from 'node:child_process';
 import { accessSync, constants, existsSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { stdout } from 'node:process';
-import { getMemory, listProcesses } from '@forgex/devops';
-import { SessionStore } from '@forgex/core';
-import { describeCapabilityReport, detectCapabilities, type SandboxCapabilityReport } from '@forgex/sandbox';
-import { createBuiltinTools, ToolRegistry } from '@forgex/tools';
+import type { SandboxCapabilityReport } from '@forgex/sandbox';
 import { flagBool, flagString, type ParsedArgs } from '../args.js';
 import { loadConfig, type ApiKeySource } from '../config/load-config.js';
 import { PERMISSION_MODE_LABELS } from '../config/permission-mode.js';
 import { maskKey } from '../runtime/connect-core.js';
+
+/*
+ * 按需导入：沙箱能力探测、工具注册表、事件存储和本机 DevOps 探针各自只在对应
+ * 检查项里加载。任何一项的依赖出问题都不会连带其它检查项一起起不来，
+ * 也不会在还没走到对应检查时就先把整套依赖的内存付掉。
+ */
 
 type Status = 'ok' | 'warn' | 'fail';
 
@@ -159,6 +162,7 @@ export async function doctorCommand(args: ParsedArgs, options: { cwd: string }):
       checks.push({ name: '会话事件日志', status: 'warn', detail: `${eventPath}（首次运行时创建）` });
     } else {
       try {
+        const { SessionStore } = await import('@forgex/core');
         const store = new SessionStore(eventPath);
         const count = store.listSessions(Number.MAX_SAFE_INTEGER).length;
         store.close();
@@ -192,6 +196,7 @@ export async function doctorCommand(args: ParsedArgs, options: { cwd: string }):
   const sandboxRoot = loaded ? loaded.config.security.workspaceRoots[0]! : options.cwd;
   let sandboxReport: SandboxCapabilityReport | null = null;
   try {
+    const { detectCapabilities } = await import('@forgex/sandbox');
     sandboxReport = await detectCapabilities(sandboxRoot);
     const workspaceOk = sandboxReport.tempDir.available || sandboxReport.git.available;
     checks.push({
@@ -223,6 +228,7 @@ export async function doctorCommand(args: ParsedArgs, options: { cwd: string }):
 
   // 8. 工具注册
   try {
+    const { createBuiltinTools, ToolRegistry } = await import('@forgex/tools');
     const registry = new ToolRegistry(createBuiltinTools());
     checks.push({
       name: '工具注册',
@@ -238,12 +244,14 @@ export async function doctorCommand(args: ParsedArgs, options: { cwd: string }):
     checks.push({ name: '系统诊断', status: 'warn', detail: `${process.platform} 暂不支持本机 DevOps 诊断；不影响基础编码功能` });
   } else {
   try {
+    const { listProcesses } = await import('@forgex/devops');
     const processes = await listProcesses();
     checks.push({ name: '进程诊断', status: processes.length>0?'ok':optionalDiagnosticStatus(full), detail: processes.length>0?`可读取 ${processes.length} 个进程`:'未返回进程，无法确认诊断能力' });
   } catch (err) {
     checks.push({ name: '进程诊断', status: optionalDiagnosticStatus(full), detail: '本机进程诊断不可用：'+(err instanceof Error ? err.message : String(err)) });
   }
   try {
+    const { getMemory } = await import('@forgex/devops');
     const memory = await getMemory();
     checks.push({
       name: '内存诊断',
@@ -274,6 +282,7 @@ export async function doctorCommand(args: ParsedArgs, options: { cwd: string }):
   stdout.write(`\n结果：${checks.length} 项检查，${failed} 项失败，${warned} 项警告\n`);
 
   if (full && sandboxReport) {
+    const { describeCapabilityReport } = await import('@forgex/sandbox');
     stdout.write('\n沙箱能力明细\n');
     for (const line of describeCapabilityReport(sandboxReport)) {
       stdout.write(`  ${line}\n`);
