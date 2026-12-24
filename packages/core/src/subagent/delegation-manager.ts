@@ -11,11 +11,13 @@
  *   - 权限收敛：spec.allowed_tools 必须是 parentTools 的子集，否则直接拒绝；
  *   - 不允许递归：子代理不能再分派新的子代理（由 SubAgentRunner 的
  *      scopedRegistry 不包含 delegation 工具来物理保证）；
- *   - 并发上限：默认 3，可通过 options.maxConcurrency 调整（上限 10）；
+ *   - 并发上限：实际取 min(maxConcurrency, concurrencyLimit, 10)；账本给出的
+ *     concurrencyLimit 是单一真相，委托层只读不发明策略；
+ *   - 排队时间计入子代理时长预算（计时起点在分派那一刻采样）；
  *   - 失败隔离：一个子代理失败不影响其他子代理；
  *   - 不抛异常：所有错误都转换为 SubAgentResult.success=false。
  */
-import { ForgeError, type Logger } from '@forgex/shared';
+import { ForgeError, monotonicNow, type Logger } from '@forgex/shared';
 import { findOutOfScopeTools, type SubAgentResult, type SubAgentSpec } from './types.js';
 import { SubAgentRunner } from './sub-agent-runner.js';
 
@@ -24,6 +26,12 @@ export interface DelegationOptions {
   parentTools: ReadonlyArray<string>;
   /** 最大并发子代理数（默认 3，上限 10） */
   maxConcurrency?: number;
+  /**
+   * 全局账本允许的并发上限（审计项 10·U2）。
+   * 委托层不自己发明并发策略：账本给多少就最多用多少，实际取
+   * `min(maxConcurrency, concurrencyLimit, HARD_MAX_CONCURRENCY)`。
+   */
+  concurrencyLimit?: number;
   /** 父任务的 AbortSignal（取消时传播到所有子代理） */
   signal?: AbortSignal;
   logger?: Logger;
@@ -66,10 +74,11 @@ export class DelegationManager {
    */
   async delegate(specs: ReadonlyArray<SubAgentSpec>, options: DelegationOptions): Promise<DelegationSummary> {
     const started = Date.now();
-    const maxConcurrency = Math.min(
-      Math.max(1, options.maxConcurrency ?? DEFAULT_MAX_CONCURRENCY),
-      HARD_MAX_CONCURRENCY,
-    );
+    // 排队起点：子代理排队等名额的时间会计入它自己的时长预算（10·U4）
+    const dispatchedAtMs = monotonicNow();
+    const requestedConcurrency = Math.max(1, options.maxConcurrency ?? DEFAULT_MAX_CONCURRENCY);
+    const ledgerConcurrency = Math.max(1, options.concurrencyLimit ?? requestedConcurrency);
+    const maxConcurrency = Math.min(requestedConcurrency, ledgerConcurrency, HARD_MAX_CONCURRENCY);
 
     // 1. 权限收敛校验：任何 spec 越权都直接转换为失败结果
     const results: Array<SubAgentResult | null> = new Array(specs.length).fill(null);
@@ -102,6 +111,7 @@ export class DelegationManager {
         }
         const result = await this.runner.run(spec, {
           ...(options.signal ? { signal: options.signal } : {}),
+          startedAtMs: dispatchedAtMs,
         });
         results[index] = result;
       } catch (err) {

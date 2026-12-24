@@ -31,6 +31,14 @@ export interface BudgetSnapshot {
   exceededReason?: string;
 }
 
+export interface ResourceLimiterOptions {
+  /**
+   * 计时起点（单调时钟读数），由调用方在**分派那一刻**采样（审计项 10·U4）。
+   * 子代理排队等并发名额的时间也是父任务真实等待的时间，不该从预算里"隐身"。
+   */
+  startedAtMs?: number;
+}
+
 export class ResourceLimiter {
   private readonly budget: Required<SubAgentBudget>;
   private readonly startTimeMs: number;
@@ -41,9 +49,9 @@ export class ResourceLimiter {
   private exceeded = false;
   private exceededReason: string | undefined;
 
-  constructor(budget: Required<SubAgentBudget>) {
+  constructor(budget: Required<SubAgentBudget>, options: ResourceLimiterOptions = {}) {
     this.budget = budget;
-    this.startTimeMs = monotonicNow();
+    this.startTimeMs = options.startedAtMs ?? monotonicNow();
   }
 
   /** 记录一次模型调用的 token 消耗（prompt + completion 都算） */

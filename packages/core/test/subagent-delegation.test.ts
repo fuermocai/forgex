@@ -9,6 +9,7 @@
  *   - 汇总统计
  */
 import { describe, expect, it } from 'vitest';
+import { monotonicNow } from '@forgex/shared';
 import type { SubAgentResult, SubAgentSpec } from '../src/subagent/types.js';
 import { createSubAgentSpec } from '../src/subagent/types.js';
 import { DelegationManager } from '../src/subagent/delegation-manager.js';
@@ -16,7 +17,7 @@ import type { SubAgentRunner } from '../src/subagent/sub-agent-runner.js';
 
 /* 构造一个 mock SubAgentRunner（只暴露 run 方法） */
 function mockRunner(
-  behavior: (spec: SubAgentSpec, options?: { signal?: AbortSignal }) => Promise<SubAgentResult>,
+  behavior: (spec: SubAgentSpec, options?: { signal?: AbortSignal; startedAtMs?: number }) => Promise<SubAgentResult>,
 ): SubAgentRunner {
   return { run: behavior } as unknown as SubAgentRunner;
 }
@@ -156,6 +157,49 @@ describe('DelegationManager 并发控制', () => {
     );
     await manager.delegate(specs, { parentTools: [], maxConcurrency: 999 });
     expect(maxConcurrent).toBeLessThanOrEqual(10);
+  });
+
+  it('账本 concurrencyLimit 优先：取 min(maxConcurrency, limit)（10·U2）', async () => {
+    let maxConcurrent = 0;
+    let concurrent = 0;
+    const runner = mockRunner(async (spec) => {
+      concurrent++;
+      maxConcurrent = Math.max(maxConcurrent, concurrent);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      concurrent--;
+      return successResult(spec);
+    });
+    const manager = new DelegationManager(runner);
+    const specs = Array.from({ length: 6 }, (_, i) =>
+      createSubAgentSpec({ role: 'explorer', task: `任务 ${i}`, allowed_tools: [] }),
+    );
+    // 委托层想要 3，账本只给 2 个名额 → 实际必须是 2
+    await manager.delegate(specs, { parentTools: [], maxConcurrency: 3, concurrencyLimit: 2 });
+    expect(maxConcurrent).toBe(2);
+
+    // 账本给得比请求更宽 → 不超过请求值
+    maxConcurrent = 0;
+    await manager.delegate(specs, { parentTools: [], maxConcurrency: 2, concurrencyLimit: 10 });
+    expect(maxConcurrent).toBe(2);
+  });
+
+  it('计时起点在分派那一刻采样，排队时间计入子代理预算（10·U4）', async () => {
+    const starts: number[] = [];
+    const runner = mockRunner(async (spec, options) => {
+      starts.push(options?.startedAtMs ?? -1);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return successResult(spec);
+    });
+    const manager = new DelegationManager(runner);
+    const specs = Array.from({ length: 3 }, (_, i) =>
+      createSubAgentSpec({ role: 'explorer', task: `任务 ${i}`, allowed_tools: [] }),
+    );
+    const before = monotonicNow();
+    await manager.delegate(specs, { parentTools: [], maxConcurrency: 1 });
+    expect(starts).toHaveLength(3);
+    // 三个子代理拿到同一起点，且该起点早于/接近调用开始时刻
+    expect(new Set(starts).size).toBe(1);
+    expect(starts[0]!).toBeGreaterThanOrEqual(before - 1);
   });
 });
 

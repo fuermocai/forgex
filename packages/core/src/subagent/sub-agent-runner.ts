@@ -88,10 +88,14 @@ export class SubAgentRunner {
    * 不抛异常——所有错误（包括超预算、模型失败、AbortSignal）都转换为
    * SubAgentResult.success=false + failureReason。
    */
-  async run(spec: SubAgentSpec, options: { signal?: AbortSignal } = {}): Promise<SubAgentResult> {
+  async run(
+    spec: SubAgentSpec,
+    options: { signal?: AbortSignal; startedAtMs?: number } = {},
+  ): Promise<SubAgentResult> {
     const started = Date.now();
     const budget = resolveBudget(spec.budget);
-    const limiter = new ResourceLimiter(budget);
+    // 排队时间计入时长预算：起点由分派方采样（审计项 10·U4）
+    const limiter = new ResourceLimiter(budget, options.startedAtMs !== undefined ? { startedAtMs: options.startedAtMs } : {});
 
     // 内嵌 AbortController——超预算时主动终止
     const controller = new AbortController();
