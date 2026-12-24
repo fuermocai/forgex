@@ -7,6 +7,7 @@
  */
 export * from './policy/defaults.js';
 export * from './policy/policy-engine.js';
+export * from './policy/explain.js';
 export * from './guards/workspace-guard.js';
 export * from './guards/command-guard.js';
 export * from './approval/approval-manager.js';

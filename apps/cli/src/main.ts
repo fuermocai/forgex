@@ -85,6 +85,10 @@ async function main(argv: string[]): Promise<number> {
       const { configCommand } = await import('./commands/config.js');
       return configCommand(args, { cwd });
     }
+    case 'policy': {
+      const { policyCommand } = await import('./commands/policy.js');
+      return policyCommand(args, { cwd });
+    }
     case 'connect': {
       const { connectCommand } = await import('./commands/connect.js');
       return await connectCommand(args, { cwd });
@@ -153,6 +157,8 @@ function printHelp(): void {
       '      查看历史会话（默认扁平列表；--tree 显示轮换链、分支与孤立会话）',
       '  config [--config <path>] [--mode <模式>]',
       '      打印最终生效配置（API Key 脱敏）',
+      '  policy [--json] [--config <path>] [--mode <模式>]',
+      '      打印生效权限矩阵：四种模式 × 风险级、审批开关与覆盖项（与运行时同一判定）',
       '  sandbox [--json] [--config <path>]',
       '      打印沙箱能力：区分工作区隔离 / 资源限制 / OS 级隔离',
       '  task list|show|diff|clean|diagnose|reconcile|resume [<runId>] [--json]',

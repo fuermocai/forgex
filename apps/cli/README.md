@@ -120,6 +120,7 @@ forgex doctor                   # 环境自检
 forgex tools                    # 列出内置工具
 forgex sessions                 # 查看历史会话
 forgex config                   # 查看最终生效配置（Key 脱敏）
+forgex policy explain [--json]  # 查看生效权限矩阵（模式 × 风险级、审批开关与覆盖项）
 forgex rpc                      # 启动 stdio JSONL RPC 服务
 ```
 
@@ -238,7 +239,10 @@ Advisor 默认关闭。启用后可按轮检查计划、工具调用、工具结
 
 ## 安全说明
 
-- 写文件、执行命令默认需要人工审批。
+- 审批按「模式 × 工具风险级」判定，不是所有写操作都会弹窗：默认 `standard` 模式下，`write_file`、`edit_file`、`edit_file_hashline` 会直接修改授权工作区内的代码文件；其他写入工具（如 LSP `apply_workspace_edit`、`ssh_write_file`、记忆写入）与命令执行仍需人工审批。设置 `security.requireApprovalForWrite: true` 可恢复逐次写入审批；`requireApprovalForExecute: false` 可关闭标准模式的命令审批。
+- `readonly` 拒绝全部写入与执行；`trusted` 放行写入，命令与高权限操作仍按配置审批；`yolo` 关闭审批，但硬拒绝规则、受保护路径与执行层沙箱检查仍然生效。
+- 受保护路径（默认 `.git`、`.forgex`、`.env`、`.env.local`、`.env.production`、`.ssh`、`node_modules`）与硬拒绝程序在任何模式下都拒绝，配置无法放宽。
+- 运行 `forgex policy explain [--json]` 查看当前生效的模式 × 风险级矩阵、审批开关与实际覆盖项；矩阵由运行时同一个 `PolicyEngine.evaluate()` 计算。
 - 审计日志写入 `~/.forgex/audit.jsonl`，敏感字段会脱敏。
 - 会话、审计、指标与任务状态默认保存在当前工作区的 `.forgex/events.jsonl`。
 - 临时目录 / Git worktree 只隔离文件视图；Rust 执行器或受限 Node runner 只提供超时、输出限额与进程树清理——

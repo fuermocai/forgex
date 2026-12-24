@@ -37,6 +37,8 @@ ForgeX 的假设是：**模型输出不可信**。模型可能被提示注入、
 
 标准模式默认免审批的写入工具只有 `write_file`、`edit_file` 和 `edit_file_hashline`，且仍须通过工作区可写根目录与受保护路径检查。可将 `requireApprovalForWrite` 设为 `true`，恢复这些文件编辑的逐次审批。LSP WorkspaceEdit、远端写入、记忆写入等工具仍按自身策略审批。执行命令默认需要审批，`requireApprovalForExecute: false` 可关闭这项逐次审批，但程序黑名单、命令结构校验和硬拒绝规则仍生效。
 
+`forgex policy explain [--json]` 会按当前配置打印完整矩阵。矩阵不是文档里的复制品：每个格子都由运行时同一个 `PolicyEngine.evaluate()` 在对应模式下计算，`--json` 额外给出每格的 `reason` 与命中规则，便于部署核对。配置 `allowedPrograms` 且 `requireApprovalForExecute: false` 时，`execute` 会拆成「白名单内 / 白名单外」两行：前者沿用模式判定，后者在非 `yolo` 模式下为 `ask`；命令审批开启时白名单不改变判定，矩阵保持单行。
+
 ## 3. 审批流程
 
 ```

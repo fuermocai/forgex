@@ -133,7 +133,7 @@ API Key 取值优先级：`~/.forgex/credentials.json`（`/connect`、`/key` 写
 
 - 工具参数先经 Schema 校验，再进入权限策略、审批和审计流程。
 - 命令通过结构化程序名与参数执行；不要把不可信输入拼成 Shell 命令。
-- `readonly`、`standard`、`trusted` 和 `yolo` 控制 ForgeX 的策略与审批行为；`yolo` 不会关闭硬性拒绝规则。
+- `readonly`、`standard`、`trusted` 和 `yolo` 控制 ForgeX 的策略与审批行为；`yolo` 不会关闭硬性拒绝规则。默认 `standard` 只自动放行授权工作区内的 `write_file` / `edit_file` / `edit_file_hashline`，其他写入与命令执行仍需审批；运行 `forgex policy explain` 查看当前生效矩阵。
 - 不可信代码要求已探测成功的 OS 沙箱；能力缺失或探测失败时，执行会被拒绝。
 - Linux、macOS 和 Windows 使用不同沙箱后端。Windows 原生 SRT 后端仍处于 Alpha，当前主要用于 `run_command`；在 Windows SRT 配置下，子 Agent 功能会受限。运行 `forgex sandbox` 查看本机实际能力。
 - Git worktree 只隔离文件改动与分支，不隔离进程、网络或工作区外文件访问。子 Agent 的 patch 需要审阅，不会自动合并。
