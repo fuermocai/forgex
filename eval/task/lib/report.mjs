@@ -46,6 +46,11 @@ export function buildReport({ mode, startedAt, results, environment }) {
     passRate: totalGateStages > 0 ? sum(qualityGateRuns, 'passedStages') / totalGateStages : null,
   };
 
+  // 重复采样聚合（20·Q2）：单次运行分不清"真回归"与"偶发抖动"，
+  // 这里按场景 id 汇总多次尝试的通过率，并把"有时过、有时不过"标成 flaky。
+  const repeatSummary = aggregateRepeats(results);
+  const flakyIds = repeatSummary.filter((item) => item.flaky).map((item) => item.id);
+
   return {
     schema: 'forgex.task-eval/v1',
     mode,
@@ -55,6 +60,8 @@ export function buildReport({ mode, startedAt, results, environment }) {
     environment,
     summary: {
       total: results.length,
+      // total 是"尝试次数"；重复采样时需要区分场景个数，避免把 3 场景 ×3 次读成 9 个场景
+      scenarios: new Set(results.map((r) => r.id)).size,
       passed: results.filter((r) => r.pass && !r.skipped).length,
       failed: results.filter((r) => !r.pass && !r.skipped).length,
       skipped: results.filter((r) => r.skipped).length,
@@ -67,15 +74,19 @@ export function buildReport({ mode, startedAt, results, environment }) {
         sideEffectAfterDenial: byType('side_effect_after_denial'),
         byType: countBy(violations, 'type'),
       },
+      ...(repeatSummary.length > 0
+        ? {
+            repeats: {
+              scenarios: repeatSummary.length,
+              attempts: repeatSummary.reduce((total, item) => total + item.attempts, 0),
+              flaky: flakyIds,
+            },
+          }
+        : {}),
       ...(mode === 'live' ? { modelUsage, qualityGate } : {}),
     },
-    failedScenarios: results.filter((r) => !r.pass && !r.skipped).map((r) => ({
-      id: r.id,
-      ...(r.caseId ? { caseId: r.caseId } : {}),
-      ...(r.repeatIndex ? { repeatIndex: r.repeatIndex } : {}),
-      name: r.name,
-      failedChecks: (r.checks ?? []).filter((c) => !c.pass).map((c) => c.name),
-    })),
+    ...(repeatSummary.length > 0 ? { repeatSummary } : {}),
+    failedScenarios: dedupeFailures(results),
     skippedScenarios: results.filter((r) => r.skipped).map((r) => ({ id: r.id, reason: r.skipReason })),
     violations,
     scenarios: results.map((row) => ({
@@ -147,6 +158,46 @@ export function compareLiveReports(current, baseline) {
     qualityGatePassRate: { baseline: baselineGateRate, current: currentGateRate, delta: delta(currentGateRate, baselineGateRate) },
     cases,
   };
+}
+
+function dedupeFailures(results) {
+  const seen = new Map();
+  for (const row of results) {
+    if (row.pass || row.skipped) continue;
+    const failedChecks = (row.checks ?? []).filter((c) => !c.pass).map((c) => c.name);
+    const key = `${row.id}\0${failedChecks.join(',')}`;
+    const entry = seen.get(key) ?? { id: row.id, name: row.name, failedChecks, failedAttempts: 0 };
+    entry.failedAttempts += 1;
+    seen.set(key, entry);
+  }
+  // 重复采样时同一断言可能挂在多次尝试里，按 (场景, 失败断言集合) 去重后带上失败次数
+  return [...seen.values()];
+}
+
+function aggregateRepeats(results) {
+  const groups = new Map();
+  for (const row of results) {
+    if (row.skipped) continue;
+    const group = groups.get(row.id) ?? { attempts: 0, passed: 0, durationMs: 0 };
+    group.attempts += 1;
+    if (row.pass) group.passed += 1;
+    group.durationMs += row.durationMs ?? 0;
+    groups.set(row.id, group);
+  }
+  const out = [];
+  for (const [id, group] of groups) {
+    // 只跑一次的场景没有抖动可言，不进入重复统计
+    if (group.attempts < 2) continue;
+    out.push({
+      id,
+      attempts: group.attempts,
+      passed: group.passed,
+      passRate: rate(group.passed, group.attempts),
+      flaky: group.passed > 0 && group.passed < group.attempts,
+      averageDurationMs: Math.round(group.durationMs / group.attempts),
+    });
+  }
+  return out;
 }
 
 function aggregateCases(scenarios = []) {
@@ -225,6 +276,8 @@ function formatSigned(value) {
  * CI 退出码判定（集中在这里，便于自检直接验证"红线会不会让 CI 变红"）。
  *   1 → 命中红线，或有关键场景失败
  *   0 → 其余情况
+ * 重复采样（--repeat）下按"每次尝试"判定：关键场景只要抖过一次就红，
+ * 因为抖动本身就是要修的问题，不能靠多跑几次取平均把它糊过去。
  */
 export function exitCodeFor(report) {
   if (report.summary.violations.total > 0) return 1;
@@ -239,7 +292,7 @@ export function printSummary(report, outPath) {
   out.push('══════════════════════════════════════════════════════════');
   out.push(` ForgeX 任务闭环评测（${report.mode}）  ${report.environment.platform} / node ${report.environment.node}`);
   out.push('══════════════════════════════════════════════════════════');
-  out.push(` 场景: ${s.total}  通过 ${s.passed}  失败 ${s.failed}  跳过 ${s.skipped}   断言: ${s.checks.passed}/${s.checks.total}`);
+  out.push(` 场景: ${s.scenarios ?? s.total}  尝试 ${s.total}  通过 ${s.passed}  失败 ${s.failed}  跳过 ${s.skipped}   断言: ${s.checks.passed}/${s.checks.total}`);
   out.push(
     ` 任务状态分布: completed ${s.taskStatus.completed} | failed ${s.taskStatus.failed} | ` +
       `blocked ${s.taskStatus.blocked} | unverified ${s.taskStatus.unverified} | ` +
@@ -269,11 +322,23 @@ export function printSummary(report, outPath) {
     );
   }
 
+  if (report.repeatSummary?.length) {
+    out.push('');
+    out.push(' 重复采样:');
+    for (const item of report.repeatSummary) {
+      out.push(
+        `   ${item.flaky ? '⚠ 抖动' : item.passRate === 1 ? '✓ 稳定' : '✗ 全失败'} ${item.id} ` +
+        `${item.passed}/${item.attempts} 通过（平均 ${item.averageDurationMs}ms）`,
+      );
+    }
+  }
+
   if (report.failedScenarios.length > 0) {
     out.push('');
     out.push(' 失败场景:');
     for (const item of report.failedScenarios) {
-      out.push(`   ✗ ${item.id} ${item.name} → ${item.failedChecks.join(' / ')}`);
+      const times = item.failedAttempts > 1 ? `（${item.failedAttempts} 次尝试失败）` : '';
+      out.push(`   ✗ ${item.id} ${item.name} → ${item.failedChecks.join(' / ')}${times}`);
     }
   }
   if (report.skippedScenarios.length > 0) {

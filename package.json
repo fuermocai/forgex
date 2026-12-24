@@ -11,7 +11,7 @@
   },
   "packageManager": "pnpm@11.20.0",
   "scripts": {
-    "build": "tsc -b tsconfig.build.json",
+    "build": "tsc -b tsconfig.build.json && node scripts/build-manifest.mjs",
     "build:npm": "pnpm build && tsup --config tsup.npm.config.ts && node scripts/prepare-npm.mjs",
     "prepare:npm:executor": "node scripts/prepare-npm-executor.mjs",
     "pack:npm": "pnpm build:npm && node scripts/pack-npm.mjs",

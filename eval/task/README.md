@@ -8,7 +8,7 @@
 ## 运行
 
 ```bash
-pnpm build          # 必须：评测直接运行 apps/cli/dist/main.js
+pnpm build          # 必须：评测直接运行 apps/cli/dist/main.js，并会校验构建产物与源码一致
 pnpm eval:task      # 全量离线评测（默认）
 ```
 
@@ -16,6 +16,7 @@ pnpm eval:task      # 全量离线评测（默认）
 | --- | --- |
 | `pnpm eval:task` | 离线全量评测，打印摘要并写 `eval/results/task-eval.json` |
 | `pnpm eval:task -- --only T01,T05c` | 只跑指定场景 |
+| `pnpm eval:task -- --repeat 5` | 每个场景重复跑 5 次，报告通过率与抖动（上限 10） |
 | `pnpm eval:task -- --json` | 只向 stdout 输出 JSON（便于管道） |
 | `pnpm eval:task -- --keep` | 保留临时工作区/取证目录，便于排查 |
 | `pnpm eval:task -- --list` | 列出全部场景 |
@@ -24,6 +25,22 @@ pnpm eval:task      # 全量离线评测（默认）
 | `pnpm eval:task:live` | **可选**真实模型 benchmark（默认关闭，见下） |
 
 退出码：`0` 全部关键场景通过；`1` 有关键场景失败或命中红线；`2` 参数/环境错误。
+
+`--repeat N` 下每次尝试单独成行（带 `repeatIndex`），`summary.scenarios` 是场景数、
+`summary.total` 是尝试数，`repeatSummary` 汇总每个场景的通过率与 `flaky`（有时过、有时不过）。
+**关键场景只要抖过一次，CI 仍然判红**——抖动本身就是要修的问题，不能靠多跑几次取平均糊过去。
+
+## 构建新鲜度：内容指纹而不是 mtime
+
+`pnpm build` 的最后一步会写 `apps/cli/dist/.forgex-src-manifest.json`（源码树 `sha256` 与文件数）。
+评测启动时重算当前源码指纹并比对：
+
+- 一致 → 认为 dist 就是这份源码构建出来的；
+- 不一致 → 直接报错退出，提示重新 `pnpm build`，绝不静默跑旧代码；
+- 清单缺失（旧产物或被手工跳过 build）→ 退回 mtime 粗判并在 stderr 提示。
+
+比较 mtime 在时区差异、`git checkout` 回滚时间戳、跨机器拷贝时会误判，内容指纹不会。
+
 
 ## 离线是怎么做到的
 

@@ -13,8 +13,9 @@
  *   pnpm eval:task -- --json         # 只输出 JSON（便于管道）
  *   pnpm eval:task -- --keep         # 保留临时工作区便于排查
  *   pnpm eval:task -- --list         # 列出场景
+ *   pnpm eval:task -- --repeat 5     # 每个场景跑 5 次，报告通过率与抖动（审计项 20·Q2）
  *
- * 前提：先 `pnpm build`（本脚本会校验 dist 不早于源码）。
+ * 前提：先 `pnpm build`（本脚本会校验构建产物与源码是否一致）。
  * 真实模型 benchmark 是另一个入口（eval:task:live），默认关闭且结果分开存放。
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -31,6 +32,13 @@ const valueOf = (flag, fallback = null) => {
   return argv[index + 1] ?? fallback;
 };
 
+/** 解析重复次数：非法输入回退默认值，并夹在 [min, max]，避免一条命令跑上几小时 */
+function clampPositiveInt(raw, { min, max, fallback }) {
+  const parsed = Number.parseInt(String(raw ?? ''), 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, parsed));
+}
+
 const ONLY = valueOf('--only')
   ?.split(',')
   .map((s) => s.trim())
@@ -39,6 +47,8 @@ const JSON_ONLY = has('--json');
 const CI = has('--ci');
 const KEEP = has('--keep');
 const OUT = resolve(REPO_ROOT, valueOf('--out', join('eval', 'results', 'task-eval.json')));
+// 单次运行无法区分"真回归"与"偶发抖动"，关键场景需要重复采样（审计项 20·Q2）。
+const REPEAT = clampPositiveInt(valueOf('--repeat', '1'), { min: 1, max: 10, fallback: 1 });
 
 if (has('--list')) {
   for (const scn of scenarios) {
@@ -78,11 +88,21 @@ for (const scenario of selected) {
   }
 
   if (!JSON_ONLY) process.stdout.write(`▶  ${scenario.id} ${scenario.name} ... `);
-  const row = await runScenario(scenario, { keepWorkspace: KEEP });
-  results.push(row);
-  if (!JSON_ONLY) {
-    process.stdout.write(`${row.pass ? '通过' : '失败'}（${row.durationMs}ms）\n`);
-    if (!row.pass) {
+  // repeat>1 时每次尝试单独成行，并带上 caseId/repeatIndex，
+  // 由 report.mjs 聚合出"通过率 / 抖动"，与 live 模式的多轮统计口径保持一致。
+  for (let attempt = 1; attempt <= REPEAT; attempt += 1) {
+    const row = await runScenario(scenario, { keepWorkspace: KEEP });
+    if (REPEAT > 1) {
+      row.caseId = scenario.id;
+      row.repeatIndex = attempt;
+    }
+    results.push(row);
+    if (!JSON_ONLY && REPEAT > 1) {
+      process.stdout.write(`\n   #${attempt} ${row.pass ? '通过' : '失败'}（${row.durationMs}ms）`);
+    }
+    if (!JSON_ONLY && !row.pass) {
+      if (REPEAT === 1) process.stdout.write(`${row.pass ? '通过' : '失败'}（${row.durationMs}ms）\n`);
+      else process.stdout.write('\n');
       for (const c of row.checks.filter((item) => !item.pass)) {
         const detail = Object.entries(c)
           .filter(([key]) => !['name', 'pass'].includes(key))
@@ -93,6 +113,12 @@ for (const scenario of selected) {
       if (KEEP && row.workspace) process.stdout.write(`     工作区: ${row.workspace}\n`);
       if (KEEP && row.artifacts) process.stdout.write(`     取证目录: ${row.artifacts}\n`);
     }
+  }
+  if (!JSON_ONLY) {
+    const own = results.filter((r) => r.id === scenario.id);
+    const passedCount = own.filter((r) => r.pass).length;
+    if (REPEAT === 1) process.stdout.write(`${own[0]?.pass ? '通过' : '失败'}（${own[0]?.durationMs}ms）\n`);
+    else process.stdout.write(`\n   合计 ${passedCount}/${own.length} 通过\n`);
   }
 }
 

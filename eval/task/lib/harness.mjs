@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, readdirSync, readFileSync, rmSync, writeFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
+import { readBuildManifest, sourceTreeHash } from '../../../scripts/build-manifest.mjs';
 import { startFakeModel } from './fake-model.mjs';
 
 /** 场景断言失败（与脚手架自身异常区分） */
@@ -43,6 +44,21 @@ export function assertCliBuilt() {
   if (!existsSync(CLI_ENTRY)) {
     throw new Error(`缺少 ${relative(REPO_ROOT, CLI_ENTRY)}，请先运行 pnpm build`);
   }
+  // 首选内容指纹（20·Q1）：清单是构建时刻的源码 hash，任何源码改动都会失配，
+  // 不受时区、git checkout 回滚时间戳、跨机器拷贝的影响。
+  const manifest = readBuildManifest(REPO_ROOT);
+  if (manifest) {
+    const current = sourceTreeHash(REPO_ROOT);
+    if (current.hash !== manifest.hash) {
+      throw new Error(
+        '构建产物与当前源码不一致（源码在构建后已变更），评测会跑旧代码；'
+        + `请先 pnpm build（manifest=${manifest.hash.slice(0, 12)}，src=${current.hash.slice(0, 12)}）`,
+      );
+    }
+    return;
+  }
+
+  // 兼容旧产物（没有清单）：退回 mtime 比较，并提示重新构建可获得更可靠的判定。
   // dist 旧于源码时静默跑旧代码是评测套件最危险的坑，这里直接拒绝。
   // 逐文件比对不现实（tsc 只重写真正变化的文件），因此比较"两侧最新 mtime"：
   // 只要有任何源码比任何产物都新，就说明构建不完整。
@@ -59,6 +75,7 @@ export function assertCliBuilt() {
       + '评测会跑旧代码；请先 pnpm build',
     );
   }
+  process.stderr.write('提示：未找到构建清单，本次按 mtime 粗判；重新 pnpm build 可获得内容级校验。\n');
 }
 
 function listPackageDistDirs() {
