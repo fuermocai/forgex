@@ -173,6 +173,8 @@ export function createBackgroundStopTool(service: BackgroundTaskService): ToolDe
       '只有在核对过外部副作用之后才允许这样做。',
     parameters: stopSchema as unknown as ToolDefinition<StopInput>['parameters'],
     riskLevel: 'execute',
+    // 只操作已存在的后台任务句柄
+    commandPolicy: 'managed',
     timeoutMs: 30_000,
     maxOutputBytes: 16 * 1024,
     tags: ['background', 'execute'],

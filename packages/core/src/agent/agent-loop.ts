@@ -877,7 +877,14 @@ export class AgentLoop {
 
   private async reviewAdvisor(stage: AdvisorStage, payload: unknown, signal: AbortSignal): Promise<AdvisorReview | undefined> {    if (!this.advisor) return undefined;
     const review = await this.advisor.review(stage, payload, signal);
-    this.events.emit({ type: 'advisor:review', stage, verdict: review.verdict, reason: review.reason, ts: Date.now() });
+    this.events.emit({
+      type: 'advisor:review',
+      stage,
+      verdict: review.verdict,
+      reason: review.reason,
+      ts: Date.now(),
+      ...(review.failed ? { failed: true } : {}),
+    });
     return review;
   }
 

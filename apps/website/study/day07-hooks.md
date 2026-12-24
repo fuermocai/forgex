@@ -39,7 +39,7 @@ tool_call
 | 新策略 | `packages/security/src/policy/` | 判定顺序不可倒置；未知配置应保守拒绝 |
 | 新审批方式 | `packages/approval` + `security/approval` | 审批只决定"是否放行"，不替代沙箱隔离 |
 | 新事件消费 | `events` 总线订阅 | 事件是观察通道，不参与控制流 |
-| 模型级复审 | `Advisor`（可选开启） | 复审有独立超时与次数上限，结果只影响提示/阻断 |
+| 模型级复审 | `Advisor`（可选开启） | 复审有独立超时与次数上限；复审失败（超时、请求失败、输出不可解析）返回 `failed: true` 且 `checked: false`，按"未执行"处理，不当作通过、也不回灌给主模型 |
 
 ## 设计要点
 

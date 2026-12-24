@@ -10,6 +10,12 @@ export interface AdvisorReview {
   verdict: AdvisorVerdict;
   reason: string;
   checked: boolean;
+  /**
+   * 复审没有真正得出判断（超时、请求失败、输出无法解析）。
+   * 这类结果的 `verdict` 仍是 `warn`（不阻塞主流程），但 `checked=false`，
+   * 不得被当作"检查通过"，也不回灌给主模型当纠错建议。
+   */
+  failed?: boolean;
 }
 
 export interface AdvisorOptions {
@@ -29,10 +35,11 @@ const SYSTEM_PROMPT = [
   'Use block only when the evidence shows a concrete unsafe or clearly incorrect action. Use warn for uncertainty or a material concern. Otherwise allow.',
 ].join('\n');
 
-/** Independent, bounded, read-only review model. Any failure is fail-open with a warning. */
+/** 独立、有界、只读的复审模型。失败不阻塞主流程，但会标记为"未执行"而不是"通过"。 */
 export class Advisor {
   private checks = 0;
   private interventions = 0;
+  private failures = 0;
   private readonly stages: ReadonlySet<AdvisorStage>;
   private readonly maxChecks: number;
   private readonly maxInterventions: number;
@@ -95,7 +102,7 @@ export class Advisor {
       });
       const response = await Promise.race(cancelled ? [request, timedOut, cancelled] : [request, timedOut]);
       const parsed = parseReview(response.message.content ?? '');
-      if (!parsed) return this.warn(stage, 'advisor returned an invalid review');
+      if (!parsed) return this.unavailable(stage, 'advisor 复审输出无法解析');
       if (parsed.verdict === 'allow') {
         return { stage, verdict: 'allow', reason: parsed.reason, checked: true };
       }
@@ -110,11 +117,28 @@ export class Advisor {
       return { stage, verdict: 'warn', reason: parsed.reason, checked: true };
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
-      return this.warn(stage, reason);
+      return this.unavailable(stage, reason);
     } finally {
       if (timeout) clearTimeout(timeout);
       removeAbortListener?.();
     }
+  }
+
+  /** 复审未执行/不可用：不阻塞、不回灌，但明确标记为"没有真正检查过"。 */
+  private unavailable(stage: AdvisorStage, reason: string): AdvisorReview {
+    this.failures += 1;
+    return {
+      stage,
+      verdict: 'warn',
+      reason: redactText(`复审未执行：${reason}`).slice(0, 500),
+      checked: false,
+      failed: true,
+    };
+  }
+
+  /** 本轮有多少次复审没能真正执行（供上层计入风险与事件）。 */
+  get failedChecks(): number {
+    return this.failures;
   }
 
   private warn(stage: AdvisorStage, reason: string): AdvisorReview {

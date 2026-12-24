@@ -8,7 +8,7 @@ ForgeX 的假设是：**模型输出不可信**。模型可能被提示注入、
 | --- | --- | --- |
 | 路径穿越 / 符号链接逃逸 | 模型请求读取或写入工作区外的文件 | `WorkspaceGuard`：realpath 解析 + 最近存在祖先检查 + 写入根限制 |
 | 命令注入 | 模型传入 `"rm -rf /"`、`sh -c "..."`、`node -e "..."` | `CommandGuard`：program+args 结构、shell/解释器内联拒绝、参数黑名单、程序黑名单 |
-| 越权写入 | 模型修改 `.git`、`.env`、`node_modules` | 受保护路径（写操作默认拒绝，需显式配置） |
+| 越权写入 | 模型修改 `.git`、`.env`、`node_modules` | 受保护路径（写操作默认拒绝，需显式配置；读取需审批） |
 | 未经批准执行 | 模型自行运行构建/测试/脚本 | `PolicyEngine` 判定 `ask` → `ApprovalManager`；无 handler 时自动拒绝 |
 | 秘密泄露 | API Key、密码出现在日志/会话/审计 | Key 仅在 Provider 请求头；`redactValue` 递归脱敏；会话/审计不记录原始 Key |
 | 提示注入 | 仓库文件或日志中含"忽略之前指令" | 系统提示词声明工具输出是数据；权限不因文本改变；写/执行仍需审批 |
@@ -28,12 +28,27 @@ ForgeX 的假设是：**模型输出不可信**。模型可能被提示注入、
 
 判定顺序（`policy-engine.ts`）：
 
-1. 受保护路径（非 read）→ `deny`；
+0. 工具声明的模式级硬拒绝（`ToolDefinition.denyInModes`）→ `deny`，规则 `tool_mode_denied`；
+1. 受保护路径（非 read）→ `deny`；只读工具命中受保护路径在非 `yolo` 模式下 → `ask`（规则 `protected_path_read`），避免不提醒就读取密钥文件；
 2. 黑名单程序 / 危险参数模式（execute、privileged）→ `deny`；
 3. 模式矩阵；
 4. `allowedPrograms` 未命中时降级为 `ask`（不是放行）。
 
 `PRIVILEGED` 工具在 `standard` 下永远拒绝，模型无法通过任何参数改变这一点。
+
+`denyInModes` 由工具自己声明（如外部 MCP 工具声明 `['yolo']`），在模式矩阵与工具级策略覆盖之前生效，因此配置里的 `allow` 也不能解锁该模式。上表模式矩阵描述的是"未声明 `denyInModes` 的普通工具"。
+
+写工具的路径必须可校验：`riskLevel: 'write'` 且未声明 `pathScope: 'virtual'` 的工具，如果既没有可识别的目标路径字段（`path`/`file`/`filePath`/`target`/`paths`），也没有通过 `getApprovalPaths` 给出路径，Dispatcher 在审批前直接拒绝（规则 `write_path_undeclared`）。记忆库、远端主机这类不落本地文件的写工具用 `pathScope: 'virtual'` 显式豁免，其范围仍由 `getResourceAccess` 与逐次审批约束。
+
+执行类工具必须声明执行语义（`commandPolicy`），不再靠工具名或输入字段名推断：
+
+- `local`：必须同时提供 `getCommandFacts`，Dispatcher 用其结果跑 `CommandGuard`（程序黑名单、解释器直拒、结构校验）。`run_command` 就是这一类。
+- `managed`：工具自己管理进程（LSP、DAP、浏览器、代码会话、后台任务句柄），不解析任意 program 字符串。
+- `remote`：在已授权远端主机上执行（`ssh_exec`），破坏性程序由工具自身远端校验拦截。
+
+`riskLevel: 'execute'` 但没有声明 `commandPolicy`，或声明 `local` 却推导不出 program 时，Dispatcher 返回 `POLICY_DENIED`（规则 `execute_tool_undeclared`）。
+
+外部工具的拒绝不依赖工具体内的实现：带 `mcp` 或 `external` 标签的工具在 `yolo` 模式下由策略层统一拒绝（规则 `external_tool_in_yolo`）。新接入的外部工具即使忘了声明 `denyInModes`，也不会在无人值守模式下被静默放行。
 
 标准模式默认免审批的写入工具只有 `write_file`、`edit_file` 和 `edit_file_hashline`，且仍须通过工作区可写根目录与受保护路径检查。可将 `requireApprovalForWrite` 设为 `true`，恢复这些文件编辑的逐次审批。LSP WorkspaceEdit、远端写入、记忆写入等工具仍按自身策略审批。执行命令默认需要审批，`requireApprovalForExecute: false` 可关闭这项逐次审批，但程序黑名单、命令结构校验和硬拒绝规则仍生效。
 
@@ -243,7 +258,7 @@ FORGEX_EXECUTOR=/tmp/forgex-no-executor "$(npm prefix -g)/bin/forgex" sandbox --
 2. **同用户权限执行（资源限制 ≠ 隔离）。** Rust 执行器不降权，不提供 namespaces/cgroup/seccomp；它只保证"不会失控"，不保证"不能越界"。若需要强隔离，应在容器或独立低权限账户中运行。
 3. **OS 级沙箱必须通过真实探针。** Linux 使用 bubblewrap，macOS 使用 Seatbelt，Windows 可使用 WSL 2 bubblewrap（仅 Linux 命令）；后端缺失或探针失败时 `trustLevel: 'untrusted'` 被拒绝（fail closed）。能力报告里的 `os_sandbox.available` 是"执行链确实会用已验证的 OS 隔离机制"，不是"机器上装了 bwrap"。
    - **Windows SRT 不走这条探针链**：`packages/sandbox` 的能力探测不包含 SRT；SRT 是 `apps/cli/src/runtime/isolated-command.ts` 中的独立路径，判定条件是 `resolveExecutorBinary()` 找到 Rust Executor 且 helper 文件存在，随后每次执行都经 SRT helper 启动。因此 `forgex sandbox` 的报告**不能**证明 SRT 可用，需以实际 `run_command` 是否被拒绝为准。
-4. **临时目录 / Git Worktree 不是 OS 沙箱。** 它们只做文件系统隔离，进程仍在同一用户权限下运行，网络正常、进程表正常、可执行文件路径正常。报告里 `category` 为 `workspace_isolation`，与 `os_isolation` 分开统计；`anyAvailable` 只看工作区隔离，不代表可跑不可信代码。
+4. **临时目录 / Git Worktree 不是 OS 沙箱。** 它们只做文件系统隔离，进程仍在同一用户权限下运行，网络正常、进程表正常、可执行文件路径正常。报告里 `category` 为 `workspace_isolation`，与 `os_isolation` 分开统计；`workspaceIsolationAvailable` / `resourceLimitsAvailable` 分别对应"文件视图隔离"和"限流手段"，判断能否执行不可信代码只看 `untrustedExecution.allowed`（等价于 OS 沙箱探针通过）；`anyAvailable` 是保留的兼容字段，只是前两者的并集。
 5. **提示注入无法完全消除。** 防线是"即使模型被骗，也无法越权"，而不是"模型永远不会被骗"。
 6. **审计是本地文件。** 未实现远程不可篡改存储与签名；高合规场景应把审计文件转发到集中日志系统。
 7. **事件日志应限制在受控目录。** JSONL 文件包含会话与审计记录，避免被未授权进程读取或替换。

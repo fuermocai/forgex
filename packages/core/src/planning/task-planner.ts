@@ -9,9 +9,11 @@
  * Phase 1 范围：
  *   - createPlan（输入用户请求 + 预拆解的步骤列表 → 输出 TaskPlan）
  *   - runSingle（串行执行所有 ready 步骤，一次一个）
- *   - runBatch（执行 parallel_groups 里的组，组间串行、组内并发）
  *   - cancel（取消整个计划，传播 AbortSignal）
  *   - replan（失败后重规划——替换 steps，保留已完成）
+ *
+ *   并行分组（dep-scheduler 的 parallel_groups）当前只用于展示与调度分析，
+ *   执行仍按拓扑序单步串行；`maxConcurrency` 选项已移除，避免"看起来支持并发"。
  *
  *   **不实现**：让 LLM 自动拆解步骤（Phase 2 Sub-Agent / Phase 5 Context 层再补）。
  *   Phase 1 里 steps 由调用方显式提供——TaskPlanner 只做编排和执行。
@@ -31,8 +33,6 @@ export interface TaskPlannerOptions {
   planManager: PlanManager;
   checkpoint?: CheckpointManager;
   stepExecutor?: StepExecutor;
-  /** 最大并发 step 数（runBatch 时），默认 3 */
-  maxConcurrency?: number;
 }
 
 export interface RunPlanOptions {
@@ -62,13 +62,11 @@ export class TaskPlanner {
   private readonly planManager: PlanManager;
   private readonly checkpoint?: CheckpointManager;
   private readonly executor?: StepExecutor;
-  private readonly maxConcurrency: number;
 
   constructor(options: TaskPlannerOptions) {
     this.planManager = options.planManager;
     this.checkpoint = options.checkpoint;
     this.executor = options.stepExecutor;
-    this.maxConcurrency = options.maxConcurrency ?? 3;
   }
 
   /**

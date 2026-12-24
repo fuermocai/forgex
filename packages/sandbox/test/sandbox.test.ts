@@ -113,9 +113,27 @@ describe('CapabilityDetector', () => {
   it('临时目录可用，且不参与 untrusted 放行判断', async () => {
     const report = await detectCapabilities(tempWorkspace);
     expect(report.tempDir.available).toBe(true);
-    expect(report.anyAvailable).toBe(true);
+    expect(report.workspaceIsolationAvailable).toBe(true);
+    // 兼容字段只是"有某种手段"，不代表 OS 隔离
+    expect(report.anyAvailable).toBe(report.workspaceIsolationAvailable || report.resourceLimitsAvailable);
     // 有工作区隔离 ≠ 可以跑不可信代码
     expect(report.untrustedExecution.allowed).toBe(report.osSandbox.available);
+  });
+
+  it('工作区隔离与资源限制分开报告，anyAvailable 不含 OS 隔离', async () => {
+    const runner = new RecordingRunner();
+    const provider = new OsSandboxProvider({
+      platform: 'freebsd',
+      lookupBwrap: () => FOUND_BWRAP,
+      runner,
+      probeWorkDir: tempWorkspace,
+    });
+    const report = await detectCapabilities(tempWorkspace, { osSandboxProvider: provider });
+
+    expect(report.osSandbox.available).toBe(false);
+    expect(report.workspaceIsolationAvailable).toBe(report.git.available || report.tempDir.available);
+    expect(report.resourceLimitsAvailable).toBe(report.rustExecutor.available);
+    if (report.anyAvailable) expect(report.untrustedExecution.allowed).toBe(false);
   });
 
   it('无 OS 沙箱时 untrustedExecution 明确拒绝并给出原因', async () => {

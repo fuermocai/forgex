@@ -27,6 +27,8 @@ function makeDispatcher(approved: boolean, calls: number[], previews: string[], 
     description: 'test tool',
     parameters: z.object({}),
     riskLevel: 'execute',
+    // 审批流程测试替身：不起真实进程
+    commandPolicy: 'managed',
     alwaysRequireApproval: true,
     getApprovalPreview: () => 'trusted approval preview',
     timeoutMs: 2_000,
@@ -50,6 +52,8 @@ function makeCompletePreviewDispatcher(options: { preview: string; maxChars: num
     description: 'test tool',
     parameters: z.object({}),
     riskLevel: 'execute',
+    // 审批流程测试替身：不起真实进程
+    commandPolicy: 'managed',
     alwaysRequireApproval: true,
     requireCompleteApprovalPreview: true,
     maxApprovalPreviewChars: options.maxChars,

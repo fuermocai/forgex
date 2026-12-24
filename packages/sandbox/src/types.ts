@@ -57,7 +57,15 @@ export interface SandboxCapabilityReport {
   tempDir: SandboxCapability;
   /** OS 级沙箱是否可用（平台原生机制，OS 隔离） */
   osSandbox: SandboxCapability;
-  /** 是否至少有一种工作区隔离能力可用 */
+  /** 至少一种工作区隔离能力可用（git worktree / 临时目录，只隔离文件视图） */
+  workspaceIsolationAvailable: boolean;
+  /** 资源限制能力可用（Rust 执行器，提供超时/输出限额/进程树清理，不是隔离边界） */
+  resourceLimitsAvailable: boolean;
+  /**
+   * @deprecated 含义容易被误读成"沙箱可用"。它等于
+   * `workspaceIsolationAvailable || resourceLimitsAvailable`，**不含 OS 隔离**。
+   * 判断能否执行不可信代码请只看 `untrustedExecution.allowed`。
+   */
   anyAvailable: boolean;
   /** 不可信代码执行是否被允许；`allowed=false` 时 reason 必须说明原因 */
   untrustedExecution: { allowed: boolean; reason: string };

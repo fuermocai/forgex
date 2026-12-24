@@ -70,6 +70,30 @@ describe('detectSensitiveContent', () => {
     expect(detectSensitiveContent('glpat-abcdefghijklmnop1234')).toBe('vcs_token');
   });
 
+  it('命中支付 / 云厂商 / IM / 包管理器的密钥格式', () => {
+    expect(detectSensitiveContent('sk_live_51abcDEF234567890xyzAB')).toBe('stripe_key');
+    expect(detectSensitiveContent('rk_test_51abcdefghijklmnop2345')).toBe('stripe_key');
+    expect(detectSensitiveContent('AIzaSyB1234567890abcdefghijklmnopqrstu')).toBe('google_api_key');
+    expect(detectSensitiveContent('ya29.a0AfH6SMBxxxxxxxxxxxxxxxxxxxx')).toBe('google_oauth');
+    expect(detectSensitiveContent('xoxb-1234567890-abcdefghij')).toBe('slack_token');
+    expect(detectSensitiveContent('hf_abcdefghijklmnopqrstuvwx')).toBe('package_token');
+    expect(detectSensitiveContent('npm_abcdefghijklmnopqrstuvwxyz0123456789')).toBe('package_token');
+    expect(detectSensitiveContent('pypi-AgEIcHlwaS5vcmcCJGFiY2RlZmdoaWo')).toBe('package_token');
+  });
+
+  it('命中连接串内联凭据，但不误报普通 URL 与端口', () => {
+    expect(detectSensitiveContent('postgres://user:secretpass@db.internal/app')).toBe('inline_credential');
+    expect(detectSensitiveContent('mongodb+srv://bot:pa55w0rd@cluster.example')).toBe('inline_credential');
+    expect(detectSensitiveContent('http://localhost:8080/api')).toBeNull();
+    expect(detectSensitiveContent('https://example.com/path')).toBeNull();
+    expect(detectSensitiveContent('见 https://github.com/forgex/forgex')).toBeNull();
+  });
+
+  it('命中 client_secret / account_key / connection_string 赋值形态', () => {
+    expect(detectSensitiveContent('client_secret = "abcdef123456"')).toBe('credential_assignment');
+    expect(detectSensitiveContent('AccountKey=abcdefghijklmnop')).toBe('credential_assignment');
+  });
+
   it('普通文本不误报', () => {
     expect(detectSensitiveContent('构建命令是 pnpm build && pnpm test')).toBeNull();
     expect(detectSensitiveContent('uses token bucket algorithm for rate limiting')).toBeNull();

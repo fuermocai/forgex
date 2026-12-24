@@ -135,6 +135,8 @@ export function createSshExecTool(): ToolDefinition<ExecInput> {
       '是否需要人工审批取决于当前权限模式。',
     parameters: execSchema as unknown as ToolDefinition<ExecInput>['parameters'],
     riskLevel: 'execute',
+    // 远端执行：不走本地程序黑名单（破坏性程序由工具自身远端校验拦截）
+    commandPolicy: 'remote',
     timeoutMs: MAX_EXEC_TIMEOUT_MS,
     maxOutputBytes: MAX_OUTPUT_BYTES,
     tags: ['devops', 'remote', 'ssh', 'execute'],
@@ -357,6 +359,8 @@ export function createSshWriteFileTool(): ToolDefinition<WriteInput> {
       '修改已有文件优先用 ssh_edit_file，避免整文件覆盖造成内容丢失。',
     parameters: writeSchema as unknown as ToolDefinition<WriteInput>['parameters'],
     riskLevel: 'write',
+    // 目标是远端主机路径，本地工作区越界检查不适用；范围由 ssh:host:path 资源声明约束。
+    pathScope: 'virtual',
     timeoutMs: 60_000,
     maxOutputBytes: 96 * 1024,
     tags: ['devops', 'remote', 'ssh', 'write'],
@@ -452,6 +456,7 @@ export function createSshEditFileTool(): ToolDefinition<EditInput> {
       '适合修复远端 Bug、调整配置；文件超过 2MB 请改用 ssh_exec 配合专用工具处理。',
     parameters: editSchema as unknown as ToolDefinition<EditInput>['parameters'],
     riskLevel: 'write',
+    pathScope: 'virtual',
     timeoutMs: 90_000,
     maxOutputBytes: 200 * 1024,
     tags: ['devops', 'remote', 'ssh', 'write'],

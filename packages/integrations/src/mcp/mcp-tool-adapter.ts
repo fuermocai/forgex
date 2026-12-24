@@ -82,6 +82,8 @@ export function createMcpTools(
       parameters,
       riskLevel: 'privileged',
       alwaysRequireApproval: true,
+      // Enforced centrally by PolicyEngine; the execute() guard below stays as a second line of defense.
+      denyInModes: ['yolo'],
       requireCompleteApprovalPreview: true,
       maxApprovalPreviewChars: MAX_APPROVAL_PREVIEW_CHARS,
       timeoutMs,

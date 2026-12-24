@@ -11,7 +11,9 @@
  *   - file_content           — 完整文件内容的 SHA-256 必须匹配 expectedContent
  *   - command_exit_zero      — 执行过程中 run_command 结果 code=0
  *   - git_no_conflict        — 完整 git_status 不含未合并项，且可用 diff 不含冲突标记
- *   - auto                   — 默认：result.success=true 且 verificationPassed=true 即可
+ *   - auto                   — 默认：result.success=true、模型未自称验证失败，
+ *                              且执行期间没有失败/未知态工具调用、计划声明的 required_tools 都成功执行过
+ *                              （不单凭模型自评）
  *
  * custom 暂未注册验证器，因此 fail closed。
  */
@@ -34,10 +36,18 @@ export function verifyStep(step: TaskStep, result?: ExecutionResult): VerifyResu
   const vtype = step.verification.type;
 
   if (vtype === 'auto') {
-    // 默认：result.success=true 且 verificationPassed=true
     if (!result) return { passed: false, reason: '缺少执行结果', type: vtype };
     if (!result.success) return { passed: false, reason: `执行失败: ${result.failureReason ?? '未知'}`, type: vtype };
     if (!result.verificationPassed) return { passed: false, reason: '模型声称验证未通过', type: vtype };
+    // 不能只凭模型自评：执行期间不能有失败/未知态的工具调用，且计划声明的必需工具必须真的成功跑过。
+    const failedTool = result.toolResults?.find((tool) => !tool.ok || tool.error?.outcomeUnknown === true
+      || (tool.executionState !== undefined && tool.executionState !== 'completed'));
+    if (failedTool) return { passed: false, reason: `执行期间存在失败或结果未知的工具调用: ${failedTool.toolName}`, type: vtype };
+    const required = step.required_tools ?? [];
+    const missing = required.filter((name) => !(result.toolResults ?? []).some((tool) => tool.toolName === name && tool.ok));
+    if (missing.length > 0) {
+      return { passed: false, reason: `计划声明的必需工具没有成功执行: ${missing.join(', ')}`, type: vtype };
+    }
     return { passed: true, type: vtype };
   }
 

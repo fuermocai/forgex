@@ -55,16 +55,48 @@ describe('TaskVerifier — auto 验收（P5 fail closed）', () => {
     expect(v.passed).toBe(true);
   });
 
-  it('auto: success=true + verificationPassed=true 但无 toolResults → 仍通过（StepExecutor 应已过滤）', () => {
-    // 如果 StepExecutor 已经把 verificationPassed 设为 true，即使 toolResults 为空
-    // TaskVerifier.auto 也会通过。这是故意的设计——StepExecutor 负责证据检查。
-    // 在实际链路中，StepExecutor.hasVerifiedToolEvidence 要求 toolResults.length > 0，
-    // 所以这种情况在真实执行中不会出现。
+  it('auto: success=true + verificationPassed=true 但无 toolResults 且未声明 required_tools → 通过（纯说明性步骤）', () => {
+    // 没有声明必需工具时，auto 只要求模型执行成功且未自称验证失败。
+    // 一旦计划声明了 required_tools，就必须有对应的成功证据（见下一条）。
     const step = mkStep({ type: 'auto' });
     const result = mkResult({ success: true, verificationPassed: true, toolResults: [] });
     const v = verifyStep(step, result);
-    // 当前 auto 实现只看 success && verificationPassed，所以通过
     expect(v.passed).toBe(true);
+  });
+
+  it('auto: 声明了 required_tools 但没有对应成功调用 → 不通过', () => {
+    const step = mkStep({ type: 'auto' }, ['read_file']);
+    const result = mkResult({
+      success: true,
+      verificationPassed: true,
+      toolResults: [{ toolName: 'list_directory', ok: true, truncated: false }],
+    });
+    const v = verifyStep(step, result);
+    expect(v.passed).toBe(false);
+    expect(v.reason).toContain('必需工具');
+  });
+
+  it('auto: required_tools 全部成功执行 → 通过', () => {
+    const step = mkStep({ type: 'auto' }, ['read_file', 'edit_file']);
+    const result = mkResult({
+      success: true,
+      verificationPassed: true,
+      toolResults: [
+        { toolName: 'read_file', ok: true, truncated: false },
+        { toolName: 'edit_file', ok: true, truncated: false },
+      ],
+    });
+    expect(verifyStep(step, result).passed).toBe(true);
+  });
+
+  it('auto: 执行期间有失败或结果未知的工具调用 → 不通过', () => {
+    const failed = mkResult({ toolResults: [{ toolName: 'edit_file', ok: false, truncated: false }] });
+    expect(verifyStep(mkStep({ type: 'auto' }), failed).passed).toBe(false);
+
+    const unknown = mkResult({
+      toolResults: [{ toolName: 'edit_file', ok: false, truncated: false, executionState: 'outcome_unknown', error: { code: 'TOOL_TIMEOUT', message: 'timeout', outcomeUnknown: true } }],
+    });
+    expect(verifyStep(mkStep({ type: 'auto' }), unknown).passed).toBe(false);
   });
 
   it('auto: success=false → 不通过', () => {

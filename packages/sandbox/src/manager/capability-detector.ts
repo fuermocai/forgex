@@ -55,14 +55,18 @@ export async function detectCapabilities(
   const tempDir = await detectTempDir();
   const osSandbox = await detectOsSandbox(provider);
 
-  const anyAvailable = rustExecutor.available || git.available || tempDir.available;
+  const workspaceIsolationAvailable = git.available || tempDir.available;
+  const resourceLimitsAvailable = rustExecutor.available;
 
   return {
     rustExecutor,
     git,
     tempDir,
     osSandbox,
-    anyAvailable,
+    workspaceIsolationAvailable,
+    resourceLimitsAvailable,
+    // 兼容字段：只是"有某种隔离/限流手段"，绝不代表 OS 隔离
+    anyAvailable: workspaceIsolationAvailable || resourceLimitsAvailable,
     untrustedExecution: {
       allowed: osSandbox.available,
       // 这里只给"为什么不可用"；"被拒绝"由报告字段本身表达，避免重复措辞

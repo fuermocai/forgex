@@ -62,6 +62,21 @@ export class ToolRegistry {
     if (!Number.isFinite(tool.maxOutputBytes) || tool.maxOutputBytes <= 0) {
       throw new ForgeError('CONFIG_INVALID', `工具 ${tool.name} 的 maxOutputBytes 非法`);
     }
+    if (tool.pathScope !== undefined && tool.pathScope !== 'filesystem' && tool.pathScope !== 'virtual') {
+      throw new ForgeError('CONFIG_INVALID', `工具 ${tool.name} 的 pathScope 非法（仅允许 filesystem/virtual）`);
+    }
+    if (tool.commandPolicy !== undefined && !COMMAND_POLICIES.has(tool.commandPolicy)) {
+      throw new ForgeError('CONFIG_INVALID', `工具 ${tool.name} 的 commandPolicy 非法（仅允许 local/managed/remote）`);
+    }
+    if (tool.commandPolicy === 'local' && typeof tool.getCommandFacts !== 'function') {
+      throw new ForgeError('CONFIG_INVALID', `工具 ${tool.name} 声明 commandPolicy=local 但缺少 getCommandFacts`);
+    }
+    if (tool.denyInModes !== undefined) {
+      const modes = tool.denyInModes as readonly unknown[];
+      if (!Array.isArray(modes) || modes.length === 0 || modes.some((mode) => !PERMISSION_MODES.has(mode as string))) {
+        throw new ForgeError('CONFIG_INVALID', `工具 ${tool.name} 的 denyInModes 非法（仅允许 readonly/standard/trusted/yolo）`);
+      }
+    }
     this.tools.set(tool.name, tool);
   }
 
@@ -96,21 +111,31 @@ export class ToolRegistry {
 
   /**
    * 返回一个只包含指定工具名的新 ToolRegistry。
-   * 不存在的工具名会被忽略（不抛错）。
+   * 不存在的工具名会被忽略（不抛错）；需要检测缺失时用 `subsetStrict`。
    *
-   * 用途：v0.5.0 TaskPlanner 每步执行前，用 step.required_tools 构造
-   * 受限 sub-registry 传给 AgentLoop，让模型只能看到白名单内的工具定义。
+   * 用途：按步骤/角色裁剪模型可见的工具集合，让模型只能看到白名单内的定义。
    * 不在白名单里的工具连 schema 都看不到 → 不可能发起 tool_call。
-   *
    * 这是"真正的强制约束"，不是靠 system prompt 请求模型自觉。
    */
   subset(allowed: ReadonlySet<string> | ReadonlyArray<string>): ToolRegistry {
+    return this.subsetStrict(allowed).registry;
+  }
+
+  /**
+   * 与 `subset` 相同，但会把白名单中不存在的工具名作为 `missing` 返回。
+   * 步骤白名单拼错时，调用方可以据此 fail closed，而不是让工具静默变少。
+   */
+  subsetStrict(allowed: ReadonlySet<string> | ReadonlyArray<string>): {
+    registry: ToolRegistry;
+    missing: string[];
+  } {
     const allowedSet = allowed instanceof Set ? allowed : new Set(allowed);
     const sub = new ToolRegistry();
     for (const tool of this.tools.values()) {
       if (allowedSet.has(tool.name)) sub.register(tool);
     }
-    return sub;
+    const missing = [...allowedSet].filter((name) => !this.tools.has(name));
+    return { registry: sub, missing };
   }
 
   /** 生成模型可见的工具声明（参数已转换为 JSON Schema） */
@@ -153,3 +178,6 @@ export class ToolRegistry {
 function isZodType(value: unknown): value is ZodType {
   return typeof value === 'object' && value !== null && 'safeParse' in value && typeof (value as ZodType).safeParse === 'function';
 }
+
+const PERMISSION_MODES = new Set(['readonly', 'standard', 'trusted', 'yolo']);
+const COMMAND_POLICIES = new Set(['local', 'managed', 'remote']);

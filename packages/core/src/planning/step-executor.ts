@@ -131,7 +131,7 @@ export class StepExecutor {
 
     // 调度器把"依赖已满足的 pending"视为就绪（见 dep-scheduler.computeSchedule），
     // 但状态机不允许 pending → running，因此执行前先幂等推进到 ready。
-    // 这同时覆盖直接调用 executeStep 与 TaskPlanner.runSingle/runBatch 两条路径。
+    // 这同时覆盖 TaskPlanner.runSingle 与直接调用 executeStep 两条路径。
     if (step.status === 'pending') {
       try {
         this.planManager.updateStepStatus(planId, stepId, 'ready');

@@ -172,15 +172,22 @@ export class ToolDispatcher {
     return results;
   }
 
+  /**
+   * 并发调度用的资源声明。任何"算不出来"的情况都必须按独占资源处理：
+   * 解析失败 / 工具未声明，都不能当成"无冲突"放行，否则两个写操作会被并发执行。
+   */
   private async resourceAccesses(call: ToolCall): Promise<ResourceAccess[]> {
     const tool = this.registry.get(call.function.name);
-    if (!tool?.getResourceAccess) return [];
+    if (!tool) return [{ resource: '*', mode: 'exclusive' }];
+    if (!tool.getResourceAccess) {
+      return tool.riskLevel === 'read' ? [] : [{ resource: '*', mode: 'exclusive' }];
+    }
     try {
       const parsed = this.registry.parseInput(tool, parseArguments(call.function.arguments));
-      if (!parsed.ok) return [];
-      return this.resolveResourceAccesses(tool, parsed.data);
+      if (!parsed.ok) return [{ resource: '*', mode: 'exclusive' }];
+      return await this.resolveResourceAccesses(tool, parsed.data);
     } catch {
-      return [];
+      return [{ resource: '*', mode: 'exclusive' }];
     }
   }
 
@@ -423,12 +430,28 @@ export class ToolDispatcher {
     }
   }
 
-  /** 写操作与命令 cwd 的提前边界检查 */  private async precheckPaths(
+  /** 写操作与命令 cwd 的提前边界检查 */
+  private async precheckPaths(
     tool: RegisteredTool,
     facts: PolicyFacts,
   ): Promise<ToolOutcome<JsonValue> | null> {
     const paths = facts.paths ?? [];
-    if (paths.length === 0) return null;
+    if (paths.length === 0) {
+      // 本地写工具必须能给出具体路径：否则审批前无法验证越界，直接拒绝（fail closed）。
+      // 不落本地文件的写工具（记忆库、远端主机）用 pathScope: 'virtual' 显式豁免。
+      if (tool.riskLevel === 'write' && (tool.pathScope ?? 'filesystem') === 'filesystem') {
+        return {
+          ok: false,
+          summary: `工具 ${tool.name} 声明为本地文件写入，但没有给出可校验的目标路径，已拒绝执行。`,
+          error: {
+            code: 'POLICY_DENIED',
+            message: `写工具 ${tool.name} 未声明具体目标路径，无法在工作区外越界前完成校验`,
+            details: { rule: 'write_path_undeclared' },
+          },
+        };
+      }
+      return null;
+    }
     const mode = tool.riskLevel === 'write' ? 'write' : 'read';
     for (const target of paths) {
       try {
@@ -484,20 +507,51 @@ export class ToolDispatcher {
   }
 
   private evaluate(tool: RegisteredTool, input: unknown, facts: PolicyFacts): PolicyEvaluation {
-    if (tool.name === 'run_command') {
-      const record = isRecord(input) ? input : {};
-      const program = typeof record.program === 'string' ? record.program : '';
-      const args = Array.isArray(record.args) ? record.args.filter((item): item is string => typeof item === 'string') : [];
-      return this.commandGuard.check(
-        { program, args, ...(typeof record.cwd === 'string' ? { cwd: record.cwd } : {}) },
-        this.settings,
-      );
+    if (tool.riskLevel === 'execute') {
+      // 执行语义必须显式声明：不再靠工具名或输入字段名猜"这是不是本地命令"
+      const kind = tool.commandPolicy;
+      if (!kind) {
+        return {
+          decision: 'deny',
+          reason: `执行类工具 ${tool.name} 未声明执行语义（local/managed/remote），拒绝执行`,
+          rule: 'execute_tool_undeclared',
+        };
+      }
+      if (kind === 'local') {
+        let command: { program: string; args?: readonly string[]; cwd?: string } | null = null;
+        try {
+          command = tool.getCommandFacts?.(input as never) ?? null;
+        } catch (err) {
+          return {
+            decision: 'deny',
+            reason: `无法从输入推导命令事实: ${err instanceof Error ? err.message : String(err)}`,
+            rule: 'execute_tool_undeclared',
+          };
+        }
+        if (!command || typeof command.program !== 'string' || command.program.trim().length === 0) {
+          return {
+            decision: 'deny',
+            reason: `工具 ${tool.name} 声明为本地命令执行，但没有给出可校验的 program`,
+            rule: 'execute_tool_undeclared',
+          };
+        }
+        return this.commandGuard.check(
+          {
+            program: command.program,
+            args: [...(command.args ?? [])],
+            ...(command.cwd ? { cwd: command.cwd } : {}),
+          },
+          this.settings,
+        );
+      }
     }
     return this.policy.evaluate({
       tool: tool.name,
       riskLevel: tool.riskLevel,
       facts,
       settings: this.settings,
+      ...(tool.denyInModes ? { denyInModes: tool.denyInModes } : {}),
+      ...(tool.tags ? { tags: tool.tags } : {}),
     });
   }
 

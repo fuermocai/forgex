@@ -131,6 +131,8 @@ describe('ForgeX SDK runtime', () => {
       description: 'write a widget',
       parameters: z.object({ name: z.string() }),
       riskLevel: 'write',
+      // 这个测试工具不落本地文件，声明 virtual 以免落入"写工具必须给出可校验路径"的检查
+      pathScope: 'virtual',
       alwaysRequireApproval: true,
       timeoutMs: 1000,
       maxOutputBytes: 1024,

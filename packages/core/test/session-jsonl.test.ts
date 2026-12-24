@@ -82,4 +82,44 @@ describe('JSONL session event store', () => {
     expect(() => new SessionStore(path)).toThrow(/损坏/);
     expect(readFileSync(path, 'utf8')).toBe('{broken\n');
   });
+
+  it('丢弃写入中断留下的尾部半行并截断文件，后续追加仍然可读', () => {
+    const dir = tempDir();
+    const path = join(dir, 'events.jsonl');
+    const store = new SessionStore(path);
+    const session = store.createSession({ workspace: 'repo', model: 'm' });
+    store.appendMessage(session.id, { role: 'user', content: 'hello' });
+    const healthy = readFileSync(path, 'utf8');
+    expect(healthy.endsWith('\n')).toBe(true);
+
+    // 模拟 append 被进程杀掉：半行没有换行结尾
+    writeFileSync(path, `${healthy}{"id":"partial","parentId":null,"ts":"2026`, 'utf8');
+
+    const reopened = new SessionStore(path);
+    expect(reopened.getMessages(session.id)).toEqual([{ role: 'user', content: 'hello' }]);
+    // 文件被截断回最后一个完整事件
+    expect(readFileSync(path, 'utf8')).toBe(healthy);
+
+    reopened.appendMessage(session.id, { role: 'assistant', content: 'after repair' });
+    expect(new SessionStore(path).getMessages(session.id).map((m) => m.content)).toEqual(['hello', 'after repair']);
+  });
+
+  it('中间行损坏仍然拒绝加载，不当成尾部残片', () => {
+    const dir = tempDir();
+    const path = join(dir, 'events.jsonl');
+    const store = new SessionStore(path);
+    const session = store.createSession({ workspace: 'repo', model: 'm' });
+    store.appendMessage(session.id, { role: 'user', content: 'hello' });
+    const healthy = readFileSync(path, 'utf8');
+
+    writeFileSync(path, `${healthy}{broken\n${healthy}`, 'utf8');
+    expect(() => new SessionStore(path)).toThrow(/损坏/);
+  });
+
+  it('整文件都是垃圾且没有换行时仍然拒绝（不把损坏当崩溃尾部）', () => {
+    const dir = tempDir();
+    const path = join(dir, 'events.jsonl');
+    writeFileSync(path, 'not a valid event log', 'utf8');
+    expect(() => new SessionStore(path)).toThrow(/损坏/);
+  });
 });

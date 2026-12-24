@@ -320,6 +320,10 @@ function adaptTools(tools: readonly ForgeXToolDefinition[], settings: PolicySett
       timeoutMs: tool.timeoutMs,
       maxOutputBytes: tool.maxOutputBytes,
       ...(tool.alwaysRequireApproval !== undefined ? { alwaysRequireApproval: tool.alwaysRequireApproval } : {}),
+      ...(tool.denyInModes !== undefined ? { denyInModes: [...tool.denyInModes] } : {}),
+      ...(tool.pathScope !== undefined ? { pathScope: tool.pathScope } : {}),
+      ...(tool.getCommandFacts ? { getCommandFacts: (input: unknown) => tool.getCommandFacts!(input as never) } : {}),
+      ...(tool.commandPolicy !== undefined ? { commandPolicy: tool.commandPolicy } : {}),
       ...(tool.requireCompleteApprovalPreview !== undefined
         ? { requireCompleteApprovalPreview: tool.requireCompleteApprovalPreview }
         : {}),

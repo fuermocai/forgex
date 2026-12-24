@@ -156,6 +156,23 @@ export interface ForgeXToolDefinition<Input = unknown, Output extends ForgeXJson
   readonly parameters: ZodType<Input>;
   readonly riskLevel: ForgeXRiskLevel;
   readonly alwaysRequireApproval?: boolean;
+  /**
+   * 模式级硬拒绝：命中所列模式时，策略层在模式矩阵之前直接拒绝。
+   * 适合"在任何情况下都不该在无人值守模式运行"的工具（如外部 MCP 远程调用）。
+   */
+  readonly denyInModes?: readonly ForgeXPermissionMode[];
+  /**
+   * 写入目标范围。默认 `filesystem`：写工具必须给出可校验的本地路径；
+   * 记忆库、远端主机等不落本地文件的写工具声明 `virtual` 免于此项检查。
+   */
+  readonly pathScope?: 'filesystem' | 'virtual';
+  /**
+   * 执行类工具（`riskLevel: 'execute'`）必须声明执行语义：
+   * `local` 需同时给出 `getCommandFacts`；`managed` 表示工具自己管理进程；`remote` 表示在远端主机执行。
+   */
+  readonly commandPolicy?: 'local' | 'managed' | 'remote';
+  /** `commandPolicy: 'local'` 时把输入映射成 program/args 供 CommandGuard 校验。 */
+  getCommandFacts?(input: Input): { program: string; args?: readonly string[]; cwd?: string } | null;
   readonly requireCompleteApprovalPreview?: boolean;
   readonly maxApprovalPreviewChars?: number;
   getApprovalPaths?(input: Input, context: ForgeXToolContext): readonly string[];

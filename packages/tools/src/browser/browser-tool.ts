@@ -21,6 +21,8 @@ export function createBrowserTool(config: BrowserAutomationConfig, manager: Brow
     description: '在临时隔离的无凭据浏览器 profile 中浏览配置 allowlist 内的网站。每次导航、读取页面、点击、填写或关闭都需人工审批；不支持密码输入，不读取保存的凭据。',
     parameters: inputSchema as unknown as ToolDefinition<Input>['parameters'],
     riskLevel: 'execute',
+    // 自己管理浏览器进程，不接受任意 program 字符串
+    commandPolicy: 'managed',
     alwaysRequireApproval: true,
     requireCompleteApprovalPreview: true,
     maxApprovalPreviewChars: 4_096,

@@ -260,6 +260,15 @@ export function createRunCommandTool(options: RunCommandToolOptions = {}): ToolD
       'YOLO 模式要求可用的 OS 沙箱，否则拒绝执行；其他模式不提供 OS 沙箱隔离。',
     parameters: inputSchema as unknown as ToolDefinition<Input>['parameters'],
     riskLevel: 'execute',
+    // 本地命令：Dispatcher 用这里的事实跑 CommandGuard（程序黑名单/结构校验）
+    commandPolicy: 'local',
+    getCommandFacts(input: Input) {
+      return {
+        program: input.program,
+        args: input.args,
+        ...(typeof input.cwd === 'string' ? { cwd: input.cwd } : {}),
+      };
+    },
     timeoutMs: 300_000,
     maxOutputBytes: 160 * 1024,
     tags: ['execution', 'execute'],

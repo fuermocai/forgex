@@ -230,6 +230,27 @@ export interface ToolDefinition<Input = unknown, Output = JsonValue> {
   readonly riskLevel: RiskLevel;
   /** Requests approval for every call outside yolo mode; hard policy denials still apply in every mode. */
   readonly alwaysRequireApproval?: boolean;
+  /**
+   * Permission modes where this tool is always denied, even if the mode would otherwise allow it.
+   * Declared by the tool, enforced by PolicyEngine before the mode matrix.
+   */
+  readonly denyInModes?: readonly PermissionMode[];
+  /**
+   * 写入/执行目标的落盘范围。默认 `filesystem`：写工具必须在审批前给出可校验的本地路径，
+   * 否则 Dispatcher 直接拒绝（`write_path_undeclared`）。作用于记忆库、远端主机等
+   * 不落本地文件的写工具应声明 `virtual`。
+   */
+  readonly pathScope?: 'filesystem' | 'virtual';
+  /**
+   * 执行类工具的执行语义声明（`riskLevel: 'execute'` 必填）。
+   * - `local`：本地命令，必须同时提供 `getCommandFacts`，由 CommandGuard 校验 program/args；
+   * - `managed`：工具自己管理进程（LSP/DAP/浏览器/代码会话/后台任务），不走本地程序黑名单；
+   * - `remote`：在已授权远端主机上执行。
+   * 未声明时 Dispatcher 直接拒绝（规则 `execute_tool_undeclared`）。
+   */
+  readonly commandPolicy?: 'local' | 'managed' | 'remote';
+  /** `commandPolicy: 'local'` 时把输入映射成命令事实；返回 null/空 program 视为不可校验。 */
+  getCommandFacts?(input: Input): { program: string; args?: readonly string[]; cwd?: string } | null;
   /** Requires the entire approval preview to be visible before execution is allowed. */
   readonly requireCompleteApprovalPreview?: boolean;
   /** Maximum preview size for tools that require full review; larger previews are refused. */
@@ -466,7 +487,7 @@ export type AgentEvent =
   | { type: 'model:response'; modelId: string; modelName: string; role?: string; fallbackReason?: string; usage?: { promptTokens: number; completionTokens: number; totalTokens: number; cachedPromptTokens?: number; cacheCreationPromptTokens?: number }; durationMs?: number; requestContext?: RequestTokenBreakdown; ts: number }
   | { type: 'worker:state'; parentSessionId: string; workerId: string; name: string; status: 'queued' | 'starting' | 'running' | 'cancelling' | 'completed' | 'failed' | 'cancelled'; attempt: number; progress: string; ts: number }
   | { type: 'worker:progress'; parentSessionId: string; workerId: string; progress: string; usage?: WorkerUsage; ts: number }
-  | { type: 'advisor:review'; stage: 'plan' | 'tools' | 'results' | 'final'; verdict: 'allow' | 'warn' | 'block'; reason: string; ts: number }
+  | { type: 'advisor:review'; stage: 'plan' | 'tools' | 'results' | 'final'; verdict: 'allow' | 'warn' | 'block'; reason: string; ts: number; failed?: boolean }
   | { type: 'assistant:delta'; text: string; ts: number }
   | { type: 'assistant:message'; text: string; toolCalls: ToolCall[]; ts: number }
   | { type: 'tool:start'; callId: string; name: string; input: JsonValue; ts: number }

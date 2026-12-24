@@ -42,12 +42,12 @@ const SENSITIVE_PATTERNS: readonly SensitivePattern[] = [
   { label: 'api_key', pattern: /\bkey-[A-Za-z0-9_-]{20,}/ },
   // AWS Access Key ID
   { label: 'aws_access_key', pattern: /\b(AKIA|ASIA)[A-Z0-9]{16}\b/ },
-  // PEM 私钥头
+  // PEM / OpenSSH 私钥头
   { label: 'private_key', pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
-  // 通用赋值形态：password= / passwd: / secret= / token= / api_key= 等
+  // 通用赋值形态：password= / passwd: / secret= / token= / api_key= / client_secret= 等
   {
     label: 'credential_assignment',
-    pattern: /\b(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|auth[_-]?token)\b\s*[:=]\s*['"]?[^\s'"]{6,}/i,
+    pattern: /\b(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|auth[_-]?token|client[_-]?secret|account[_-]?key|connection[_-]?string|passphrase)\b\s*[:=]\s*['"]?[^\s'"]{6,}/i,
   },
   // Bearer token
   { label: 'bearer_token', pattern: /\bBearer\s+[A-Za-z0-9._~+/=-]{16,}/i },
@@ -56,6 +56,18 @@ const SENSITIVE_PATTERNS: readonly SensitivePattern[] = [
   // GitHub（ghp_/gho_ 等下划线分隔）与 GitLab（glpat- 连字符分隔）token
   { label: 'vcs_token', pattern: /\b(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_-]{16,}\b/ },
   { label: 'vcs_token', pattern: /\bglpat-[A-Za-z0-9_-]{16,}\b/ },
+  // 支付 / 云厂商 / IM / 包管理器的常见密钥格式
+  { label: 'stripe_key', pattern: /\b(sk|rk)_(live|test)_[A-Za-z0-9]{16,}\b/ },
+  { label: 'google_api_key', pattern: /\bAIza[0-9A-Za-z_-]{30,}\b/ },
+  { label: 'google_oauth', pattern: /\bya29\.[0-9A-Za-z_-]{20,}\b/ },
+  { label: 'slack_token', pattern: /\bxox[abposr]-[A-Za-z0-9-]{10,}/ },
+  { label: 'slack_token', pattern: /\bxapp-[A-Za-z0-9-]{10,}/ },
+  { label: 'twilio_key', pattern: /\bSK[0-9a-f]{32}\b/ },
+  { label: 'package_token', pattern: /\bhf_[A-Za-z0-9]{20,}\b/ },
+  { label: 'package_token', pattern: /\bnpm_[A-Za-z0-9]{30,}\b/ },
+  { label: 'package_token', pattern: /\bpypi-[A-Za-z0-9_-]{30,}\b/ },
+  // 连接串里的内联凭据：scheme://user:password@host
+  { label: 'inline_credential', pattern: /\b[a-z][a-z0-9+.-]*:\/\/[^\s/@:]+:[^\s/@]{6,}@/i },
   // Slack / 通用 webhook 里的 secret 段较长时拦下（短 id 放行避免误报）
   { label: 'webhook_secret', pattern: /hooks\.[a-z]+\.[a-z]+\/services\/[A-Z0-9/]{18,}/i },
 ];

@@ -38,6 +38,8 @@ const writeProbe: ToolDefinition<Record<string, never>> = {
   description: 'test write tool',
   parameters: z.object({}),
   riskLevel: 'write',
+  // 探针不落本地文件，只验证后台资源占用；声明 virtual 以跳过"写工具必须给路径"的预检
+  pathScope: 'virtual',
   timeoutMs: 2_000,
   maxOutputBytes: 1024,
   getResourceAccess: () => [{ resource: '*', mode: 'exclusive' }],

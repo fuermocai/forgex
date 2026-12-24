@@ -2,6 +2,7 @@
  * PolicyEngine：权限判定的唯一权威。
  *
  * 判定顺序（先拒绝、后放行）：
+ *  0. 工具声明的模式级硬拒绝（如外部工具禁止 yolo）；
  *  1. 受保护路径（写入类）—— 无条件拒绝；
  *  2. 硬拒绝程序 / 配置黑名单程序 / 高危参数 —— 无条件拒绝；
  *  3. 权限模式矩阵 —— allow / ask / deny；
@@ -37,7 +38,17 @@ export interface PolicyEvaluationInput {
   riskLevel: RiskLevel;
   facts?: PolicyFacts;
   settings: PolicySettings;
+  /**
+   * 工具声明的模式级硬拒绝（例如外部 MCP 工具声明 `['yolo']`）。
+   * 在模式矩阵之前判定：模式放行也不能覆盖工具级拒绝。
+   */
+  denyInModes?: readonly PermissionMode[];
+  /** 工具标签；带外部语义标签（mcp/external）的工具在 yolo 下统一拒绝 */
+  tags?: readonly string[];
 }
+
+/** 命中这些标签即视为"外部工具"：yolo 无人值守模式下不允许调用 */
+const EXTERNAL_POLICY_TAGS = new Set(['mcp', 'external']);
 
 export interface PolicyEvaluation {
   decision: PolicyDecision;
@@ -64,6 +75,12 @@ export class PolicyEngine {
    */
   evaluate(input: PolicyEvaluationInput): PolicyEvaluation {
     const { settings, riskLevel, facts } = input;
+
+    const modeDenied = this.checkToolDeniedModes(input.tool, input.denyInModes, settings);
+    if (modeDenied) return modeDenied;
+
+    const externalHit = this.checkExternalTags(input.tool, input.tags, settings);
+    if (externalHit) return externalHit;
 
     const protectedHit = this.checkProtectedPaths(riskLevel, facts, settings);
     if (protectedHit) return protectedHit;
@@ -102,23 +119,64 @@ export class PolicyEngine {
     return modeDecision;
   }
 
-  /** 受保护路径：写入/执行类只要碰到就拒绝 */
+  /**
+   * 标签级外部工具拒绝：新接入的外部工具即使忘了声明 `denyInModes`，
+   * 只要带 `mcp`/`external` 标签，yolo 下也不会被静默放行。
+   */
+  private checkExternalTags(
+    tool: string,
+    tags: readonly string[] | undefined,
+    settings: PolicySettings,
+  ): PolicyEvaluation | null {
+    if (!tags || tags.length === 0) return null;
+    if (settings.mode !== 'yolo') return null;
+    if (!tags.some((tag) => EXTERNAL_POLICY_TAGS.has(tag))) return null;
+    return {
+      decision: 'deny',
+      reason: `外部工具 ${tool} 在 yolo 无人值守模式下被禁止调用`,
+      rule: 'external_tool_in_yolo',
+    };
+  }
+
+  /** 工具声明的模式级硬拒绝：先于路径与模式矩阵判定 */
+  private checkToolDeniedModes(
+    tool: string,
+    denyInModes: readonly PermissionMode[] | undefined,
+    settings: PolicySettings,
+  ): PolicyEvaluation | null {
+    if (!denyInModes || denyInModes.length === 0) return null;
+    if (!denyInModes.includes(settings.mode)) return null;
+    return {
+      decision: 'deny',
+      reason: `工具 ${tool} 在 ${settings.mode} 模式下被禁止调用（工具声明的模式级限制）`,
+      rule: 'tool_mode_denied',
+    };
+  }
+
+  /** 受保护路径：写入/执行类只要碰到就拒绝；只读访问命中时降级为审批 */
   private checkProtectedPaths(
     riskLevel: RiskLevel,
     facts: PolicyFacts | undefined,
     settings: PolicySettings,
   ): PolicyEvaluation | null {
-    if (riskLevel === 'read') return null;
     const paths = facts?.paths ?? [];
     for (const target of paths) {
       for (const protectedPath of settings.protectedPaths) {
-        if (pathContains(target, protectedPath)) {
+        if (!pathContains(target, protectedPath)) continue;
+        if (riskLevel === 'read') {
+          // yolo 是显式"全部信任"，读取放行；其他模式要求人工确认，避免无感读取密钥文件
+          if (settings.mode === 'yolo') continue;
           return {
-            decision: 'deny',
-            reason: `路径 ${target} 命中受保护规则 ${protectedPath}，禁止修改`,
-            rule: 'protected_path',
+            decision: 'ask',
+            reason: `路径 ${target} 命中受保护规则 ${protectedPath}，读取需要人工确认`,
+            rule: 'protected_path_read',
           };
         }
+        return {
+          decision: 'deny',
+          reason: `路径 ${target} 命中受保护规则 ${protectedPath}，禁止修改`,
+          rule: 'protected_path',
+        };
       }
     }
     return null;
