@@ -26,6 +26,8 @@
     "typecheck": "tsc -b tsconfig.build.json",
     "clean": "tsc -b tsconfig.build.json --clean",
     "test": "vitest run",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
+    "test:all": "pnpm test && pnpm test:integration",
     "test:watch": "vitest",
     "bench": "node tests/bench/run-bench.mjs",
     "benchmark": "node benchmark/run-benchmark.mjs",

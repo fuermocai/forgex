@@ -5,6 +5,7 @@ A successful build alone is not a stable release. The package and task-eval work
 ## Before tagging
 
 - Freeze features; use a release branch and PR. Require all build+typecheck+test, npm tarball smoke, OS sandbox, Rust executor, desktop installer and task-eval checks on main. Configure branch protection in repository Settings; do not bypass failures.
+- Treat determinism as a release gate: `build-test` runs `pnpm test:all` (unit parallel + integration serial, retries disabled) on Linux, Windows and macOS. A known flake blocks the release; do not re-run until green or add retries. See [TESTING.md](TESTING.md).
 - Confirm root, CLI, CLI version constant, desktop manifest and tag agree. Use Node.js >=22.13.0.
 - Check the release version is not already published: `npm view forgex-agent@<version> version --registry=https://registry.npmjs.org/`.
 - Review dependency advisories, licenses, secrets and security boundaries. Do not advertise Windows SRT Alpha, macOS local DevOps, SSH as an OS sandbox, or worktree as process isolation.

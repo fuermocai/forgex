@@ -80,5 +80,5 @@ MCP 工具在 `standard` 模式下由权限策略拒绝；要进行经人工审�
 - [x] 未配置服务器时不启动进程、不注册 MCP 工具。
 - [x] 子进程不会继承任意父进程秘密变量；加入 `inheritEnv` 后才会透传该变量。
 - [x] `pnpm.cmd install --frozen-lockfile` 与 `pnpm.cmd build` 均退出码 0。
-- [x] MCP stdio、适配器 schema、运行时集成和配置测试共 4 个文件、24 项测试全部通过。
-- [x] `pnpm.cmd test`：131 个文件通过、2 个文件按环境跳过；1,443 项通过、13 项跳过、0 项失败。环境跳过项包括 Windows 上不运行的 Linux/bwrap 集成测试，以及未配置浏览器测试命令时跳过的 Chrome 集成测试。
+- [x] MCP stdio、适配器 schema、运行时集成和配置测试全部通过。
+- [x] `pnpm.cmd test:all`：单元与集成两个项目全部通过、0 项失败；Windows 上不运行的 Linux/bwrap 集成测试，以及未配置浏览器测试命令时跳过的 Chrome 集成测试按环境跳过。

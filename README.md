@@ -163,7 +163,9 @@ API Key 取值优先级：`~/.forgex/credentials.json`（`/connect`、`/key` 写
 ```bash
 pnpm install
 pnpm build
-pnpm test
+pnpm test              # 单元测试（并行）
+pnpm test:integration  # 真实 worktree / 子 Agent / 沙箱 / MCP（串行）
+pnpm test:all          # 提交前完整集合，CI 与发布门槛使用
 pnpm eval:task:selftest
 ```
 
@@ -179,6 +181,7 @@ cargo test --manifest-path crates/executor/Cargo.toml
 ## 文档
 
 - [开发 Agent 指南](AGENTS.md)
+- [测试与发布稳定性](docs/TESTING.md)
 - [安全设计](docs/SECURITY.md)
 - [架构说明](docs/ARCHITECTURE.md)
 - [CLI 指南](apps/cli/README.md)

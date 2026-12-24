@@ -77,7 +77,9 @@ ForgeX 是以 TypeScript 为主、本地运行的 Coding 与 DevOps Agent，并�
 
 ```bash
 pnpm build
-pnpm test
+pnpm test              # 单元测试（并行）
+pnpm test:integration  # 真实 worktree / 子 Agent / 沙箱 / MCP（串行）
+pnpm test:all          # 完整集合，CI 与发布门槛使用
 pnpm eval:task:selftest
 ```
 

@@ -27,5 +27,7 @@ apps/website/.vitepress/cache/
 # 评测输出（CI 作为 artifact 上传，不入库）
 eval/results/
 
-docs/
+docs/*
+!docs/PRODUCT-SCOPE.md
+!docs/TESTING.md
 

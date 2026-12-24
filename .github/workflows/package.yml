@@ -79,8 +79,8 @@ jobs:
       - name: 构建
         run: pnpm build
 
-      - name: 单元测试
-        run: pnpm test
+      - name: 单元 + 集成测试（集成串行，无重试）
+        run: pnpm test:all
 
   pack-install-smoke:
     name: npm tarball install smoke (${{ matrix.os }})
