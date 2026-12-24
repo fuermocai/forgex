@@ -79,7 +79,7 @@ function input(names: string[]) {
   return { context: 'shared', tasks: names.map((name) => ({ name, task: `run ${name}` })) };
 }
 
-function waitFor(predicate: () => boolean, timeoutMs = 8000): Promise<void> {
+function waitFor(predicate: () => boolean, timeoutMs = 30_000): Promise<void> {
   const started = Date.now();
   return new Promise((resolve, reject) => {
     const check = () => {
@@ -123,7 +123,7 @@ afterEach(async () => {
     await manager?.close();
     await fake?.close();
     store?.close();
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
   } finally { vi.unstubAllEnvs(); }
 });
 

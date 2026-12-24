@@ -109,6 +109,14 @@ function toolCall(id: string, name: string, args: Record<string, unknown>): Tool
   return { id, type: 'function', function: { name, arguments: JSON.stringify(args) } };
 }
 
+async function waitFor(predicate: () => boolean, timeoutMs = 10_000): Promise<void> {
+  const started = Date.now();
+  while (!predicate()) {
+    if (Date.now() - started > timeoutMs) throw new Error('timed out waiting for fake model request');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /* 测试夹具                                                            */
 /* ------------------------------------------------------------------ */
@@ -148,7 +156,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await fake?.close();
   fake = null;
-  await rm(root, { recursive: true, force: true });
+  await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
 function buildRunner(): SubAgentRunner {
@@ -337,8 +345,13 @@ describe('SubAgentRunner 取消传播', () => {
       allowed_tools: [],
     });
     const controller = new AbortController();
-    setTimeout(() => controller.abort(), 50);
-    const result = await runner.run(spec, { signal: controller.signal });
+    const running = runner.run(spec, { signal: controller.signal });
+    // Abort only after the request is actually in flight. A fixed 50 ms timer
+    // races the runner's startup under load and can produce `failed` instead
+    // of `cancelled`, which made this test flaky in CI.
+    await waitFor(() => fake!.requests.length > 0);
+    controller.abort();
+    const result = await running;
     expect(result.status).toBe('cancelled');
     expect(result.success).toBe(false);
   });
