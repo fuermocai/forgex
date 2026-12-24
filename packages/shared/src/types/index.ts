@@ -178,6 +178,8 @@ export interface TaskBudgetController {
   createChild(limits?: Partial<TaskBudgetLimits>): TaskBudgetController;
   /** Estimated admission headroom; does not reserve concurrent requests. */
   remainingTokens?(): number;
+  /** 单一准入判断：剩余 token 是否够 minTokens（16·G5） */
+  canAfford?(minTokens: number): boolean;
   recordTokens(count: number): boolean;
   recordToolCalls(count: number): boolean;
   recordIteration(count?: number): boolean;

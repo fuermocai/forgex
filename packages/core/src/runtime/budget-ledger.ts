@@ -10,6 +10,12 @@ export interface TaskBudgetSnapshot {
   workersStarted: number;
 }
 
+interface WorkerWaiter {
+  run: () => void;
+  /** 取消后留墓碑，release 时跳过，避免僵尸 waiter 抢名额（16·G3） */
+  cancelled: boolean;
+}
+
 interface SharedState {
   readonly limits: BudgetLimits;
   readonly startTime: number;
@@ -17,7 +23,7 @@ interface SharedState {
   readonly usage: TaskBudgetSnapshot;
   activeWorkers: number;
   readonly onChange?: (snapshot: TaskBudgetSnapshot) => void;
-  readonly workerWaiters: Array<() => void>;
+  readonly workerWaiters: WorkerWaiter[];
   exceededReason?: string;
 }
 
@@ -55,10 +61,18 @@ export class BudgetLedger implements TaskBudgetController {
     if (!usage || Object.values(usage).some((value) => !Number.isFinite(value) || value < 0)) {
       throw new Error('invalid task budget snapshot; refusing to resume with untrusted usage');
     }
-    const ledger = new BudgetLedger(limits, undefined, onChange);
-    Object.assign(ledger.shared.usage, usage);
+    // 恢复时直接构造带已用量的共享状态，不再用 defineProperty 事后改写只读字段（16·G2）
+    const shared: SharedState = {
+      limits,
+      startTime: monotonicNow(),
+      restoredElapsedMs: usage.elapsedMs,
+      usage: { ...usage },
+      activeWorkers: 0,
+      workerWaiters: [],
+      ...(onChange ? { onChange } : {}),
+    };
+    const ledger = new BudgetLedger(limits, shared, onChange);
     Object.assign(ledger.localUsage, usage);
-    Object.defineProperty(ledger.shared, 'restoredElapsedMs', { value: usage.elapsedMs });
     ledger.localRestoredElapsedMs = usage.elapsedMs;
     return ledger;
   }
@@ -130,6 +144,15 @@ export class BudgetLedger implements TaskBudgetController {
     return Math.max(0, Math.min(this.limits.maxTokens - this.localUsage.tokensUsed, this.shared.limits.maxTokens - this.shared.usage.tokensUsed));
   }
 
+  /**
+   * 准入判断的唯一入口（16·G5）：剩余不足 min 时直接返回 false，
+   * 避免上层拿到 0 之后还继续"发起请求再失败"。
+   */
+  canAfford(minTokens: number): boolean {
+    if (!Number.isFinite(minTokens) || minTokens <= 0) return true;
+    return this.remainingTokens() >= minTokens;
+  }
+
   recordTokens(count: number): boolean {
     return this.record('tokensUsed', count, this.limits.maxTokens, 'token');
   }
@@ -158,13 +181,16 @@ export class BudgetLedger implements TaskBudgetController {
     // 累计名额耗尽时必须立即失败：workersStarted 只增不减，入队等待永远不会成功
     if (this.exceededReason || this.shared.usage.workersStarted >= this.shared.limits.maxTotalWorkers || signal?.aborted) return false;
     return new Promise<boolean>((resolve) => {
-      const waiter = (): void => {
-        signal?.removeEventListener('abort', abort);
-        resolve(this.tryAcquireWorker());
+      const waiter: WorkerWaiter = {
+        cancelled: false,
+        run: (): void => {
+          signal?.removeEventListener('abort', abort);
+          resolve(this.tryAcquireWorker());
+        },
       };
       const abort = (): void => {
-        const index = this.shared.workerWaiters.indexOf(waiter);
-        if (index >= 0) this.shared.workerWaiters.splice(index, 1);
+        // 留墓碑而不是 splice：正在被 releaseWorker 遍历时下标会错位
+        waiter.cancelled = true;
         resolve(false);
       };
       this.shared.workerWaiters.push(waiter);
@@ -174,7 +200,14 @@ export class BudgetLedger implements TaskBudgetController {
 
   releaseWorker(): void {
     this.shared.activeWorkers = Math.max(0, this.shared.activeWorkers - 1);
-    this.shared.workerWaiters.shift()?.();
+    // 跳过已取消的墓碑，并顺手清理队首的空洞
+    for (;;) {
+      const next = this.shared.workerWaiters.shift();
+      if (!next) break;
+      if (next.cancelled) continue;
+      next.run();
+      break;
+    }
     this.changed();
   }
 
@@ -231,6 +264,7 @@ function admissionView(parent:TaskBudgetController,reserve:number):TaskBudgetCon
   return {
     get exceededReason(){return parent.exceededReason;},
     remainingTokens:()=>Math.max(0,(parent.remainingTokens?.()??0)-reserve),
+    canAfford:(minTokens:number)=>Math.max(0,(parent.remainingTokens?.()??0)-reserve)>=Math.max(0,minTokens),
     createChild:limits=>admissionView(parent.createChild(limits),reserve),
     recordTokens:count=>parent.recordTokens(count),
     recordToolCalls:count=>parent.recordToolCalls(count),

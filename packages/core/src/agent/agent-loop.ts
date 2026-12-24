@@ -406,7 +406,11 @@ export class AgentLoop {
       requestContext.admissionEstimate = estimatedPrompt;
       const remaining = options.budgetLedger?.remainingTokens?.();
       const allowedOutput = remaining === undefined ? undefined : Math.min(this.provider.config.maxOutputTokens, Math.floor(remaining - estimatedPrompt));
-      if (allowedOutput !== undefined && allowedOutput < 256) {
+      // 准入判断统一走 canAfford（16·G5）：没实现该方法的旧账本仍按 allowedOutput 兜底
+      const insufficient = options.budgetLedger?.canAfford
+        ? !options.budgetLedger.canAfford(estimatedPrompt + 256)
+        : allowedOutput !== undefined && allowedOutput < 256;
+      if (insufficient) {
         const error = new ForgeError('BUDGET_EXCEEDED', 'token budget insufficient before model request (estimated prompt + minimum output)');
         return { text: lastText, reason: 'error', stopCause:'token_admission', iterations, toolCalls: totalToolCalls, toolResults: allToolResults, error: toToolErrorInfo(error) };
       }

@@ -159,6 +159,35 @@ describe('BudgetLedger', () => {
 
     expect(ledger.recordTokens(26)).toBe(false);
     expect(ledger.snapshot().tokensUsed).toBe(75);
+    // 恢复后时间从快照继续计，而不是从 0 重来（16·G2 不再用 defineProperty 改写）
+    expect(ledger.snapshot().elapsedMs).toBeGreaterThanOrEqual(50);
+  });
+
+  it('canAfford 是单一准入判断（16·G5）', () => {
+    const ledger = new BudgetLedger({ ...limits, maxTokens: 100 });
+    expect(ledger.canAfford(0)).toBe(true);
+    expect(ledger.canAfford(100)).toBe(true);
+    expect(ledger.recordTokens(80)).toBe(true);
+    expect(ledger.canAfford(20)).toBe(true);
+    expect(ledger.canAfford(21)).toBe(false);
+    expect(ledger.recordTokens(21)).toBe(false);
+    // 超限后一律不可支付
+    expect(ledger.canAfford(1)).toBe(false);
+  });
+
+  it('被取消的 waiter 不会在 release 后抢走名额（16·G3）', async () => {
+    const ledger = new BudgetLedger({ ...limits, maxConcurrentWorkers: 1 });
+    expect(ledger.tryAcquireWorker()).toBe(true);
+
+    const first = new AbortController();
+    const second = new AbortController();
+    const waitA = ledger.acquireWorker(first.signal);
+    const waitB = ledger.acquireWorker(second.signal);
+
+    first.abort(); // 墓碑：A 出让，但 B 必须仍然排到
+    await expect(waitA).resolves.toBe(false);
+    ledger.releaseWorker();
+    await expect(waitB).resolves.toBe(true);
   });
 
   it('persists updates from child scopes through the shared snapshot callback', () => {
