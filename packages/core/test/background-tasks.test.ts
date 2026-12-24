@@ -143,6 +143,27 @@ describe('BackgroundTaskManager', () => {
     await manager.close();
   });
 
+  it('排队满时直接拒绝新任务，而不是无限堆积（12·B1）', async () => {
+    const manager = new BackgroundTaskManager({ maxConcurrentTasks: 1, maxQueuedTasks: 2 });
+    const hang = (signal: AbortSignal): Promise<BackgroundCommandResult> => new Promise((resolve) => {
+      signal.addEventListener('abort', () => resolve(result({ code: null, aborted: true })), { once: true });
+    });
+
+    // 1 个运行 + 2 个排队 = 容量上限
+    const running = await manager.startCommand({ sessionId: 's1', toolName: 'run_command', timeoutMs: 60_000, run: hang });
+    await manager.startCommand({ sessionId: 's1', toolName: 'run_command', timeoutMs: 60_000, run: hang });
+    await manager.startCommand({ sessionId: 's1', toolName: 'run_command', timeoutMs: 60_000, run: hang });
+
+    await expect(
+      manager.startCommand({ sessionId: 's1', toolName: 'run_command', timeoutMs: 60_000, run: hang }),
+    ).rejects.toMatchObject({ code: 'BACKGROUND_QUEUE_FULL' });
+
+    // 被拒绝的任务不进入任务表（不会有"幽灵 queued"记录）
+    expect(manager.listTasks({ sessionId: 's1' })).toHaveLength(3);
+    await manager.stopTask(running.id);
+    await manager.close();
+  });
+
   it('运行时重启后未结束的任务恢复为 unknown，且必须显式放弃', async () => {
     const dir = await tempDir();
     const crashed = new BackgroundTaskManager({ outputDir: dir });

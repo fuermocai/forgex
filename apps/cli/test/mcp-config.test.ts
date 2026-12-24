@@ -35,6 +35,7 @@ describe('MCP config', () => {
       args: [],
       cwd: resolve(dir, 'mcp-server'),
       inheritEnv: [],
+      allowSensitiveEnv: false,
       timeoutMs: 30_000,
       startupTimeoutMs: 15_000,
       maxOutputBytes: 32_768,

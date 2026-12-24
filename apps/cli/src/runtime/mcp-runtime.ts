@@ -10,9 +10,25 @@ export interface McpRuntimeServerConfig {
   cwd?: string;
   env?: Readonly<Record<string, string>>;
   inheritEnv: readonly string[];
+  allowSensitiveEnv?: boolean;
   timeoutMs: number;
   startupTimeoutMs: number;
   maxOutputBytes: number;
+}
+
+/** One server's shutdown outcome. */
+export interface McpCloseFailure {
+  serverId: string;
+  message: string;
+}
+
+/**
+ * 关闭结果。关闭失败**不回抛错误**：退出流程不该被一个不肯死的子进程阻断，
+ * 由宿主决定"记一条告警"还是"当作致命"（09·P3）。
+ */
+export interface McpCloseResult {
+  closed: string[];
+  failed: McpCloseFailure[];
 }
 
 /** Owns explicitly started MCP stdio servers and registers their tools atomically. */
@@ -22,7 +38,7 @@ export class McpRuntime {
   private connected = false;
   private closed = false;
   private connectPromise: Promise<void> | undefined;
-  private closePromise: Promise<void> | undefined;
+  private closePromise: Promise<McpCloseResult> | undefined;
   private connections: Array<{ serverId: string; close(): Promise<void> }> = [];
 
   constructor(registry: ToolRegistry, servers: readonly McpRuntimeServerConfig[]) {
@@ -39,18 +55,28 @@ export class McpRuntime {
     return this.connectPromise;
   }
 
-  /** Closes all server processes. Safe to call repeatedly. */
-  close(): Promise<void> {
+  /** Closes all server processes. Safe to call repeatedly; never throws. */
+  close(): Promise<McpCloseResult> {
     if (this.closePromise) return this.closePromise;
     this.closed = true;
     this.closePromise = (async () => {
       await this.connectPromise?.catch(() => undefined);
       const connections = this.connections.splice(0);
       const results = await Promise.allSettled(connections.map((connection) => connection.close()));
-      const failed = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
-      if (failed) {
-        throw new ForgeError('MCP_PROTOCOL_ERROR', 'Could not close every MCP server process', { cause: failed.reason });
-      }
+      const closed: string[] = [];
+      const failed: McpCloseFailure[] = [];
+      connections.forEach((connection, index) => {
+        const result = results[index];
+        if (!result || result.status === 'fulfilled') {
+          closed.push(connection.serverId);
+          return;
+        }
+        failed.push({
+          serverId: connection.serverId,
+          message: result.reason instanceof Error ? result.reason.message : String(result.reason),
+        });
+      });
+      return { closed, failed };
     })();
     return this.closePromise;
   }
@@ -69,6 +95,7 @@ export class McpRuntime {
           ...(config.cwd ? { cwd: config.cwd } : {}),
           ...(config.env ? { env: config.env } : {}),
           inheritEnv: config.inheritEnv,
+          ...(config.allowSensitiveEnv ? { allowSensitiveEnv: true } : {}),
           timeoutMs: config.timeoutMs,
           startupTimeoutMs: config.startupTimeoutMs,
         });

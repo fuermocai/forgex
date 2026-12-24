@@ -12,8 +12,11 @@
  *      条件：(a) parallelizable=true，(b) 不共享同一文件的写操作（安全层已经
  *      处理，这里只做 structural 判断——同一轮 ready 且互不依赖即可并行）
  *
- * 不做：环检测（PlanManager 建计划时已经保证 DAG）、优先级排序（TaskPlanner 管）。
+ * 不做：优先级排序（TaskPlanner 管）。环检测只做**兜底识别**：建计划时应保证 DAG，
+ * 一旦真的算出环，这里把环上的 step_id 交回调用方 fail closed，不伪造执行顺序。
  */
+import { ForgeError } from '@forgex/shared';
+
 import { type TaskPlan, type TaskStep } from './types.js';
 
 export interface ScheduleResult {
@@ -29,6 +32,11 @@ export interface ScheduleResult {
   failed_step_ids: string[];
   /** ready 步骤分成可以并行执行的组；组间必须串行，组内可以并发 */
   parallel_groups: string[][];
+  /**
+   * 依赖成环、无法排序的 step_id。非空即表示计划非法：调用方必须拒绝执行，
+   * 不能"把剩下的塞进最后一组"照样跑（见 11·N3）。
+   */
+  cycle_step_ids: string[];
   /** 如果计划处于终态（completed/cancelled），ready_step_ids 会为空，这个字段提示原因 */
   plan_terminal: boolean;
   /** 如果计划 blocked，ready_step_ids 会为空 */
@@ -67,7 +75,7 @@ export function computeSchedule(plan: TaskPlan): ScheduleResult {
   const totalReady = [...new Set([...readyFromPending, ...readyExisting])];
 
   // 并行组划分（拓扑排序的简化版——同一层的步骤互不依赖就可以并行）
-  const parallelGroups = buildParallelGroups(plan.steps, totalReady);
+  const { groups: parallelGroups, cycleIds } = buildParallelGroups(plan.steps, totalReady);
 
   return {
     ready_step_ids: readyFromPending,
@@ -76,6 +84,7 @@ export function computeSchedule(plan: TaskPlan): ScheduleResult {
     completed_step_ids: [...completed],
     failed_step_ids: [...failed],
     parallel_groups: parallelGroups,
+    cycle_step_ids: cycleIds,
     plan_terminal: plan.status === 'completed' || plan.status === 'cancelled',
     plan_blocked: plan.status === 'blocked',
   };
@@ -87,11 +96,18 @@ export function computeSchedule(plan: TaskPlan): ScheduleResult {
  * 算法：
  *   1. 维护 remaining = ready 步骤集合
  *   2. 每一层取出 remaining 里依赖全部在 completed 或 "已在更高层" 的步骤
- *   3. 如果某层一个都取不出但 remaining 还非空 → 有环（PlanManager 应该已阻止），
- *      兜底把剩下的全塞到最后一个组里
+ *   3. 如果某层一个都取不出但 remaining 还非空 → 依赖成环。此时**不再兜底排程**，
+ *      把剩余步骤作为 `cycleIds` 返回，由调用方按非法计划处理。
+ *
+ * 依赖判定的严格性：只有**在计划内且已完成**的依赖才算满足。依赖指向计划外的
+ * step_id、或指向 pending/failed/blocked 步骤，都算未满足——旧实现把
+ * `remaining.has(dep) === false` 当成满足，会让依赖未完成的步骤提前进组。
  */
-function buildParallelGroups(allSteps: TaskStep[], readyIds: string[]): string[][] {
-  if (readyIds.length === 0) return [];
+function buildParallelGroups(
+  allSteps: TaskStep[],
+  readyIds: string[],
+): { groups: string[][]; cycleIds: string[] } {
+  if (readyIds.length === 0) return { groups: [], cycleIds: [] };
 
   const stepMap = new Map<string, TaskStep>();
   for (const s of allSteps) stepMap.set(s.step_id, s);
@@ -109,16 +125,14 @@ function buildParallelGroups(allSteps: TaskStep[], readyIds: string[]): string[]
     for (const id of remaining) {
       const step = stepMap.get(id);
       if (!step) continue;
-      // 依赖全部满足：要么在 completedLike，要么在当前层（同一层依赖不算——实际上 ready 步骤的依赖应该已经满足）
-      const depsMet = step.dependencies.every((dep) => completedLike.has(dep) || remaining.has(dep) === false);
+      // 依赖必须在计划内且已完成（当前层内互不依赖的步骤会先后被放进 completedLike）
+      const depsMet = step.dependencies.every((dep) => completedLike.has(dep));
       if (depsMet) layer.push(id);
     }
 
     if (layer.length === 0) {
-      // 环兜底（不应到达）
-      layer.push(...remaining);
-      groups.push(layer);
-      break;
+      // 依赖成环：不伪造执行顺序，交回调用方 fail closed
+      return { groups, cycleIds: [...remaining] };
     }
 
     // 把 layer 从 remaining 移除，标记为"已处理"
@@ -129,7 +143,7 @@ function buildParallelGroups(allSteps: TaskStep[], readyIds: string[]): string[]
     groups.push(layer);
   }
 
-  return groups;
+  return { groups, cycleIds: [] };
 }
 
 /**
@@ -175,8 +189,14 @@ export function topologicalOrder(stepIds: string[], allSteps: ReadonlyArray<Task
   }
 
   if (result.length !== stepIds.length) {
-    // 有环（PlanManager 应已阻止），兜底把剩余的加上
-    for (const id of stepIds) if (!result.includes(id)) result.push(id);
+    // 有环（PlanManager 应已阻止）。不伪造顺序：把剩余步骤直接执行会违反依赖，
+    // 所以这里 fail closed，由调用方按非法计划处理。
+    const cyclic = stepIds.filter((id) => !result.includes(id));
+    throw new ForgeError(
+      'PLANNING_CYCLE_DETECTED',
+      `计划依赖成环，无法排序：${cyclic.join(', ')}`,
+      { details: { cycle_step_ids: cyclic } },
+    );
   }
 
   return result;

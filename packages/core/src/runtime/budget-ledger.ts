@@ -63,15 +63,56 @@ export class BudgetLedger implements TaskBudgetController {
     return ledger;
   }
 
+  /**
+   * 派生子账本。
+   *
+   * 子账本的**局部上限**取 `min(父账本当前剩余, 子声明)`，而不是父账本的原始上限：
+   * 后者会让一个子 Worker 单独吃掉整个任务预算，"局部上限"形同不存在（16·G1）。
+   * 剩余为 0 时子账本上限为 0，第一次记账即失败——宁可拒启动，也不要事后超支。
+   * 并发/累计 Worker 名额是任务级全局量，仍然按父账本的上限收口。
+   */
   createChild(limits: Partial<BudgetLimits> = {}): BudgetLedger {
     return new BudgetLedger({
-      maxDurationMs: Math.min(this.limits.maxDurationMs, limits.maxDurationMs ?? this.limits.maxDurationMs),
-      maxTokens: Math.min(this.limits.maxTokens, limits.maxTokens ?? this.limits.maxTokens),
-      maxToolCalls: Math.min(this.limits.maxToolCalls, limits.maxToolCalls ?? this.limits.maxToolCalls),
-      maxIterations: Math.min(this.limits.maxIterations, limits.maxIterations ?? this.limits.maxIterations),
+      maxDurationMs: Math.min(this.headroomDurationMs(), limits.maxDurationMs ?? this.limits.maxDurationMs),
+      maxTokens: Math.min(this.headroomTokens(), limits.maxTokens ?? this.limits.maxTokens),
+      maxToolCalls: Math.min(this.headroomToolCalls(), limits.maxToolCalls ?? this.limits.maxToolCalls),
+      maxIterations: Math.min(this.headroomIterations(), limits.maxIterations ?? this.limits.maxIterations),
       maxConcurrentWorkers: Math.min(this.limits.maxConcurrentWorkers, limits.maxConcurrentWorkers ?? this.limits.maxConcurrentWorkers),
       maxTotalWorkers: Math.min(this.limits.maxTotalWorkers, limits.maxTotalWorkers ?? this.limits.maxTotalWorkers),
     }, this.shared);
+  }
+
+  /** 时长预算的剩余：本地与全局两层取小 */
+  private headroomDurationMs(): number {
+    this.checkDuration();
+    if (this.localExceededReason || this.shared.exceededReason) return 0;
+    const now = monotonicNow();
+    const sharedElapsed = this.shared.restoredElapsedMs + now - this.shared.startTime;
+    const localElapsed = this.localRestoredElapsedMs + now - this.localStartTime;
+    return Math.max(0, Math.min(
+      this.limits.maxDurationMs - localElapsed,
+      this.shared.limits.maxDurationMs - sharedElapsed,
+    ));
+  }
+
+  private headroomTokens(): number {
+    return this.remainingTokens();
+  }
+
+  private headroomToolCalls(): number {
+    if (this.exceededReason) return 0;
+    return Math.max(0, Math.min(
+      this.limits.maxToolCalls - this.localUsage.toolCallsUsed,
+      this.shared.limits.maxToolCalls - this.shared.usage.toolCallsUsed,
+    ));
+  }
+
+  private headroomIterations(): number {
+    if (this.exceededReason) return 0;
+    return Math.max(0, Math.min(
+      this.limits.maxIterations - this.localUsage.iterationsUsed,
+      this.shared.limits.maxIterations - this.shared.usage.iterationsUsed,
+    ));
   }
 
   /** Soft admission reserve for a later phase; actual usage is always charged to this ledger. */

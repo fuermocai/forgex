@@ -48,6 +48,32 @@ describe('MemoryManager', () => {
     expect(hits[0]!.entry.key).toBe('build.command');
   });
 
+  it('过期记忆不参与召回，也不能原地更新（15·Y3）', () => {
+    const result = manager.remember({
+      kind: 'fact',
+      source: 'user',
+      scope: 'project',
+      key: 'deploy.window',
+      content: 'deploy only before 18:00',
+      workspace: WS,
+      tags: ['deploy'],
+      evidence_refs: ['user:deploy-window'],
+      expires_at: '2020-01-01T00:00:00.000Z',
+    });
+    expect(result.conflict).toBe(false);
+
+    expect(manager.recall({ workspace: WS, text: 'deploy' })).toHaveLength(0);
+    expect(manager.list(WS)).toHaveLength(0);
+
+    let code = '';
+    try {
+      manager.update(result.entry.id, { content: 'deploy only before 20:00', evidence_refs: ['user:deploy-window-2'] });
+    } catch (err) {
+      code = (err as { code?: string }).code ?? '';
+    }
+    expect(code).toBe('MEMORY_EXPIRED');
+  });
+
   it('敏感内容在 API 层被拒绝', () => {
     let code = '';
     try {

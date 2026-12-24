@@ -130,6 +130,15 @@ export class MemoryManager {
     if (!existing || existing.superseded_by !== undefined) {
       throw new ForgeError('MEMORY_NOT_FOUND', `找不到可更新的活动记忆: ${id}`);
     }
+    // 过期记忆不参与召回，更新它只会把旧内容取代掉、并继承原来的过期时间，
+    // 结果是"改完就消失"。要求调用方重新提出一条带新有效期的记忆。
+    if (!isActive(existing)) {
+      throw new ForgeError(
+        'MEMORY_EXPIRED',
+        `记忆已过期，无法原地更新；请重新提出一条带新 valid-until 的记忆: ${id}`,
+        { details: { id, expires_at: existing.expires_at } },
+      );
+    }
     if (patch.content !== undefined && patch.content !== existing.content && !patch.evidence_refs?.length) {
       throw new ForgeError('MEMORY_INVALID', '修改记忆内容必须提供新的证据引用');
     }

@@ -104,6 +104,14 @@ export class TaskPlanner {
       if (!hasWorkRemaining(plan)) break;
 
       const schedule = computeSchedule(plan);
+      if (schedule.cycle_step_ids.length > 0) {
+        // 依赖成环的计划非法：不执行任何一个步骤，也不"按剩余顺序硬跑"
+        throw new ForgeError(
+          'PLANNING_CYCLE_DETECTED',
+          `计划 ${planId} 的依赖成环，拒绝执行：${schedule.cycle_step_ids.join(', ')}`,
+          { details: { plan_id: planId, cycle_step_ids: schedule.cycle_step_ids } },
+        );
+      }
       if (manualIds && manualIds.length > 0) {
         // 手动模式：只跑指定的（必须在 ready 里）
         const toRun = manualIds.filter((id) => schedule.total_ready_step_ids.includes(id));

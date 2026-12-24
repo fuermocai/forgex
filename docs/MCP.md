@@ -12,6 +12,7 @@ ForgeX 运行时不提供 MCP 服务端、HTTP/SSE/WebSocket 传输、OAuth、re
 
 - 配置的 `command` 会以当前操作系统用户权限启动外部进程。MCP 子进程本身不因 ForgeX 的命令沙箱而获得隔离；只能配置可信服务器，并在其自身或宿主环境中限制文件、网络和凭据访问。
 - 子进程默认只继承启动必需的系统环境（如 `PATH`、临时目录和区域设置），不会自动拿到 ForgeX 进程里的模型/API 凭据。服务器确实需要额外环境变量时，用该服务器的 `inheritEnv` 按名称显式放行；`env` 则用于直接配置该服务器的值。
+- `inheritEnv` 只放行"普通"变量名：名字看起来像凭据（含 `SECRET` / `TOKEN` / `PASSWORD` / `API_KEY` / `PRIVATE_KEY` / `CREDENTIAL` / `ACCESS_KEY` / `AUTH` / `COOKIE` / `SESSION_KEY` / `LICENSE_KEY` 等片段）的变量默认被拒绝继承，并在客户端的 `blockedEnvNames` 里报告。确实需要时给该服务器加 `allowSensitiveEnv: true` 显式打开；这条开关是"知情同意"，不是默认便利。
 - 当前不支持把长期运行的 MCP stdio 进程放入 ForgeX OS 沙箱。现有 OS 沙箱入口是一次性命令执行并收集结果；Windows SRT helper 也将子进程标准流继承给 helper，不能维持 CLI 与 MCP 服务器之间的双向 JSON-RPC 管道。未来要支持沙箱，需先扩展长期进程 Provider，覆盖 stdin/stdout 转发、取消、超时和进程树清理，并在请求沙箱但后端不可用时失败关闭。
 - 参数以程序名和参数数组交给 `resolveLaunch`，不拼接 shell 命令。Windows 下，为避免 `.cmd` shim 的解释器注入，带有不安全 cmd 元字符的参数可能被拒绝。
 - 远端工具统一标记为 `privileged`，每次调用都要求完整人工审批，使用独占资源锁；`yolo` 模式拒绝调用。ForgeX 的审批和审计不会隔离 MCP 子进程或其服务端副作用。
@@ -43,7 +44,7 @@ ForgeX 运行时不提供 MCP 服务端、HTTP/SSE/WebSocket 传输、OAuth、re
 }
 ```
 
-`cwd` 相对配置加载时的启动目录解析为绝对路径；省略时沿用进程启动目录。子进程环境由最小启动变量、`inheritEnv` 指定的父进程变量和服务器专属 `env` 合并（后者优先）。`inheritEnv` 最多 128 个变量名。`id` 用于生成 `mcp_<server>_<tool>` 工具名。最多配置 32 个服务器；`args` 最多 256 项。请求超时范围为 1–120 秒，启动超时为 1–60 秒，工具输出上限为 4–256 KiB。`enabled: false` 的服务器不会启动。
+`cwd` 相对配置加载时的启动目录解析为绝对路径；省略时沿用进程启动目录。子进程环境由最小启动变量、`inheritEnv` 指定的父进程变量和服务器专属 `env` 合并（后者优先）。`inheritEnv` 最多 128 个变量名，其中名字像凭据的变量需配合 `allowSensitiveEnv: true` 才会生效。`id` 用于生成 `mcp_<server>_<tool>` 工具名。最多配置 32 个服务器；`args` 最多 256 项。请求超时范围为 1–120 秒，启动超时为 1–60 秒，工具输出上限为 4–256 KiB。`enabled: false` 的服务器不会启动。
 
 ### 本地探针
 
@@ -78,7 +79,8 @@ MCP 工具在 `standard` 模式下由权限策略拒绝；要进行经人工审�
 - [x] `tools/list` 分页、未知工具、坏行、超大行、请求 ID 错配、重复游标和子进程退出有定向测试。
 - [x] `connectMcp()` 幂等；任一服务器失败时不部分注册工具，并关闭已打开的进程。
 - [x] 未配置服务器时不启动进程、不注册 MCP 工具。
-- [x] 子进程不会继承任意父进程秘密变量；加入 `inheritEnv` 后才会透传该变量。
+- [x] 子进程不会继承任意父进程秘密变量；名字像凭据的变量即使写进 `inheritEnv` 也不会透传，除非显式设置 `allowSensitiveEnv: true`。
+- [x] `McpRuntime.close()` 返回 `{ closed, failed }`，单个子进程不肯退出时不阻断宿主退出，由宿主决定是否告警。
 - [x] `pnpm.cmd install --frozen-lockfile` 与 `pnpm.cmd build` 均退出码 0。
 - [x] MCP stdio、适配器 schema、运行时集成和配置测试全部通过。
 - [x] `pnpm.cmd test:all`：单元与集成两个项目全部通过、0 项失败；Windows 上不运行的 Linux/bwrap 集成测试，以及未配置浏览器测试命令时跳过的 Chrome 集成测试按环境跳过。

@@ -116,6 +116,8 @@ const McpServerSchema = z.object({
   cwd: z.string().trim().min(1).max(4096).optional(),
   env: z.record(z.string(), z.string().max(16_384)).optional(),
   inheritEnv: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/)).max(128).default([]),
+  /** 允许继承"名字像凭据"的变量；默认拒绝，避免误把密钥递给第三方子进程 */
+  allowSensitiveEnv: z.boolean().default(false),
   timeoutMs: z.number().int().min(1_000).max(120_000).default(30_000),
   startupTimeoutMs: z.number().int().min(1_000).max(60_000).default(15_000),
   maxOutputBytes: z.number().int().min(4_096).max(262_144).default(32_768),
@@ -331,6 +333,7 @@ export interface ResolvedConfig {
       cwd?: string;
       env?: Record<string, string>;
       inheritEnv: string[];
+      allowSensitiveEnv: boolean;
       timeoutMs: number;
       startupTimeoutMs: number;
       maxOutputBytes: number;

@@ -319,7 +319,13 @@ export function createRuntime(options: CreateRuntimeOptions): ForgeRuntime {
     logger,
     connectMcp: () => mcp.connect(),
     close: async () => {
-      await mcp.close();
+      const mcpClose = await mcp.close();
+      if (mcpClose.failed.length > 0) {
+        // 关闭失败不阻断退出，但要留下可追的告警（09·P3）
+        logger.warn('MCP 服务未正常关闭', {
+          failed: mcpClose.failed.map((item) => `${item.serverId}: ${item.message}`).join('; '),
+        });
+      }
       await backgroundTasks.close();
       await subagents.close();
       memory?.close();

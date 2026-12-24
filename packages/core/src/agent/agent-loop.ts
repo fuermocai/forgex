@@ -567,6 +567,8 @@ export class AgentLoop {
           const skipped = synthesizeResults(toolCalls, 'ABORTED', '模型请求期间任务被取消或预算耗尽');
           this.appendToolMessages(toolCalls, skipped);
           allToolResults.push(...toolCalls.map((call, index) => ({ toolName: call.function.name, result: skipped[index]! })));
+          // 模型确实发出了这些调用，只是没执行：计入"请求量"但不计入执行量（02·A4）
+          totalToolCalls += toolCalls.length;
         }
         return { text: content || lastText, reason: 'aborted', iterations, toolCalls: totalToolCalls, toolResults: allToolResults };
       }
@@ -583,6 +585,7 @@ export class AgentLoop {
           const skipped = synthesizeResults(toolCalls, 'OUTPUT_TRUNCATED', '模型输出达到长度上限，工具调用未执行');
           this.appendToolMessages(toolCalls, skipped);
           allToolResults.push(...toolCalls.map((call, index) => ({ toolName: call.function.name, result: skipped[index]! })));
+          totalToolCalls += toolCalls.length;
           return { text: content || lastText, reason: 'output_truncated', iterations, toolCalls: totalToolCalls, toolResults: allToolResults };
         }
       }
@@ -592,6 +595,7 @@ export class AgentLoop {
           const skipped = synthesizeResults(toolCalls, 'CONTENT_FILTERED', '模型响应被内容策略拦截，工具调用未执行');
           this.appendToolMessages(toolCalls, skipped);
           allToolResults.push(...toolCalls.map((call, index) => ({ toolName: call.function.name, result: skipped[index]! })));
+          totalToolCalls += toolCalls.length;
         }
         return { text: content || lastText, reason: 'content_filtered', iterations, toolCalls: totalToolCalls, toolResults: allToolResults };
       }
@@ -600,6 +604,7 @@ export class AgentLoop {
         const skipped = synthesizeResults(toolCalls, 'TOOL_NOT_ALLOWED', '当前阶段未开放该工具。');
         this.appendToolMessages(toolCalls, skipped);
         allToolResults.push(...toolCalls.map((call,index) => ({toolName:call.function.name,result:skipped[index]!})));
+        totalToolCalls += toolCalls.length;
         const error = new ForgeError('PROVIDER_ERROR', 'Unexpected tool call during step review or source refresh');
         return {text:content,reason:'error',iterations,toolCalls:totalToolCalls,toolResults:allToolResults,error:toToolErrorInfo(error)};
       }

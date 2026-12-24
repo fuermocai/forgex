@@ -32,6 +32,39 @@ describe('BudgetLedger', () => {
     expect(parent.recordTokens(20)).toBe(true);
   });
 
+  it('child local limit is capped by what the parent has left (16·G1)', () => {
+    const parent = new BudgetLedger(limits);
+    expect(parent.recordTokens(80)).toBe(true);
+
+    const child = parent.createChild({ maxTokens: 90 });
+    // 父账本只剩 20，子声明 90 也只能拿到 20
+    expect(child.remainingTokens()).toBe(20);
+    expect(child.recordTokens(21)).toBe(false);
+    expect(child.exceededReason).toContain('token');
+  });
+
+  it('child never gets more tool calls or iterations than the parent has left', () => {
+    const parent = new BudgetLedger({ ...limits, maxToolCalls: 4, maxIterations: 4 });
+    expect(parent.recordToolCalls(3)).toBe(true);
+    expect(parent.recordIteration(3)).toBe(true);
+
+    const child = parent.createChild();
+    // 父账本各剩 1：子账本只能各记 1
+    expect(child.recordToolCalls(1)).toBe(true);
+    expect(child.recordIteration(1)).toBe(true);
+    expect(child.recordToolCalls(1)).toBe(false);
+    expect(child.recordIteration(1)).toBe(false);
+  });
+
+  it('an exhausted parent yields a zero-budget child instead of a fresh full budget', () => {
+    const parent = new BudgetLedger({ ...limits, maxToolCalls: 2 });
+    expect(parent.recordToolCalls(2)).toBe(true);
+
+    const child = parent.createChild();
+    expect(child.recordToolCalls(1)).toBe(false);
+    expect(child.exceededReason).toContain('tool call');
+  });
+
   it('reports shared and local admission headroom without consuming it', () => {
     const parent = new BudgetLedger(limits);
     const child = parent.createChild({ maxTokens: 60 });

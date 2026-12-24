@@ -67,6 +67,7 @@ export type ErrorCode =
   | 'PLANNING_STEP_EXEC_ERROR'
   | 'PLANNING_VERIFICATION_FAILED'
   | 'PLANNING_RETRY_EXHAUSTED'
+  | 'PLANNING_CYCLE_DETECTED'
   /* Plan Generation (v0.5.0) */
   | 'PLANNING_PARSE_FAILED'
   | 'PLANNING_VALIDATION_FAILED'
@@ -83,6 +84,7 @@ export type ErrorCode =
   | 'MEMORY_SENSITIVE_CONTENT'
   | 'MEMORY_STORE_ERROR'
   | 'MEMORY_NOT_FOUND'
+  | 'MEMORY_EXPIRED'
   /* Context Engine / Evidence Store (v0.3.0) */
   | 'EVIDENCE_STORE_ERROR'
   | 'EVIDENCE_NOT_FOUND'
@@ -112,6 +114,8 @@ export type ErrorCode =
   | 'TEST_EXECUTION_FAILED'
   | 'STATIC_ANALYSIS_FAILED'
   | 'DELIVERY_VALIDATION_FAILED'
+  /* Background tasks */
+  | 'BACKGROUND_QUEUE_FULL'
   /* Model Router (v0.5.0) */
   | 'MODEL_UNAVAILABLE'
   | 'MODEL_CAPABILITY_MISMATCH'

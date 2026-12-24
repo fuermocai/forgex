@@ -13,6 +13,7 @@
  *  - 任务记录追加落盘，运行时重启后把未结束任务标记为 `unknown`。
  */
 import {
+  ForgeError,
   formatMs,
   uuid,
   type AgentEvent,
@@ -41,6 +42,8 @@ export interface BackgroundTaskManagerOptions {
   maxOutputBytes?: number;
   /** 同时运行的后台任务上限，默认 8；超出部分排队 */
   maxConcurrentTasks?: number;
+  /** 排队等待启动的任务上限，默认 32；满了直接拒绝新任务（12·B1） */
+  maxQueuedTasks?: number;
 }
 
 interface InternalTask {
@@ -59,6 +62,7 @@ interface InternalTask {
 
 const DEFAULT_MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
 const DEFAULT_MAX_CONCURRENT = 8;
+const DEFAULT_MAX_QUEUED = 32;
 
 export class BackgroundTaskManager implements BackgroundTaskService {
   private readonly tasks = new Map<string, InternalTask>();
@@ -69,6 +73,7 @@ export class BackgroundTaskManager implements BackgroundTaskService {
   private readonly logger: Logger | undefined;
   private readonly maxOutputBytes: number;
   private readonly maxConcurrentTasks: number;
+  private readonly maxQueuedTasks: number;
   private running = 0;
   private closed = false;
 
@@ -78,6 +83,7 @@ export class BackgroundTaskManager implements BackgroundTaskService {
     this.logger = options.logger;
     this.maxOutputBytes = Math.max(1024, options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES);
     this.maxConcurrentTasks = Math.max(1, options.maxConcurrentTasks ?? DEFAULT_MAX_CONCURRENT);
+    this.maxQueuedTasks = Math.max(1, options.maxQueuedTasks ?? DEFAULT_MAX_QUEUED);
   }
 
   /** 已配置的日志目录（未启用时为 undefined） */
@@ -92,6 +98,15 @@ export class BackgroundTaskManager implements BackgroundTaskService {
   async startCommand(input: BackgroundTaskStartInput): Promise<BackgroundTaskSnapshot> {
     if (this.closed) {
       throw new Error('后台任务管理器已关闭，拒绝接受新的后台任务');
+    }
+    // 排队无上限时，模型一次批量启动几十个命令就会把内存与磁盘撑爆。
+    // 满队列直接拒绝，并明确告诉模型"先等前面的结束"，而不是静默排队。
+    if (this.pendingStarts.length >= this.maxQueuedTasks) {
+      throw new ForgeError(
+        'BACKGROUND_QUEUE_FULL',
+        `后台任务排队已满（${this.maxQueuedTasks} 个待启动），请先等待已有任务结束或读取结果`,
+        { retryable: true, details: { maxQueuedTasks: this.maxQueuedTasks, running: this.running } },
+      );
     }
     const id = `bg_${uuid().replace(/-/g, '').slice(0, 16)}`;
     const now = Date.now();

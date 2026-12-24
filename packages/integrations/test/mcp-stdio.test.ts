@@ -18,6 +18,7 @@ async function connect(options: {
   args?: string[];
   env?: Record<string, string>;
   inheritEnv?: string[];
+  allowSensitiveEnv?: boolean;
   timeoutMs?: number;
   startupTimeoutMs?: number;
 } = {}): Promise<McpStdioClient> {
@@ -27,6 +28,7 @@ async function connect(options: {
     args: [fixture, ...(options.args ?? [])],
     ...(options.env ? { env: options.env } : {}),
     ...(options.inheritEnv ? { inheritEnv: options.inheritEnv } : {}),
+    ...(options.allowSensitiveEnv ? { allowSensitiveEnv: true } : {}),
     ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
     ...(options.startupTimeoutMs !== undefined ? { startupTimeoutMs: options.startupTimeoutMs } : {}),
   });
@@ -68,10 +70,24 @@ describe('MCP stdio client', () => {
       );
       expect(defaultResult.structuredContent).toMatchObject({ probedEnvValue: null });
 
+      const blockedClient = await connect({
+        args: ['--probe-env'],
+        env: { MCP_FIXTURE_PROBE_ENV: variableName },
+        inheritEnv: [variableName],
+      });
+      const blockedResult = await blockedClient.callTool(
+        { name: 'echo', arguments: { text: 'blocked' } },
+        { signal: new AbortController().signal },
+      );
+      // 名字看起来像凭据 → 默认拒绝继承，并报告被拒的变量名（09·P4）
+      expect(blockedResult.structuredContent).toMatchObject({ probedEnvValue: null });
+      expect(blockedClient.blockedEnvNames).toContain(variableName);
+
       const allowedClient = await connect({
         args: ['--probe-env'],
         env: { MCP_FIXTURE_PROBE_ENV: variableName },
         inheritEnv: [variableName],
+        allowSensitiveEnv: true,
       });
       const allowedResult = await allowedClient.callTool(
         { name: 'echo', arguments: { text: 'allowlisted' } },

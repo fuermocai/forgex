@@ -20,6 +20,12 @@ export interface McpStdioServerConfig {
   env?: Readonly<Record<string, string>>;
   /** Additional parent-process environment variable names to pass through. */
   inheritEnv?: readonly string[];
+  /**
+   * 允许 `inheritEnv` 传入"看起来像密钥"的变量名（*_KEY / *TOKEN / *SECRET …）。
+   * 默认关闭：误配一个 `AWS_SECRET_ACCESS_KEY` 就把凭据递给了第三方子进程（09·P4）。
+   * 真的需要时显式打开，并在配置评审里留下记录。
+   */
+  allowSensitiveEnv?: boolean;
   timeoutMs?: number;
   startupTimeoutMs?: number;
 }
@@ -47,6 +53,7 @@ export class McpStdioClient implements McpToolTransport {
   private stdoutBuffer: Buffer<ArrayBufferLike> = Buffer.alloc(0);
   private stderrBytes = 0;
   private stderrDiagnostic = '';
+  private blockedInheritedEnv: string[] = [];
   private nextRequestId = 1;
   private started = false;
   private closed = false;
@@ -74,19 +81,33 @@ export class McpStdioClient implements McpToolTransport {
     return this.stderrDiagnostic;
   }
 
+  /**
+   * `inheritEnv` 里被拒绝继承的变量名（名字像凭据）。
+   * 宿主应把它展示给用户，而不是静默丢弃（09·P4）。
+   */
+  get blockedEnvNames(): readonly string[] {
+    return this.blockedInheritedEnv;
+  }
+
   /** Starts the configured process, completes MCP initialization, and discovers tools. */
   static async connect(config: McpStdioServerConfig): Promise<McpStdioClient> {
     let client: McpStdioClient | undefined;
     try {
       const launch = resolveLaunch(config.command, config.args ?? []);
+      const childEnv = buildChildEnvironment(
+        config.inheritEnv ?? [],
+        config.env,
+        config.allowSensitiveEnv === true,
+      );
       const child = spawn(launch.command, launch.args, {
         shell: false,
         cwd: config.cwd,
-        env: buildChildEnvironment(config.inheritEnv ?? [], config.env),
+        env: childEnv.env,
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsVerbatimArguments: launch.windowsVerbatimArguments,
       });
       client = new McpStdioClient(child, config);
+      client.blockedInheritedEnv = childEnv.blocked;
       await client.initialize();
       return client;
     } catch (error) {
@@ -391,18 +412,41 @@ export async function connectMcpStdioServer(config: McpStdioServerConfig): Promi
  * MCP servers receive only launch-related environment values by default.
  * Secrets and application credentials require a per-server explicit allowlist.
  */
+/**
+ * 名字像凭据的环境变量：默认不随 `inheritEnv` 继承。
+ * 判据是**名字**而非值，避免在日志里出现明文；需要时由配置显式放行。
+ */
+const SENSITIVE_ENV_PATTERN = /(SECRET|PASSWORD|PASSWD|TOKEN|API[_-]?KEY|APIKEY|PRIVATE[_-]?KEY|CREDENTIAL|ACCESS[_-]?KEY|AUTH|COOKIE|SESSION[_-]?KEY|LICENSE[_-]?KEY)/i;
+
+/** 变量名是否看起来像凭据（导出给宿主做配置校验/提示） */
+export function isSensitiveEnvName(name: string): boolean {
+  return SENSITIVE_ENV_PATTERN.test(name);
+}
+
 function buildChildEnvironment(
   additionalNames: readonly string[],
   configured: Readonly<Record<string, string>> | undefined,
-): NodeJS.ProcessEnv {
+  allowSensitiveEnv: boolean,
+): { env: NodeJS.ProcessEnv; blocked: string[] } {
   const platformNames = process.platform === 'win32'
     ? ['PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'TEMP', 'TMP', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'HOMEDRIVE', 'HOMEPATH']
     : ['PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LC_ALL', 'LC_CTYPE'];
-  const allowed = new Set([...platformNames, ...additionalNames].map((name) => name.toUpperCase()));
+  const blocked: string[] = [];
+  // 平台变量是"运行所需"，不是用户声明的继承；即便名字命中模式也保留
+  const platformUpper = new Set(platformNames.map((name) => name.toUpperCase()));
+  const allowedUpper = new Set(platformUpper);
+  for (const name of additionalNames) {
+    if (!allowSensitiveEnv && isSensitiveEnvName(name)) {
+      blocked.push(name);
+      continue;
+    }
+    allowedUpper.add(name.toUpperCase());
+  }
   const childEnv = Object.create(null) as NodeJS.ProcessEnv;
   for (const [name, value] of Object.entries(process.env)) {
-    if (value !== undefined && allowed.has(name.toUpperCase())) childEnv[name] = value;
+    if (value !== undefined && allowedUpper.has(name.toUpperCase())) childEnv[name] = value;
   }
+  // 显式 env 是配置里直接写值，属于有意为之，不经过继承过滤
   for (const [name, value] of Object.entries(configured ?? {})) {
     if (process.platform === 'win32') {
       const previousName = Object.keys(childEnv).find((key) => key.toUpperCase() === name.toUpperCase());
@@ -410,7 +454,7 @@ function buildChildEnvironment(
     }
     childEnv[name] = value;
   }
-  return childEnv;
+  return { env: childEnv, blocked };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -568,6 +568,25 @@ describe('循环与取消', () => {
     expect(toolResults[3]!.content).toContain('LOOP_DETECTED');
   });
 
+  it('取消发生在模型已发出工具调用之后时，调用数仍被计入（02·A4）', async () => {
+    fake = await startFakeModel(() => ({ toolCalls: [toolCall('call_late', 'read_file', { path: 'a.ts' })] }));
+
+    const fixture = createAgent({ baseUrl: fake.baseUrl });
+    const controller = new AbortController();
+    // assistant:message 在"是否已取消"检查之前发出：此时同步 abort，模型调用必然被跳过
+    fixture.agent.events.on((event) => {
+      if (event.type === 'assistant:message') controller.abort();
+    });
+
+    const result = await fixture.agent.run('读一下文件', { signal: controller.signal });
+
+    expect(result.reason).toBe('aborted');
+    expect(result.toolCalls).toBe(1);
+    const toolMessage = store.getMessages(result.sessionId).find((m) => m.role === 'tool');
+    expect(toolMessage?.content).toContain('ABORTED');
+    assertProtocolComplete(result, fixture);
+  });
+
   it('取消请求后返回 aborted，会话数据仍保持协议完整', async () => {
     fake = await startFakeModel(() => ({ content: '迟到的回答', delayMs: 2000 }));
 
