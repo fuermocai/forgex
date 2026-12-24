@@ -66,6 +66,8 @@ forgex task diagnose <runId>         # 中断诊断
 forgex task reconcile <runId>        # 人工核对副作用
 forgex task resume <runId>           # 安全恢复
 forgex task clean <runId>            # 显式清理 worktree
+forgex task bg                       # 列出结果未知的后台任务（有则退出码 1）
+forgex task bg --confirm-unknown     # 非交互确认放弃（CI 用，写审计记录）
 ```
 
 恢复只从**已持久化且经过校验**的状态继续：只有尚未开始的步骤会自动调度，副作用未知的步骤必须先 `reconcile`。

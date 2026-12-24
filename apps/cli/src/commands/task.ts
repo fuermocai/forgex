@@ -8,6 +8,7 @@
  *   forgex task diagnose <runId> [--json]        # 中断诊断：停在哪、哪些能自动恢复
  *   forgex task reconcile <runId> [--step <id>] [--confirm-done|--confirm-retry|--block] [--note <s>]
  *   forgex task resume <runId> [--json]          # 安全恢复（委托 forgex run --resume）
+ *   forgex task bg [--confirm-unknown] [--json]  # 结果未知的后台任务：非交互确认入口（CI 用）
  *
  * 恢复语义：
  *   - 自动继续：从未开始的步骤；已完成且验收通过的步骤直接跳过；
@@ -20,6 +21,8 @@
  *   - 没有"自动合并"或"自动复制回原工作区"的子命令——那是用户的决定，不是工具的决定。
  */
 import { stdout } from 'node:process';
+import { dirname, join } from 'node:path';
+import { BackgroundTaskManager } from '@forgex/core';
 import { ForgeError, JsonlEventStore, type JsonlEvent, type RunMetrics } from '@forgex/shared';
 import { createUsageReport, type UsageMetricsEvent, type UsageRates, type UsageRunInput } from '@forgex/observability';
 import { flagBool, flagNumber, type ParsedArgs } from '../args.js';
@@ -41,6 +44,8 @@ const USAGE = [
   '  forgex task diagnose <runId> [--json]',
   '  forgex task reconcile <runId> [--step <id>] [--confirm-done|--confirm-retry|--block] [--note <文本>]',
   '  forgex task resume <runId> [--json]',
+  '  forgex task bg [--confirm-unknown] [--json]',
+  '    结果未知（unknown）的后台任务只能由人确认放弃；--confirm-unknown 提供非交互出口（CI 用，会写审计记录）',
   '  forgex task usage [--limit <n>] [--json] [<input USD/1M tokens> <output USD/1M tokens>]',
   '    Example: forgex task usage --limit 50 3.00 15.00',
   '',
@@ -75,6 +80,8 @@ export async function taskCommand(args: ParsedArgs, options: { cwd: string }): P
         return await reconcileTask(store, requireRunId(runId), args, json);
       case 'resume':
         return await resumeTask(requireRunId(runId), args, options.cwd);
+      case 'bg':
+        return await backgroundTasksCommand(loaded.config.session.dbPath, args, json);
       default:
         throw new ForgeError('CONFIG_INVALID', `未知的 task 子命令: ${sub}\n\n${USAGE}`);
     }
@@ -478,6 +485,58 @@ async function cleanTask(
     stdout.write(`已删除 worktree: ${removed.path}\n`);
     stdout.write(`已删除分支: ${removed.branch}\n`);
     stdout.write(`任务记录保留：forgex task show ${runId}\n`);
+  }
+  return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* bg：结果未知的后台任务管理入口                                     */
+/* ------------------------------------------------------------------ */
+
+/**
+ * `unknown` 表示"运行时重启时任务仍在跑，副作用结果无法确认"。
+ * 设计上它只能由人确认放弃（BackgroundTaskManager.stopTask 是唯一出口），
+ * 交互终端里由模型调 background_stop 完成；CI/无人值守场景没有这个交互，
+ * 因此这里提供一个显式、带审计的 `--confirm-unknown`。
+ *
+ * 安全约束：不带 flag 时只报告，绝不改动状态；发现 unknown 时返回 1，
+ * 让 CI 明确失败而不是"带病继续"。
+ */
+export async function backgroundTasksCommand(dbPath: string, args: ParsedArgs, json: boolean): Promise<number> {  const manager = new BackgroundTaskManager({ outputDir: join(dirname(dbPath), 'background') });
+  const confirm = flagBool(args.flags, 'confirm-unknown');
+  // 记录是追加落盘的；恢复时"仍在运行/排队"的会统一升级为 unknown
+  manager.restore();
+  const all = manager.listTasks({ includeTerminal: true });
+  const unknown = all.filter((task) => task.status === 'unknown');
+  const active = all.filter((task) => task.status === 'running' || task.status === 'queued');
+  const confirmed: string[] = [];
+
+  if (confirm) {
+    for (const task of unknown) {
+      if (await manager.stopTask(task.id, 'forgex task bg --confirm-unknown（非交互确认放弃）')) {
+        confirmed.push(task.id);
+      }
+    }
+  }
+  await manager.close();
+
+  if (json) {
+    stdout.write(JSON.stringify({
+      unknown: unknown.map((task) => ({ id: task.id, toolName: task.toolName, createdAt: task.createdAt })),
+      active,
+      confirmed,
+    }, null, 2) + '\n');
+  } else if (unknown.length === 0) {
+    stdout.write(active.length > 0 ? `没有结果未知的后台任务；仍有 ${active.length} 个任务在运行/排队。\n` : '没有结果未知的后台任务。\n');
+  } else if (confirm) {
+    stdout.write(`已确认放弃 ${confirmed.length} 个结果未知的后台任务（记录已写入 background 事件日志）：\n`);
+    for (const id of confirmed) stdout.write(`  ${id}\n`);
+  } else {
+    stdout.write(`发现 ${unknown.length} 个结果未知的后台任务（运行时重启时仍在执行，副作用无法确认）：\n`);
+    for (const task of unknown) stdout.write(`  ${pad(task.id, 22)} ${task.toolName}\n`);
+    stdout.write('\n先核对实际结果（例如查服务端状态、看日志）；确认作业没有生效后再执行：\n');
+    stdout.write('  forgex task bg --confirm-unknown\n');
+    return 1;
   }
   return 0;
 }

@@ -55,6 +55,19 @@ describe('ToolRegistry 白名单子集', () => {
     expect(registry.get('remote_tool')?.denyInModes).toEqual(['yolo']);
   });
 
+  it('timeoutMs 与 maxOutputBytes 超过上限被拒绝（05·T5）', () => {
+    const registry = new ToolRegistry();
+
+    expect(() => registry.register(fakeTool('slow_tool', { timeoutMs: 3_600_001 })))
+      .toThrowError(/timeoutMs 超过上限/);
+    expect(() => registry.register(fakeTool('chatty_tool', { maxOutputBytes: 2 * 1024 * 1024 + 1 })))
+      .toThrowError(/maxOutputBytes 超过上限/);
+
+    // 边界值本身合法（恰好 1 小时 / 2 MiB）
+    registry.register(fakeTool('edge_tool', { timeoutMs: 3_600_000, maxOutputBytes: 2 * 1024 * 1024 }));
+    expect(registry.get('edge_tool')?.timeoutMs).toBe(3_600_000);
+  });
+
   it('commandPolicy 非法取值被拒绝', () => {
     const registry = new ToolRegistry();
 

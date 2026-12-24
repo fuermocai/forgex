@@ -15,6 +15,7 @@ import {
   type Logger,
   type ToolCall,
 } from '@forgex/shared';
+import { normalizeProviderError, providerHttpFacts } from './provider-errors.js';
 import type {
   ChatRequest,
   ChatResponse,
@@ -142,18 +143,12 @@ export class AnthropicMessagesProvider implements ModelProvider {
         body: JSON.stringify(this.buildBody(request, stream)),
         signal,
       }).catch((cause: unknown) => {
-        if (request.signal?.aborted) {
-          throw new ForgeError('PROVIDER_ABORTED', 'Request was canceled by the user', { cause });
-        }
-        if (timedOut) {
-          throw new ForgeError('PROVIDER_TIMEOUT', `Model request timed out after ${this.config.timeoutMs}ms`, {
-            retryable: true,
-            cause,
-          });
-        }
-        throw new ForgeError('PROVIDER_ERROR', `Could not connect to the model service: ${errorMessage(cause)}`, {
-          retryable: true,
-          cause,
+        throw normalizeProviderError(cause, {
+          provider: 'Anthropic Messages',
+          timeoutMs: this.config.timeoutMs,
+          userAborted: Boolean(request.signal?.aborted),
+          timedOut,
+          emittedAny: false,
         });
       });
 
@@ -185,18 +180,12 @@ export class AnthropicMessagesProvider implements ModelProvider {
         }
         throw error;
       }
-      if (request.signal?.aborted) {
-        throw new ForgeError('PROVIDER_ABORTED', 'Request was canceled by the user', { cause: error });
-      }
-      if (timedOut) {
-        throw new ForgeError('PROVIDER_TIMEOUT', `Model request timed out after ${this.config.timeoutMs}ms`, {
-          retryable: !emittedAny,
-          cause: error,
-        });
-      }
-      throw new ForgeError('PROVIDER_ERROR', `Anthropic Messages request failed: ${errorMessage(error)}`, {
-        retryable: !emittedAny,
-        cause: error,
+      throw normalizeProviderError(error, {
+        provider: 'Anthropic Messages',
+        timeoutMs: this.config.timeoutMs,
+        userAborted: Boolean(request.signal?.aborted),
+        timedOut,
+        emittedAny,
       });
     } finally {
       clearTimeout(timer);
@@ -228,15 +217,10 @@ export class AnthropicMessagesProvider implements ModelProvider {
   private async httpError(response: Response): Promise<ForgeError> {
     const body = (await response.text().catch(() => '')).slice(0, MAX_ERROR_BODY);
     const status = response.status;
-    const retryable = status === 408 || status === 429 || status >= 500;
+    const { code, retryable, hint } = providerHttpFacts(status);
     const retryAfterMs = parseRetryAfter(response.headers.get('retry-after'));
-    const hint = status === 401 || status === 403
-      ? ' (check the API key and gateway authorization)'
-      : status === 404
-        ? ' (check baseUrl; it may include /v1 already)'
-        : '';
     return new ForgeError(
-      status === 429 ? 'PROVIDER_RATE_LIMIT' : 'PROVIDER_ERROR',
+      code,
       `Anthropic Messages API returned HTTP ${status}${hint}: ${body}`,
       { retryable, details: { status, ...(retryAfterMs !== undefined ? { retryAfterMs } : {}) } },
     );

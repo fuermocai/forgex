@@ -126,6 +126,35 @@ describe('ModelRouter', () => {
     })).rejects.toThrow('sk-***');
   });
 
+  it('连续失败按指数退避延长冷却，并受上限约束（03·M2）', () => {
+    const router = new ModelRouter({ failCooldownMs: 1_000, maxFailCooldownMs: 8_000 });
+    router.register({ id: 'flaky', provider: makeMockProvider('flaky'), capabilities: ['chat'], tier: 1 });
+
+    expect(router.cooldownFor('flaky')).toBe(1_000);
+    router.markFailed('flaky');
+    expect(router.cooldownFor('flaky')).toBe(1_000);
+    router.markFailed('flaky');
+    expect(router.cooldownFor('flaky')).toBe(2_000);
+    router.markFailed('flaky');
+    expect(router.cooldownFor('flaky')).toBe(4_000);
+    router.markFailed('flaky');
+    expect(router.cooldownFor('flaky')).toBe(8_000);
+    router.markFailed('flaky');
+    expect(router.cooldownFor('flaky')).toBe(8_000);
+
+    router.markSucceeded('flaky');
+    expect(router.cooldownFor('flaky')).toBe(1_000);
+  });
+
+  it('冷却中的模型即使失败次数已退避也会被跳过', () => {
+    const router = new ModelRouter({ failCooldownMs: 60_000 });
+    router.register({ id: 'bad', provider: makeMockProvider('bad'), capabilities: ['chat'], tier: 1 });
+    router.register({ id: 'good', provider: makeMockProvider('good'), capabilities: ['chat'], tier: 2 });
+
+    router.markFailed('bad');
+    expect(router.select({ requiredCapabilities: ['chat'] }).name).toBe('good');
+  });
+
   it('listModels 返回已注册列表', () => {
     const router = new ModelRouter();
     router.register({ id: 'm1', provider: makeMockProvider('m1'), capabilities: ['chat'], tier: 1 });

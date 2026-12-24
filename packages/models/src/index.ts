@@ -3,7 +3,9 @@ export * from './openai-compatible.js';
 export * from './anthropic-messages.js';
 export * from './openai-responses.js';
 export { ModelRouter } from './model-router.js';
-export type { ModelDescriptor, RoutedExecution, RoutingRequest } from './model-router.js';
+export type { ModelDescriptor, ModelRouterOptions, RoutedExecution, RoutingRequest } from './model-router.js';
+export { normalizeProviderError, providerHttpFacts } from './provider-errors.js';
+export type { ProviderFailureContext, ProviderHttpFacts } from './provider-errors.js';
 export { RoutedModelProvider } from './routed-provider.js';
 
 import { ForgeError, type Logger } from '@forgex/shared';

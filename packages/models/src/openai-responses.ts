@@ -4,6 +4,7 @@
  * OAuth bearer tokens are sent only to OpenAI's fixed public API endpoint.
  */
 import { ForgeError, estimateTokens, imageDataUrl, toolCallId, type ChatMessage, type Logger, type ToolCall } from '@forgex/shared';
+import { normalizeProviderError, providerHttpFacts } from './provider-errors.js';
 import type { ChatRequest, ChatResponse, ModelConfig, ModelProvider, StreamHandlers, TokenUsage } from './types.js';
 
 /** Dependencies for the Responses adapter, including a host-managed OAuth token source. */
@@ -91,11 +92,13 @@ export class OpenAIResponsesProvider implements ModelProvider {
         signal,
         redirect: 'error',
       }).catch((cause: unknown) => {
-        if (request.signal?.aborted) throw new ForgeError('PROVIDER_ABORTED', 'Request was canceled by the user', { cause });
-        if (timedOut) {
-          throw new ForgeError('PROVIDER_TIMEOUT', `Model request timed out after ${this.config.timeoutMs}ms`, { cause });
-        }
-        throw new ForgeError('PROVIDER_ERROR', `Could not connect to OpenAI Responses API: ${errorMessage(cause)}`, { cause });
+        throw normalizeProviderError(cause, {
+          provider: 'OpenAI Responses',
+          timeoutMs: this.config.timeoutMs,
+          userAborted: Boolean(request.signal?.aborted),
+          timedOut,
+          emittedAny: false,
+        });
       });
 
       if (!response.ok) throw await httpError(response);
@@ -134,16 +137,12 @@ export class OpenAIResponsesProvider implements ModelProvider {
         }
         throw error;
       }
-      if (request.signal?.aborted) throw new ForgeError('PROVIDER_ABORTED', 'Request was canceled by the user', { cause: error });
-      if (timedOut) {
-        throw new ForgeError('PROVIDER_TIMEOUT', `Model request timed out after ${this.config.timeoutMs}ms`, {
-          retryable: !emittedAny,
-          cause: error,
-        });
-      }
-      throw new ForgeError('PROVIDER_ERROR', `OpenAI Responses request failed: ${errorMessage(error)}`, {
-        retryable: !emittedAny,
-        cause: error,
+      throw normalizeProviderError(error, {
+        provider: 'OpenAI Responses',
+        timeoutMs: this.config.timeoutMs,
+        userAborted: Boolean(request.signal?.aborted),
+        timedOut,
+        emittedAny,
       });
     } finally {
       clearTimeout(timer);
@@ -326,10 +325,11 @@ async function httpError(response: Response): Promise<ForgeError> {
     // Preserve a bounded plain-text diagnostic for direct-route admission errors.
   }
   const requestId = response.headers.get('x-request-id');
+  const { code: normalizedCode, retryable, hint } = providerHttpFacts(response.status);
   return new ForgeError(
-    response.status === 429 ? 'PROVIDER_RATE_LIMIT' : 'PROVIDER_ERROR',
-    `OpenAI Responses API returned HTTP ${response.status}${code ? ` (${code})` : ''}: ${message}${code ? usageLimitHint(code) : ''}`,
-    { retryable: false, details: { status: response.status, ...(code ? { errorCode: code } : {}), ...(requestId ? { requestId } : {}) } },
+    normalizedCode,
+    `OpenAI Responses API returned HTTP ${response.status}${code ? ` (${code})` : ''}${hint}: ${message}${code ? usageLimitHint(code) : ''}`,
+    { retryable, details: { status: response.status, ...(code ? { errorCode: code } : {}), ...(requestId ? { requestId } : {}) } },
   );
 }
 

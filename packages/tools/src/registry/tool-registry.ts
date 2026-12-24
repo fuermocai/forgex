@@ -59,8 +59,22 @@ export class ToolRegistry {
     if (!Number.isFinite(tool.timeoutMs) || tool.timeoutMs <= 0) {
       throw new ForgeError('CONFIG_INVALID', `工具 ${tool.name} 的 timeoutMs 非法`);
     }
+    // 上限不是"性能建议"，而是防止一次误配把调度器拖死：tools 的最大超时会独占
+    // 一个并发槽，10 分钟的超时等于让整批调用排队（05·T5）。
+    if (tool.timeoutMs > MAX_TOOL_TIMEOUT_MS) {
+      throw new ForgeError(
+        'CONFIG_INVALID',
+        `工具 ${tool.name} 的 timeoutMs 超过上限 ${MAX_TOOL_TIMEOUT_MS}ms；长任务请改为后台任务或分步执行`,
+      );
+    }
     if (!Number.isFinite(tool.maxOutputBytes) || tool.maxOutputBytes <= 0) {
       throw new ForgeError('CONFIG_INVALID', `工具 ${tool.name} 的 maxOutputBytes 非法`);
+    }
+    if (tool.maxOutputBytes > MAX_TOOL_OUTPUT_BYTES) {
+      throw new ForgeError(
+        'CONFIG_INVALID',
+        `工具 ${tool.name} 的 maxOutputBytes 超过上限 ${MAX_TOOL_OUTPUT_BYTES} 字节；大输出请落盘后分页读取`,
+      );
     }
     if (tool.pathScope !== undefined && tool.pathScope !== 'filesystem' && tool.pathScope !== 'virtual') {
       throw new ForgeError('CONFIG_INVALID', `工具 ${tool.name} 的 pathScope 非法（仅允许 filesystem/virtual）`);
@@ -181,3 +195,7 @@ function isZodType(value: unknown): value is ZodType {
 
 const PERMISSION_MODES = new Set(['readonly', 'standard', 'trusted', 'yolo']);
 const COMMAND_POLICIES = new Set(['local', 'managed', 'remote']);
+/** 单次工具调用的超时上限（1 小时）：再长的活应该走后台任务 */
+const MAX_TOOL_TIMEOUT_MS = 3_600_000;
+/** 单次工具调用的输出上限（2 MiB）：超过必须落盘分页 */
+const MAX_TOOL_OUTPUT_BYTES = 2 * 1024 * 1024;

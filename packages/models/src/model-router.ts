@@ -47,6 +47,14 @@ export interface RoutedExecution<T> {
   fallbackReason?: string;
 }
 
+/** 路由器可调参数：冷却退避（审计项 03·M2）。 */
+export interface ModelRouterOptions {
+  /** 首次失败的冷却时长（毫秒），默认 30s */
+  failCooldownMs?: number;
+  /** 指数退避的冷却上限（毫秒），默认 10 分钟 */
+  maxFailCooldownMs?: number;
+}
+
 export class ModelStreamInterruptedError extends Error {
   constructor(modelId: string, options?: ErrorOptions) {
     super(`Model ${modelId} failed after streaming output; fallback stopped to avoid mixing partial responses.`, options);
@@ -57,7 +65,25 @@ export class ModelStreamInterruptedError extends Error {
 export class ModelRouter {
   private readonly models = new Map<string, ModelDescriptor>();
   private readonly health = new Map<string, { lastFailAt: number; consecutiveFails: number }>();
-  private readonly failCooldownMs = 30_000; // 失败 30s 后再试
+  /** 首次失败的冷却时长（毫秒） */
+  private readonly failCooldownMs: number;
+  /** 指数退避的冷却上限（毫秒），避免退避无限增长把模型永久踢出 */
+  private readonly maxFailCooldownMs: number;
+
+  constructor(options: ModelRouterOptions = {}) {
+    this.failCooldownMs = Math.max(1, options.failCooldownMs ?? 30_000);
+    this.maxFailCooldownMs = Math.max(this.failCooldownMs, options.maxFailCooldownMs ?? 10 * 60_000);
+  }
+
+  /**
+   * 当前冷却时长：按连续失败次数指数退避（base × 2^(fails-1)，封顶 maxFailCooldownMs）。
+   * 一次性抖动只冷却 30s，但持续故障的模型会被逐步排除，减少对同一坏模型的重复打点。
+   */
+  cooldownFor(modelId: string): number {
+    const fails = this.health.get(modelId)?.consecutiveFails ?? 0;
+    if (fails <= 1) return this.failCooldownMs;
+    return Math.min(this.failCooldownMs * 2 ** (fails - 1), this.maxFailCooldownMs);
+  }
 
   register(desc: ModelDescriptor): void {
     this.models.set(desc.id, desc);
@@ -99,7 +125,7 @@ export class ModelRouter {
     const now = Date.now();
     const pick = candidates.find((c) => {
       const h = this.health.get(c.id)!;
-      return h.consecutiveFails === 0 || now - h.lastFailAt >= this.failCooldownMs;
+      return h.consecutiveFails === 0 || now - h.lastFailAt >= this.cooldownFor(c.id);
     });
 
     if (!pick) {
@@ -143,7 +169,7 @@ export class ModelRouter {
     const now = Date.now();
     const candidates = this.sortCandidates(ready.filter((c) => {
       const h = this.health.get(c.id)!;
-      return h.consecutiveFails === 0 || now - h.lastFailAt >= this.failCooldownMs;
+      return h.consecutiveFails === 0 || now - h.lastFailAt >= this.cooldownFor(c.id);
     }), request);
     if (candidates.length === 0) {
       throw new ForgeError('MODEL_UNAVAILABLE', '没有当前可用的模型', { details: { available: [...this.models.keys()] } });

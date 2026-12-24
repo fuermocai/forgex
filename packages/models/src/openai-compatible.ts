@@ -21,6 +21,7 @@ import {
   type Logger,
   type ToolCall,
 } from '@forgex/shared';
+import { normalizeProviderError, providerHttpFacts } from './provider-errors.js';
 import type {
   ChatRequest,
   ChatResponse,
@@ -137,18 +138,12 @@ export class OpenAICompatibleProvider implements ModelProvider {
         body: JSON.stringify(this.buildBody(request, stream)),
         signal,
       }).catch((err: unknown) => {
-        if (request.signal?.aborted) {
-          throw new ForgeError('PROVIDER_ABORTED', '请求已被用户取消', { cause: err });
-        }
-        if (timedOut) {
-          throw new ForgeError('PROVIDER_TIMEOUT', `模型请求超时（${this.config.timeoutMs}ms）`, {
-            retryable: true,
-            cause: err,
-          });
-        }
-        throw new ForgeError('PROVIDER_ERROR', `无法连接模型服务: ${errorMessage(err)}`, {
-          retryable: true,
-          cause: err,
+        throw normalizeProviderError(err, {
+          provider: 'OpenAI 兼容',
+          timeoutMs: this.config.timeoutMs,
+          userAborted: Boolean(request.signal?.aborted),
+          timedOut,
+          emittedAny: false,
         });
       });
 
@@ -196,18 +191,12 @@ export class OpenAICompatibleProvider implements ModelProvider {
         }
         throw err;
       }
-      if (request.signal?.aborted) {
-        throw new ForgeError('PROVIDER_ABORTED', '请求已被用户取消', { cause: err });
-      }
-      if (timedOut) {
-        throw new ForgeError('PROVIDER_TIMEOUT', `模型请求超时（${this.config.timeoutMs}ms）`, {
-          retryable: !emittedAny,
-          cause: err,
-        });
-      }
-      throw new ForgeError('PROVIDER_ERROR', `模型请求失败: ${errorMessage(err)}`, {
-        retryable: !emittedAny,
-        cause: err,
+      throw normalizeProviderError(err, {
+        provider: 'OpenAI 兼容',
+        timeoutMs: this.config.timeoutMs,
+        userAborted: Boolean(request.signal?.aborted),
+        timedOut,
+        emittedAny,
       });
     } finally {
       clearTimeout(timer);
@@ -238,16 +227,8 @@ export class OpenAICompatibleProvider implements ModelProvider {
     const text = await response.text().catch(() => '');
     const body = text.slice(0, MAX_ERROR_BODY);
     const status = response.status;
-    const retryable = status === 429 || status >= 500;
+    const { code, retryable, hint } = providerHttpFacts(status);
     const retryAfterMs = parseRetryAfter(response.headers.get('retry-after'));
-    const code =
-      status === 429 ? 'PROVIDER_RATE_LIMIT' : status === 401 || status === 403 ? 'PROVIDER_ERROR' : 'PROVIDER_ERROR';
-    const hint =
-      status === 401 || status === 403
-        ? '（模型服务认证失败，请检查 API Key 或网关授权）'
-        : status === 404
-          ? '（请检查 baseUrl 是否包含正确路径，如 /v1）'
-          : '';
     return new ForgeError(code, `模型服务返回 HTTP ${status}${hint}: ${body}`, {
       retryable,
       details: { status, ...(retryAfterMs !== undefined ? { retryAfterMs } : {}) },
