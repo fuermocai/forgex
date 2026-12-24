@@ -12,6 +12,12 @@ ForgeX 自己维护 Agent Runtime、工具权限、任务 Harness、预算治理
 - **桌面应用** 位于 `apps/desktop`，处于预览阶段；“任务”视图复用 CLI 的任务执行、验收与恢复流程。
 - 项目包含 Rust Executor 和多个可选平台沙箱后端。它们的可用性取决于平台与运行时探测；Git worktree 本身不提供 OS 级隔离。
 
+## 产品边界
+
+ForgeX 只做一个楔子：**受控内网里的运维 + 改码 Agent**。核心是本地改码、`run_command`、SSH 远端检查/执行、DevOps 诊断，以及贯穿始终的审批、审计与策略解释。
+
+浏览器自动化、代码执行会话、DAP、MCP、LSP、工作流/自治编排属于实验性能力，默认关闭；MCP 仅支持 stdio，且子进程不受 ForgeX 沙箱隔离。完整边界、非目标与版本决策规则见 [产品边界](docs/PRODUCT-SCOPE.md)。
+
 ## 平台支持
 
 - CLI：Windows / Linux 为主要支持平台；macOS 基础编码功能仍为预览，本机 DevOps 诊断暂不支持。
