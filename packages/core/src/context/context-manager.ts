@@ -39,6 +39,13 @@ export interface ContextManagerOptions {
   evidenceSessionId?: string;
   /** 触发证据外置的单条工具输出 token 阈值，默认 600 */
   evidenceMinTokens?: number;
+  /**
+   * 判定"必须保留"的消息（审计项 14·X2）。
+   * 默认实现按约束关键词识别用户消息（不要/必须/禁止/never/must…）。
+   * 被标记的消息在删除与截断阶段优先级最低；预算仍然不够时才会被最后处理，
+   * 因此不会把请求顶到 CONTEXT_OVERFLOW。
+   */
+  isPinned?: (message: ChatMessage) => boolean;
 }
 
 export interface BuildResult {
@@ -52,6 +59,8 @@ export interface BuildResult {
   /** 当前估算 token */
   estimatedTokens: number;
   withinBudget: boolean;
+  /** 本次仍在上下文里的"必须保留"消息条数 */
+  pinned: number;
 }
 
 export interface RequestContext {
@@ -66,6 +75,16 @@ export interface RequestContext {
 const DEFAULT_SAFETY_MARGIN = 512;
 const DEFAULT_TOOL_RESULT_TOKENS = 900;
 const DEFAULT_EVIDENCE_MIN_TOKENS = 600;
+
+/**
+ * 约束类用户消息的默认识别规则（14·X2）。
+ * 只认"明确写下来的约束"，不做语义猜测：早期被丢掉的"不要改测试"、
+ * "必须保留 X 文件"这类指令，代价远高于多留几百 token。
+ */
+const CONSTRAINT_MARKERS = [
+  '不要', '不许', '不准', '禁止', '必须', '务必', '切记', '只能', '不得',
+  'never', 'do not', "don't", 'must ', 'must not', 'required', 'only ',
+];
 
 /**
  * 会话轮换阈值：上下文使用达到窗口的 90% 时，在轮次结束后交接给新会话。
@@ -105,6 +124,7 @@ export class ContextManager {
   private readonly evidenceStore?: EvidenceStore;
   private evidenceSessionId?: string;
   private readonly evidenceMinTokens: number;
+  private readonly isPinned: (message: ChatMessage) => boolean;
   private history: ChatMessage[] = [];
   private compressionCount = 0;
   /** 本次会话观测到的 token 峰值（压缩前），用于会话轮换判据 */
@@ -125,6 +145,7 @@ export class ContextManager {
     if (options.evidenceStore !== undefined) this.evidenceStore = options.evidenceStore;
     if (options.evidenceSessionId !== undefined) this.evidenceSessionId = options.evidenceSessionId;
     this.evidenceMinTokens = Math.max(128, options.evidenceMinTokens ?? DEFAULT_EVIDENCE_MIN_TOKENS);
+    this.isPinned = options.isPinned ?? defaultIsPinned;
   }
 
   /** 追加消息（调用方负责保证 tool 消息与 tool_call 的配对） */
@@ -368,46 +389,39 @@ export class ContextManager {
     }
 
     if (total() > budget) {
-      // 第二步：按 user 边界删除最旧完整轮次
+      // 第二步：按 user 边界删除最旧完整轮次（约束类消息不参与删除）
       for (;;) {
         if (total() <= budget) break;
-        const nextUser = working.findIndex((message, index) => index > 0 && message.role === 'user');
+        const nextUser = working.findIndex(
+          (message, index) => index > 0 && message.role === 'user' && !this.isPinned(message),
+        );
         if (nextUser <= 0) break;
-        dropped += nextUser;
-        working = working.slice(nextUser);
+        const removed = working.slice(0, nextUser);
+        const pinnedKept = removed.filter((message) => this.isPinned(message));
+        const kept = working.slice(nextUser);
+        const next = [...pinnedKept, ...kept];
+        // 只留下 pinned 时长度不变，必须跳出，否则死循环
+        if (next.length === working.length) break;
+        dropped += removed.length - pinnedKept.length;
+        working = next;
         compressed = true;
       }
     }
 
     if (total() > budget) {
-      // 第三步：强截断（工具 400 token，助手 1200 token）
-      for (const message of working) {
-        if (!message.content) continue;
-        const limit = message.role === 'tool' ? 400 : 1200;
-        const truncated = truncateToTokens(message.content, limit);
-        if (truncated.truncated) {
-          message.content = truncated.text;
-          compressed = true;
-        }
-      }
+      // 第三步：强截断（工具 400 token，助手 1200 token）；约束类消息先豁免
+      if (this.truncateAll(working, false)) compressed = true;
     }
 
     if (total() > budget) {
-      // 第四步：逐步把最旧消息内容减半，直到落入预算
-      for (const message of working) {
-        if (total() <= budget) break;
-        if (!message.content) continue;
-        let content: string = message.content;
-        while (total() > budget && content.length > 16) {
-          // The marker itself is 12 chars. For short strings, halving plus the
-          // marker can grow the message and trap this loop above the 16-char guard.
-          const keep = Math.floor(content.length / 2);
-          const next: string = keep <= 4 ? '…[truncated]' : `${content.slice(0, keep)}\n…[truncated]`;
-          content = next.length < content.length ? next : '…[truncated]';
-          message.content = content;
-          compressed = true;
-        }
-      }
+      // 第四步：逐步把最旧消息内容减半，直到落入预算；约束类消息最后才动
+      if (this.halveAll(working, budget, total, false)) compressed = true;
+    }
+
+    if (total() > budget) {
+      // 最后一档：只剩约束类消息时也必须收敛，否则请求会直接 CONTEXT_OVERFLOW
+      if (this.truncateAll(working, true)) compressed = true;
+      if (this.halveAll(working, budget, total, true)) compressed = true;
     }
 
     if (compressed) {
@@ -415,6 +429,7 @@ export class ContextManager {
       this.history = working;
     }
 
+    const pinnedCount = working.filter((message) => this.isPinned(message)).length;
     const estimatedTokens = total();
     return {
       messages: [this.systemMessage, ...working],
@@ -423,8 +438,62 @@ export class ContextManager {
       externalized,
       estimatedTokens,
       withinBudget: estimatedTokens <= budget,
+      pinned: pinnedCount,
     };
   }
+
+  /** 强截断一批消息；includePinned=false 时跳过"必须保留"的消息。 */
+  private truncateAll(messages: ChatMessage[], includePinned: boolean): boolean {
+    let changed = false;
+    for (const message of messages) {
+      if (!message.content) continue;
+      if (!includePinned && this.isPinned(message)) continue;
+      const limit = message.role === 'tool' ? 400 : 1200;
+      const truncated = truncateToTokens(message.content, limit);
+      if (truncated.truncated) {
+        message.content = truncated.text;
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  /** 逐步减半到预算内；includePinned=false 时跳过"必须保留"的消息。 */
+  private halveAll(
+    messages: ChatMessage[],
+    budget: number,
+    total: () => number,
+    includePinned: boolean,
+  ): boolean {
+    let changed = false;
+    for (const message of messages) {
+      if (total() <= budget) break;
+      if (!message.content) continue;
+      if (!includePinned && this.isPinned(message)) continue;
+      let content: string = message.content;
+      while (content.length > 16) {
+        // The marker itself is 12 chars. For short strings, halving plus the
+        // marker can grow the message and trap this loop above the 16-char guard.
+        const keep = Math.floor(content.length / 2);
+        const next: string = keep <= 4 ? '…[truncated]' : `${content.slice(0, keep)}\n…[truncated]`;
+        content = next.length < content.length ? next : '…[truncated]';
+        message.content = content;
+        changed = true;
+        if (total() <= budget) return true;
+      }
+    }
+    return changed;
+  }
+}
+
+/**
+ * 默认的"必须保留"判定：只看用户消息，且必须命中显式约束关键词。
+ * 宁窄勿宽——把普通闲聊也 pin 住会让压缩失去作用。
+ */
+function defaultIsPinned(message: ChatMessage): boolean {
+  if (message.role !== 'user' || !message.content) return false;
+  const text = message.content.toLowerCase();
+  return CONSTRAINT_MARKERS.some((marker) => text.includes(marker.toLowerCase()));
 }
 
 /** 从后往前找第一个满足条件的下标（Node 18 无 Array.findLastIndex 时兜底） */
