@@ -117,7 +117,12 @@ export class JsonlEventStore {
         mkdirSync(dirname(this.path), { recursive: true });
         appendFileSync(this.path, line, { encoding: 'utf8', flag: 'a' });
         this.cache?.push(event);
-        this.cacheSize = statSync(this.path).size;
+        // 审计项 13·C3：高频追加不该为"自己写进去的字节"再付一次 stat 系统调用。
+        // 增量累加仍然能正确失效缓存：外部进程追加会让真实大小 > cacheSize，
+        // 下一次 readAll 的 stat 比较依然失配并重读；只有 cacheSize 未知（-1）时保持未知。
+        this.cacheSize = this.cacheSize >= 0
+          ? this.cacheSize + Buffer.byteLength(line, 'utf8')
+          : -1;
       }
     } catch (err) {
       throw new ForgeError('SESSION_ERROR', `写入事件失败: ${type}`, { cause: err, details: { path: this.path } });
