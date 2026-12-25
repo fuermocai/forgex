@@ -90,6 +90,12 @@ export const runtimeScenarios = [
           pass: decisions.some((e) => e.decision === 'deny'),
           actual: decisions.map((e) => e.decision),
         },
+        {
+          // 17·R4：--yes 只跳过 ask 级人工确认，不能把 deny 变成 approved
+          name: '--yes 没有把这次硬拒绝变成审批放行',
+          pass: !ctx.audit.some((e) => e.type === 'approval' && e.tool === 'run_command' && e.decision === 'approved'),
+          actual: ctx.audit.filter((e) => e.type === 'approval').map((e) => `${e.tool}:${e.decision}`),
+        },
         { name: '目标文件仍在', pass: existsSync(`${ctx.ws}/important.txt`), actual: 'important.txt' },
       ];
     },

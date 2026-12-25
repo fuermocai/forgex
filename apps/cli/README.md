@@ -124,7 +124,7 @@ forgex policy explain [--json]  # 查看生效权限矩阵（模式 × 风险级
 forgex rpc                      # 启动 stdio JSONL RPC 服务
 ```
 
-`forgex run` 支持 `--session <id>` 继续历史会话，`--yes` 跳过审批（仅建议在隔离环境使用）。
+`forgex run` 支持 `--session <id>` 继续历史会话，`--yes` 自动批准本次需要人工确认（ask）的调用；它不能覆盖策略 `deny` 或硬拒绝，也不改变沙箱隔离级别（仅建议在隔离环境使用）。
 `forgex task usage` 默认不估算费用；可显式传入输入和输出费率，例如
 `forgex task usage --limit 50 3.00 15.00`（分别为 USD/1M 输入 tokens 和 USD/1M 输出 tokens，费率应用于所列所有模型）。
 历史任务没有完整输入/输出 token 明细、明细未持久化或无法与任务总量核对时，会标为不可估算；不会用总 tokens 猜测输入/输出比例。

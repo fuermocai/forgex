@@ -572,6 +572,7 @@ export class ToolDispatcher {
       reason: evaluation.reason,
       input: safeInput,
       preview: buildPreview(tool, safeInput, parsedInput, ctx),
+      isolationNote: approvalIsolationNote(tool),
       ...(tool.requireCompleteApprovalPreview ? { previewMustBeReviewed: true } : {}),
     };
     this.events.emit({ type: 'approval:required', request, ts: Date.now() });
@@ -849,6 +850,20 @@ function sanitizeApprovalPreview(value: string): string {
     .replace(/\u001b/g, '\\x1b')
     .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, (character) => `\\x${character.charCodeAt(0).toString(16).padStart(2, '0')}`)
     .replace(/[\u202a-\u202e\u2066-\u2069]/g, (character) => `\\u${character.charCodeAt(0).toString(16)}`);
+}
+
+/**
+ * 审批时展示的隔离级别说明（审计项 17·R5）。
+ *
+ * 审批与沙箱是两个独立机制：批准回答的是"我同意这次动作"，不回答"它在什么隔离下执行"。
+ * dispatcher 层拿不到确切的沙箱决策（由 run_command 内部路由），所以这里不做断言，
+ * 只把它指向唯一可信来源 `forgex sandbox`，避免把"我批了"理解成"它被沙箱住了"。
+ */
+function approvalIsolationNote(tool: RegisteredTool): string {
+  if (tool.riskLevel === 'execute') {
+    return '批准 ≠ 隔离：命令仍以当前用户身份运行，隔离级别取决于本机沙箱能力（用 forgex sandbox 查看），审批不会提升隔离。';
+  }
+  return '批准 ≠ 隔离：文件操作仍受工作区校验约束，进程本身没有被 OS 沙箱包裹。';
 }
 
 /** limitOutcome 的返回结构：可辨识字段被"拍平"，便于 finalize 统一组装 */

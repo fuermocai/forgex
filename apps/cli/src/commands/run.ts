@@ -122,11 +122,15 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
 
   let approvalHandler: ApprovalHandler | undefined;
   if (autoApprove) {
+    // 17·R4：--yes 只替代"人工回答 ask"，不参与 deny 判定：
+    // 策略层的 deny / 硬拒绝在到达审批之前就已经拒绝，这里的 handler 根本不会被调用。
     approvalHandler = () => true;
   } else if (rl) {
     approvalHandler = async (request) => {
       const preview = request.preview ? `\n  ${request.preview}` : '';
-      const answer = await rl.question(`\n[审批] ${request.tool}: ${request.reason}${preview}\n批准执行？(y/N) `);
+      // 17·R5：审批卡片同时说明隔离级别，避免把"批了"误解成"被沙箱住了"
+      const isolation = request.isolationNote ? `\n  ${request.isolationNote}` : '';
+      const answer = await rl.question(`\n[审批] ${request.tool}: ${request.reason}${preview}${isolation}\n批准执行？(y/N) `);
       return /^y(es)?$/i.test(answer.trim());
     };
   }

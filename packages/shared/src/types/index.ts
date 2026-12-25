@@ -294,6 +294,11 @@ export interface ApprovalRequest {
   input: JsonValue;
   /** 额外预览，例如 diff 或命令行 */
   preview?: string;
+  /**
+   * 隔离级别说明（17·R5）：审批只代表用户同意这次动作，
+   * 不代表进程被 OS 沙箱包裹。审批 UI 必须把这句展示出来，避免"批了就等于隔离"的误解。
+   */
+  isolationNote?: string;
   /** The TUI must page through the complete preview before enabling approval. */
   previewMustBeReviewed?: boolean;
 }

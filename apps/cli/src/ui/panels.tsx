@@ -71,6 +71,7 @@ export function ApprovalPanel({
         <Text color={riskColor(approval.riskLevel)}>  {approval.riskLevel}</Text>
       </Box>
       <Text>{approval.reason}</Text>
+      {approval.isolationNote ? <Text dimColor>{approval.isolationNote}</Text> : null}
       {approval.preview ? (
         <Box flexDirection="column">
           {approval.previewMustBeReviewed ? <Text color={THEME.warning}>完整预览 {pageNumber}/{pageCount} · {fullyReviewed ? '已逐页查看' : '使用 ↓ 继续、↑ 返回；看完后才可批准'}</Text> : null}
