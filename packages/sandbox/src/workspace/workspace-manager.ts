@@ -15,7 +15,7 @@
  */
 import { ForgeError } from '@forgex/shared';
 import type { WorkspaceGuard } from '@forgex/security';
-import type { Sandbox, SandboxSpec, SandboxType } from '../types.js';
+import type { Sandbox, SandboxSpec, SandboxTeardownResult, SandboxType } from '../types.js';
 import { GitWorktreeProvider } from '../providers/git-worktree-provider.js';
 import { TempDirProvider } from '../providers/temp-dir-provider.js';
 import type { OsSandboxProvider } from '../providers/os-sandbox-provider.js';
@@ -95,14 +95,13 @@ export class WorkspaceManager {
     return this.tempDirProvider.create(spec);
   }
 
-  /** 清理工作区 */
-  async destroyWorkspace(sandbox: Sandbox): Promise<void> {
+  /** 清理工作区（返回验证过的清理结果，见 SandboxTeardownResult） */
+  async destroyWorkspace(sandbox: Sandbox): Promise<SandboxTeardownResult> {
     if (sandbox.type === 'git_worktree') {
-      await this.gitWorktreeProvider.destroy(sandbox);
-      return;
+      return this.gitWorktreeProvider.destroy(sandbox);
     }
     // temp_dir / os_sandbox 的工作目录都是临时目录，清理方式相同
-    await this.tempDirProvider.destroy(sandbox);
+    return this.tempDirProvider.destroy(sandbox);
   }
 
   /** 获取 GitWorktreeProvider（供外部检查可用性） */

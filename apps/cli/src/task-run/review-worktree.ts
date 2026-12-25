@@ -62,7 +62,14 @@ export interface WorktreeDiff {
   files: ChangedFile[];
   stat: string;
   patch: string;
+  /** 本次只返回补丁的一个分页：还有剩余内容时为 true */
   patchTruncated: boolean;
+  /** 本次补丁分页的起始字节（续看时作为下一次 offset） */
+  patchOffsetBytes: number;
+  /** 补丁总字节数 */
+  patchTotalBytes: number;
+  /** 下一分页起始字节；等于 patchTotalBytes 表示已到末尾 */
+  patchNextOffsetBytes: number;
   /** 未跟踪文件不进 `git diff`，单独提示，避免"看着没改" */
   untrackedCount: number;
 }
@@ -350,6 +357,8 @@ function normalizeStatus(code: string): string {
 
 export interface ReadDiffOptions {
   maxPatchBytes?: number;
+  /** 从补丁的第几个字节开始取（分页查看用；按 UTF-8 字节计，默认 0） */
+  patchOffsetBytes?: number;
   git?: GitRunner;
 }
 
@@ -413,8 +422,12 @@ export async function readWorktreeDiff(
   const patchResult = await run(['diff', record.baseCommit, '--'], record.path);
 
   const fullPatch = patchResult.stdout;
-  const patchTruncated = Buffer.byteLength(fullPatch, 'utf8') > maxBytes;
-  const patch = patchTruncated ? truncateBytes(fullPatch, maxBytes) : fullPatch;
+  const totalBytes = Buffer.byteLength(fullPatch, 'utf8');
+  const offset = Math.max(0, Math.min(options.patchOffsetBytes ?? 0, totalBytes));
+  // 分页语义：patch = [offset, offset+maxBytes)，是否还有剩余看 nextOffset < totalBytes。
+  // 旧实现只有"截断"没有"续看"，用户拿到半份补丁就无从补全（审计项 18·Z5）。
+  const patch = slicePatchBytes(fullPatch, offset, maxBytes);
+  const patchTruncated = offset + Buffer.byteLength(patch, 'utf8') < totalBytes;
 
   const sorted = [...files.values()].sort((a, b) => a.path.localeCompare(b.path));
 
@@ -428,6 +441,12 @@ export async function readWorktreeDiff(
     stat: statResult.code === 0 ? statResult.stdout.trimEnd() : '',
     patch,
     patchTruncated,
+    /** 本次返回的补丁起始字节（分页续看时传回 --patch-offset） */
+    patchOffsetBytes: offset,
+    /** 补丁总字节数；nextOffset >= 该值表示已经看到末尾 */
+    patchTotalBytes: totalBytes,
+    /** 下一段起始字节；等于 patchTotalBytes 表示没有更多内容 */
+    patchNextOffsetBytes: offset + Buffer.byteLength(patch, 'utf8'),
     untrackedCount: sorted.filter((f) => f.status === 'untracked').length,
   };
 }
@@ -570,4 +589,38 @@ function truncateBytes(text: string, maxBytes: number): string {
   const buf = Buffer.from(text, 'utf8');
   if (buf.length <= maxBytes) return text;
   return `${buf.subarray(0, maxBytes).toString('utf8')}\n…（已截断，共 ${buf.length} 字节）`;
+}
+
+/**
+ * 按 UTF-8 字节取补丁的一个分页。
+ * 不做字节对齐会让多字节字符被劈成半个（中文路径/中文注释都会出现），因此切点回退到字符边界。
+ */
+function slicePatchBytes(text: string, offsetBytes: number, maxBytes: number): string {
+  const buf = Buffer.from(text, 'utf8');
+  if (offsetBytes <= 0 && buf.length <= maxBytes) return text;
+  let end = Math.min(buf.length, offsetBytes + maxBytes);
+  // 若切点落在多字节字符中间，向后/向前挪到安全边界
+  while (end > offsetBytes && end < buf.length && (buf[end]! & 0b1100_0000) === 0b1000_0000) {
+    end -= 1;
+  }
+  if (end === offsetBytes) end = Math.min(buf.length, offsetBytes + maxBytes);
+  return buf.subarray(offsetBytes, end).toString('utf8');
+}
+
+/**
+ * 审阅补丁前的前置断言（审计项 18·Z5）。
+ *
+ * 截断的补丁只看到了改动的一部分：拿它做整份合并等于"没审完就合"。
+ * 任何 future 的一键合并 / 批量应用入口都必须先过这一关，强制分页看到末尾。
+ * @throws WORKTREE_PATCH_TRUNCATED
+ */
+export function assertPatchComplete(diff: WorktreeDiff): void {
+  if (!diff.patchTruncated && diff.patchOffsetBytes === 0) return;
+  throw new ForgeError(
+    'WORKTREE_PATCH_TRUNCATED',
+    diff.patchOffsetBytes > 0
+      ? `补丁只是分页片段（起始 ${diff.patchOffsetBytes} / 共 ${diff.patchTotalBytes} 字节），禁止直接合并；请继续分页审阅到 patchNextOffsetBytes ≥ patchTotalBytes`
+      : `补丁被截断（本次 ${diff.patchNextOffsetBytes} / 共 ${diff.patchTotalBytes} 字节），禁止直接合并；请用 --patch-offset ${diff.patchNextOffsetBytes} 继续审阅`,
+    { details: { runId: diff.runId, offset: diff.patchOffsetBytes, total: diff.patchTotalBytes } },
+  );
 }

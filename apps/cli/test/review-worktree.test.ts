@@ -17,6 +17,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ForgeError } from '@forgex/shared';
 import {
   assertCleanRepo,
+  assertPatchComplete,
   assertPathInsideRoot,
   createReviewWorktree,
   readWorktreeDiff,
@@ -280,9 +281,52 @@ describe.skipIf(!HAS_GIT)('readWorktreeDiff', () => {
 
     const diff = await readWorktreeDiff(record, { maxPatchBytes: 200 });
     expect(diff.patchTruncated).toBe(true);
-    expect(diff.patch).toContain('已截断');
+    expect(diff.patchOffsetBytes).toBe(0);
+    expect(diff.patchNextOffsetBytes).toBeLessThan(diff.patchTotalBytes);
     // 已提交的改动也要算进变更列表
     expect(diff.files.map((f) => f.path)).toContain('big.txt');
+  });
+
+  it('分页续看：按 patchNextOffsetBytes 逐段取到末尾，内容可拼回完整补丁', async () => {
+    // 18·Z5：截断必须可续看，否则大改动永远审不全
+    const repo = makeRepo();
+    const record = await createReviewWorktree({ repoRoot: repo, runId: 'run_diff3', root: makeRoot() });
+    writeFileSync(join(record.path, 'big.txt'), `${'y'.repeat(3000)}\n`, 'utf8');
+    git(record.path, ['add', '-A']);
+    git(record.path, ['-c', 'user.email=t@forgex.local', '-c', 'user.name=T', 'commit', '-q', '-m', 'big']);
+
+    const full = await readWorktreeDiff(record, { maxPatchBytes: 4096 });
+    expect(full.patchTruncated).toBe(false);
+    expect(full.patchTotalBytes).toBeGreaterThan(0);
+
+    const pages: string[] = [];
+    let offset = 0;
+    // 3000 字节内容 ≈ 3.1KB 补丁，按 100 字节分页需要约 32 页，上限给足避免误判为"取不完"
+    for (let attempt = 0; attempt < 200; attempt += 1) {
+      const page = await readWorktreeDiff(record, { maxPatchBytes: 100, patchOffsetBytes: offset });
+      pages.push(page.patch);
+      expect(page.patchOffsetBytes).toBe(offset);
+      offset = page.patchNextOffsetBytes;
+      if (!page.patchTruncated) break;
+    }
+    expect(offset).toBe(full.patchTotalBytes);
+    expect(pages.join('')).toBe(full.patch);
+  });
+
+  it('分页状态禁止"没看完就合并"：assertPatchComplete 对截断/非首页都拒绝', async () => {
+    const repo = makeRepo();
+    const record = await createReviewWorktree({ repoRoot: repo, runId: 'run_diff4', root: makeRoot() });
+    writeFileSync(join(record.path, 'big.txt'), `${'z'.repeat(2000)}\n`, 'utf8');
+    git(record.path, ['add', '-A']);
+    git(record.path, ['-c', 'user.email=t@forgex.local', '-c', 'user.name=T', 'commit', '-q', '-m', 'big']);
+
+    const complete = await readWorktreeDiff(record, { maxPatchBytes: 64 * 1024 });
+    expect(() => assertPatchComplete(complete)).not.toThrow();
+
+    const page1 = await readWorktreeDiff(record, { maxPatchBytes: 120 });
+    expect(() => assertPatchComplete(page1)).toThrow(/分页片段|不得|禁止/);
+    const page2 = await readWorktreeDiff(record, { maxPatchBytes: 120, patchOffsetBytes: page1.patchNextOffsetBytes });
+    expect(() => assertPatchComplete(page2)).toThrow();
   });
 
   it('worktree 目录消失 → WORKTREE_NOT_FOUND（不猜、不重建）', async () => {

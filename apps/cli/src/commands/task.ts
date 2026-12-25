@@ -431,7 +431,16 @@ async function diffTask(
   json: boolean,
 ): Promise<number> {
   const record = requireWorktreeRecord(store, configuredRoot, runId);
-  const diff = await readWorktreeDiff(record);
+  // 分页参数：--patch-offset 从上一段的 patchNextOffsetBytes 续看，--max-bytes 控制单页字节数
+  const patchOffsetBytes = readByteCount(args.flags['patch-offset'], '--patch-offset');
+  const maxPatchBytes = readByteCount(args.flags['max-bytes'], '--max-bytes');
+  if (maxPatchBytes !== undefined && maxPatchBytes <= 0) {
+    throw new ForgeError('CONFIG_INVALID', '--max-bytes 必须是正整数');
+  }
+  const diff = await readWorktreeDiff(record, {
+    ...(patchOffsetBytes !== undefined ? { patchOffsetBytes } : {}),
+    ...(maxPatchBytes !== undefined ? { maxPatchBytes } : {}),
+  });
 
   if (json) {
     stdout.write(JSON.stringify(diff, null, 2) + '\n');
@@ -458,11 +467,34 @@ async function diffTask(
   if (diff.stat) stdout.write(`\n统计：\n${indent(diff.stat, '  ')}\n`);
 
   if (flagBool(args.flags, 'patch')) {
-    stdout.write(`\n补丁${diff.patchTruncated ? '（已截断）' : ''}：\n${diff.patch}\n`);
+    if (diff.patchTruncated) {
+      stdout.write(`\n补丁（分页 ${diff.patchOffsetBytes}–${diff.patchNextOffsetBytes} / 共 ${diff.patchTotalBytes} 字节）：\n`);
+      stdout.write(`${diff.patch}\n`);
+      // 截断的补丁只是片段：必须显式告诉用户"还没看完"，并给出续看命令（18·Z5）
+      stdout.write(
+        `\n⚠ 补丁未看完：这只是片段，不得据此整份合并或判定改动范围。\n`
+        + `  继续查看：forgex task diff ${runId} --patch --patch-offset ${diff.patchNextOffsetBytes}\n`
+        + `  （已看 ${diff.patchNextOffsetBytes} / ${diff.patchTotalBytes} 字节，剩余 ${diff.patchTotalBytes - diff.patchNextOffsetBytes} 字节）\n`,
+      );
+    } else {
+      const head = diff.patchOffsetBytes > 0 ? `（分页 ${diff.patchOffsetBytes}–${diff.patchTotalBytes}，已到末尾）` : '';
+      stdout.write(`\n补丁${head}：\n${diff.patch}\n`);
+    }
   } else if (!flagBool(args.flags, 'stat')) {
-    stdout.write('\n加 --patch 查看完整补丁，加 --stat 只看统计。\n');
+    stdout.write('\n加 --patch 查看补丁，加 --stat 只看统计。大改动用 --patch-offset 分页审阅。\n');
   }
   return 0;
+}
+
+/** 解析字节数参数：非法输入直接报参数错误，不静默按默认值跑 */
+function readByteCount(raw: string | boolean | undefined, flag: string): number | undefined {
+  if (raw === undefined || raw === false) return undefined;
+  if (raw === true) throw new ForgeError('CONFIG_INVALID', `${flag} 需要一个字节数，例如 ${flag} 65536`);
+  const parsed = Number.parseInt(String(raw), 10);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    throw new ForgeError('CONFIG_INVALID', `${flag} 需要非负整数，收到 ${String(raw)}`);
+  }
+  return parsed;
 }
 
 /* ------------------------------------------------------------------ */

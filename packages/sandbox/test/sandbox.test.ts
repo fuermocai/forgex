@@ -8,7 +8,7 @@
  *   - 不依赖目标机上的平台沙箱设施，这里证明的是**路由与 fail-closed 逻辑**。
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';
@@ -223,11 +223,47 @@ describe('TempDirProvider', () => {
     const sandbox = await provider.create({ workspaceRoot: tempWorkspace });
     expect(existsSync(sandbox.workDir)).toBe(true);
 
-    await provider.destroy(sandbox);
+    const first = await provider.destroy(sandbox);
+    expect(first.removed).toBe(true);
     expect(existsSync(sandbox.workDir)).toBe(false);
     expect(sandbox.destroyed).toBe(true);
 
-    await provider.destroy(sandbox); // 第二次不抛错
+    const second = await provider.destroy(sandbox); // 第二次不抛错
+    expect(second.removed).toBe(true);
+  });
+
+  it('目录已被手工删除时仍返回 removed=true（不把"没东西可删"当成失败）', async () => {
+    const provider = new TempDirProvider();
+    const sandbox = await provider.create({ workspaceRoot: tempWorkspace });
+    await rm(sandbox.workDir, { recursive: true, force: true });
+
+    const result = await provider.destroy(sandbox);
+    expect(result).toEqual({ removed: true });
+  });
+
+  it('git_worktree：git remove 失败时回退删除并回读验证，而不是标记成功', async () => {
+    // 18·Z2：旧实现只要 rm 调用过就把 destroyed 置 true；这里验证"只看现场不看退出码"
+    const provider = new GitWorktreeProvider(new WorkspaceGuard({ roots: [tempWorkspace] }));
+    const workDir = join(tempWorkspace, 'not-a-worktree');
+    await mkdir(workDir, { recursive: true });
+    const sandbox = { id: 's1', type: 'git_worktree' as const, workDir, workspaceRoot: tempWorkspace, destroyed: false };
+
+    const result = await provider.destroy(sandbox);
+    expect(result.removed).toBe(true);
+    expect(existsSync(workDir)).toBe(false);
+    expect(sandbox.destroyed).toBe(true);
+  });
+
+  it('git_worktree：workspaceRoot 不可用时（git 调用失败）仍以现场为准给出结论', async () => {
+    const provider = new GitWorktreeProvider(new WorkspaceGuard({ roots: [tempWorkspace] }));
+    const workDir = join(tempWorkspace, 'residual');
+    await mkdir(workDir, { recursive: true });
+    const sandbox = { id: 's2', type: 'git_worktree' as const, workDir, workspaceRoot: tempWorkspace, destroyed: false };
+
+    // workspaceRoot 不存在 → git worktree remove / prune 都会失败，只能靠 rm 兜底
+    const result = await provider.destroy({ ...sandbox, workspaceRoot: join(tempWorkspace, 'missing-root') });
+    expect(result.removed).toBe(true);
+    expect(existsSync(workDir)).toBe(false);
   });
 });
 

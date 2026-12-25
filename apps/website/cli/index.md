@@ -70,6 +70,15 @@ forgex task bg                       # 列出结果未知的后台任务（有�
 forgex task bg --confirm-unknown     # 非交互确认放弃（CI 用，写审计记录）
 ```
 
+大改动请分页审阅补丁，不要拿片段当全貌：
+
+```bash
+forgex task diff <runId> --patch --max-bytes 65536
+forgex task diff <runId> --patch --patch-offset <上一段的 patchNextOffsetBytes>
+```
+
+补丁未看到末尾时，JSON 里 `patchTruncated=true`，终端会显式提示"不得据此整份合并"并给出续看命令。
+
 恢复只从**已持久化且经过校验**的状态继续：只有尚未开始的步骤会自动调度，副作用未知的步骤必须先 `reconcile`。
 
 ## 后台任务

@@ -11,11 +11,12 @@
  */
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { rm } from 'node:fs/promises';
 import { ForgeError } from '@forgex/shared';
 import type { WorkspaceGuard } from '@forgex/security';
-import type { Sandbox, SandboxSpec } from '../types.js';
+import type { Sandbox, SandboxSpec, SandboxTeardownResult } from '../types.js';
 import type { SandboxProvider } from './sandbox-provider.js';
 
 export class GitWorktreeProvider implements SandboxProvider {
@@ -73,23 +74,52 @@ export class GitWorktreeProvider implements SandboxProvider {
     };
   }
 
-  async destroy(sandbox: Sandbox): Promise<void> {
-    if (sandbox.destroyed) return;
+  /**
+   * 销毁 worktree（审计项 18·Z2：与 CLI 的严格复核保持一致）。
+   *
+   * 旧实现 `git worktree remove` 失败也 `destroyed = true`，属于"尽力而为 + 静默成功"，
+   * 与 `review-worktree.ts` 里"删不掉就抛错"的严格语义并存，调用方很容易以为清干净了。
+   * 现在统一为：执行 → prune 元数据 → 回读验证 → 只有目录确实消失才算成功。
+   */
+  async destroy(sandbox: Sandbox): Promise<SandboxTeardownResult> {
+    if (sandbox.destroyed) return { removed: true };
 
-    try {
-      // git worktree remove --force <path>
-      await this.runGit(['worktree', 'remove', '--force', sandbox.workDir], sandbox.workspaceRoot);
-    } catch {
-      // worktree remove 失败，尝试手动删除目录
+    const errors: string[] = [];
+    const removed = await this.tryGit(['worktree', 'remove', '--force', sandbox.workDir], sandbox.workspaceRoot);
+    if (removed.code !== 0) errors.push(`git worktree remove: ${removed.stderr || `exit ${removed.code}`}`);
+
+    // 目录可能已经被手工删掉、或 remove 因锁文件失败：prune 清掉 .git/worktrees 里的陈旧登记
+    const pruned = await this.tryGit(['worktree', 'prune'], sandbox.workspaceRoot);
+    if (pruned.code !== 0) errors.push(`git worktree prune: ${pruned.stderr || `exit ${pruned.code}`}`);
+
+    if (existsSync(sandbox.workDir)) {
+      try {
+        await rm(sandbox.workDir, { recursive: true, force: true });
+      } catch (error) {
+        errors.push(`rm: ${error instanceof Error ? error.message : String(error)}`);
+      }
     }
 
-    try {
-      await rm(sandbox.workDir, { recursive: true, force: true });
-    } catch {
-      // 忽略删除失败
+    // 回读验证：不看命令退出码，看现场
+    if (existsSync(sandbox.workDir)) {
+      return {
+        removed: false,
+        reason: errors.join(' | ') || '工作目录仍然存在',
+        leftoverPath: sandbox.workDir,
+      };
     }
 
     sandbox.destroyed = true;
+    return { removed: true };
+  }
+
+  /** 执行 git 命令，并把"启动失败"折算成非零退出码 + 原因（清理路径不能因此抛异常） */
+  private async tryGit(args: string[], cwd: string): Promise<{ code: number; stdout: string; stderr: string }> {
+    try {
+      return await this.runGit(args, cwd);
+    } catch (error) {
+      return { code: -1, stdout: '', stderr: error instanceof Error ? error.message : String(error) };
+    }
   }
 
   /** 执行 git 命令 */

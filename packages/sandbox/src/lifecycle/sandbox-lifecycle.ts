@@ -11,7 +11,7 @@
  *   - 无论执行成功或失败，沙箱必须被销毁；
  *   - 不允许资源泄漏。
  */
-import type { Sandbox, SandboxSpec } from '../types.js';
+import type { Sandbox, SandboxSpec, SandboxTeardownResult } from '../types.js';
 import type { WorkspaceManager } from '../workspace/workspace-manager.js';
 
 export interface SandboxLifecycleOptions {
@@ -33,8 +33,11 @@ export class SandboxLifecycle {
     return this.workspaceManager.createWorkspace(spec);
   }
 
-  /** 销毁沙箱 */
-  async destroy(sandbox: Sandbox): Promise<void> {
-    await this.workspaceManager.destroyWorkspace(sandbox);
+  /**
+   * 销毁沙箱。
+   * 返回"验证过的清理结果"，调用方可以据此报警或升级处理（例如 worktree 残留）。
+   */
+  async destroy(sandbox: Sandbox): Promise<SandboxTeardownResult> {
+    return this.workspaceManager.destroyWorkspace(sandbox);
   }
 }

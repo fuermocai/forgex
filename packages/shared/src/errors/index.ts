@@ -130,6 +130,7 @@ export type ErrorCode =
   | 'WORKTREE_PATH_INVALID'
   | 'WORKTREE_REMOVE_FAILED'
   | 'WORKTREE_DIFF_FAILED'
+| 'WORKTREE_PATCH_TRUNCATED'
   | 'INTERNAL';
 
 export class ForgeError extends Error {

@@ -18,7 +18,7 @@ import { isAbsolute, relative as relativePathImpl, resolve as resolvePath, sep }
 import { tmpdir } from 'node:os';
 import { resolveExecutorBinary } from '@forgex/tools';
 import { ForgeError } from '@forgex/shared';
-import type { OsSandboxedExecResult, Sandbox, SandboxExecSpec, SandboxSpec } from '../types.js';
+import type { OsSandboxedExecResult, Sandbox, SandboxExecSpec, SandboxSpec, SandboxTeardownResult } from '../types.js';
 import type { SandboxProvider } from './sandbox-provider.js';
 import {
   buildBubblewrapPlan,
@@ -273,8 +273,9 @@ export class OsSandboxProvider implements SandboxProvider {
     );
   }
 
-  async destroy(_sandbox: Sandbox): Promise<void> {
-    // 生命周期由 WorkspaceManager 负责；bwrap 进程随执行结束退出
+  async destroy(_sandbox: Sandbox): Promise<SandboxTeardownResult> {
+    // 生命周期由 WorkspaceManager 负责；bwrap 进程随执行结束退出，没有可清理的目录
+    return { removed: true };
   }
 
   /** 当前生效的 runner（便于测试与诊断） */

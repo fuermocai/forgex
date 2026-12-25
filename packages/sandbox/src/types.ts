@@ -113,6 +113,20 @@ export interface Sandbox {
   destroyed: boolean;
 }
 
+/** 沙箱清理结果（审计项 18·Z2） */
+export interface SandboxTeardownResult {
+  /**
+   * 工作目录是否确实已被清除。
+   * 故意做成"必须回读验证"而不是"调用过 git rm 就算成功"：
+   * 清理失败却报成功会让 worktree / 分支残留，下一次任务可能复用脏目录。
+   */
+  removed: boolean;
+  /** 失败原因（removed=false 时给出，便于上层记录而不是静默吞掉） */
+  reason?: string;
+  /** 清理后仍存在的路径（残留现场） */
+  leftoverPath?: string;
+}
+
 /** 沙箱内命令执行结果 */
 export interface SandboxExecResult {
   code: number | null;
@@ -133,6 +147,11 @@ export interface SandboxExecResult {
   program?: string;
   /** 执行器启动失败原因（例如 bwrap 不存在 / 无权限创建 namespace） */
   spawnError?: string;
+  /**
+   * 一次性执行（runInSandbox）结束后的清理结果。
+   * 只有显式读它才能确认工作目录/分支真的被清除，失败时带残留路径。
+   */
+  teardown?: SandboxTeardownResult;
 }
 
 /** 沙箱执行规格 */

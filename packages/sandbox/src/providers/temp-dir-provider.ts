@@ -8,10 +8,11 @@
  *   - 实际上临时目录应该在授权工作区内创建，避免越权；
  *   - destroy 时递归删除，确保无残留。
  */
+import { existsSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import type { Sandbox, SandboxSpec } from '../types.js';
+import type { Sandbox, SandboxSpec, SandboxTeardownResult } from '../types.js';
 import type { SandboxProvider } from './sandbox-provider.js';
 
 export class TempDirProvider implements SandboxProvider {
@@ -35,14 +36,23 @@ export class TempDirProvider implements SandboxProvider {
     };
   }
 
-  async destroy(sandbox: Sandbox): Promise<void> {
-    if (sandbox.destroyed) return;
+  /**
+   * 销毁临时目录（审计项 18·Z2）。
+   * 与 worktree 保持一致：清理后回读验证，失败如实返回而不是标记 destroyed 就算完。
+   */
+  async destroy(sandbox: Sandbox): Promise<SandboxTeardownResult> {
+    if (sandbox.destroyed) return { removed: true };
+    let reason: string | undefined;
     try {
       await rm(sandbox.workDir, { recursive: true, force: true });
-    } catch {
-      // 删除失败不抛异常——可能目录已被手动删除
-      // 但标记为 destroyed，避免重复尝试
+    } catch (error) {
+      // 目录可能已被手工删除；只有 rm 之后目录仍在时才真算失败
+      reason = error instanceof Error ? error.message : String(error);
+    }
+    if (existsSync(sandbox.workDir)) {
+      return { removed: false, reason: reason ?? '临时目录仍然存在', leftoverPath: sandbox.workDir };
     }
     sandbox.destroyed = true;
+    return { removed: true };
   }
 }

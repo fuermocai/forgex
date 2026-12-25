@@ -25,6 +25,7 @@ import type {
   SandboxExecResult,
   SandboxExecSpec,
   SandboxSpec,
+  SandboxTeardownResult,
 } from '../types.js';
 import { detectCapabilities, describeCapabilityReport } from './capability-detector.js';
 import { ResourceLimiter } from './resource-limiter.js';
@@ -120,9 +121,9 @@ export class SandboxManager {
     return this.lifecycle.create(effectiveSpec);
   }
 
-  /** 销毁沙箱 */
-  async destroySandbox(sandbox: Sandbox): Promise<void> {
-    await this.lifecycle.destroy(sandbox);
+  /** 销毁沙箱；返回验证过的清理结果（removed=false 时带上残留路径与原因） */
+  async destroySandbox(sandbox: Sandbox): Promise<SandboxTeardownResult> {
+    return this.lifecycle.destroy(sandbox);
   }
 
   /**
@@ -159,9 +160,27 @@ export class SandboxManager {
 
     const sandbox = await this.createSandbox(spec);
     try {
-      return await this.execute(sandbox, execSpec, trustLevel, signal);
-    } finally {
-      await this.destroySandbox(sandbox);
+      const result = await this.execute(sandbox, execSpec, trustLevel, signal);
+      // 清理结果随执行结果一起返回：调用方能看到"跑完了但目录没删掉"这种情况，
+      // 而不是被 finally 里的静默失败吞掉。
+      return { ...result, teardown: await this.cleanupQuietly(sandbox) };
+    } catch (error) {
+      // 执行失败时原错误优先返回，清理失败不覆盖真实原因
+      await this.cleanupQuietly(sandbox);
+      throw error;
+    }
+  }
+
+  /** 清理沙箱并把失败折叠成结构化结果（不抛异常，避免掩盖原始错误） */
+  private async cleanupQuietly(sandbox: Sandbox): Promise<SandboxTeardownResult> {
+    try {
+      return await this.destroySandbox(sandbox);
+    } catch (error) {
+      return {
+        removed: false,
+        reason: error instanceof Error ? error.message : String(error),
+        leftoverPath: sandbox.workDir,
+      };
     }
   }
 
