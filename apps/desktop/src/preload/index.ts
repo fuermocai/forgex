@@ -4,6 +4,7 @@ import { ipcRenderer } from 'electron';
 import { IPC_CHANNELS, type DesktopApi, type DesktopEvent } from '../shared/desktop-api.js';
 
 const api: DesktopApi = {
+  setTitleBarOverlay: (colors) => ipcRenderer.invoke(IPC_CHANNELS.setTitleBarOverlay, colors),
   listSshHosts: () => ipcRenderer.invoke(IPC_CHANNELS.listSshHosts),
   saveSshHost: (input) => ipcRenderer.invoke(IPC_CHANNELS.saveSshHost, input),
   deleteSshHost: (input) => ipcRenderer.invoke(IPC_CHANNELS.deleteSshHost, input),

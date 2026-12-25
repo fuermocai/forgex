@@ -1,0 +1,128 @@
+/* ForgeX Desktop semantic tokens. Components should consume these values instead
+   of introducing their own palette. Light is the default; harbor remains a dark
+   theme alias so saved preferences from older builds continue to render. */
+
+:root,
+:root[data-theme="paper"] {
+  color-scheme: light;
+
+  /* Surfaces */
+  --bg-canvas: #ffffff;
+  --bg-sidebar: #f5f5f7;
+  --bg-chrome: #fafafa;
+  --bg-surface: #ffffff;
+  --bg-subtle: #fafafa;
+  --bg-hover: #f4f4f5;
+  --bg-active: #ebebee;
+  --bg-selected: #eef2ff;
+  --bg-overlay: #ffffff;
+  --bg-scrim: rgba(9, 9, 11, .42);
+  --bg-code: #f7f7f8;
+  --bg-input: #ffffff;
+
+  /* Brand (single indigo accent) */
+  --brand: #6366f1;
+  --brand-hover: #4f46e5;
+  --brand-soft: #eef2ff;
+  --brand-selected-text: #4338ca;
+  --brand-ring: rgba(99, 102, 241, .22);
+  --text-on-brand: #ffffff;
+
+  /* Typography */
+  --text-primary: #18181b;
+  --text-secondary: #71717a;
+  --text-tertiary: #71717a;
+  --text-muted: #8b8b95;
+
+  /* Borders */
+  --border: #e4e4e7;
+  --border-strong: #d4d4d8;
+  --border-focus: #6366f1;
+
+  /* Semantic states (status only, never decorative) */
+  --success: #15803d;
+  --success-soft: #f0fdf4;
+  --warning: #b45309;
+  --warning-soft: #fffbeb;
+  --danger: #dc2626;
+  --danger-text: #b91c1c;
+  --danger-soft: #fef2f2;
+  --danger-border: #fecaca;
+
+  /* Shape */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
+
+  /* Elevation */
+  --shadow-sm: 0 1px 2px rgba(9, 9, 11, .04);
+  --shadow-md: 0 4px 16px rgba(9, 9, 11, .06);
+  --shadow-popover: 0 12px 32px rgba(9, 9, 11, .10), 0 2px 6px rgba(9, 9, 11, .04);
+
+  /* Theme swatch preview values (used by AppearancePicker) */
+  --swatch-light-canvas: #ffffff;
+  --swatch-light-surface: #f5f5f7;
+  --swatch-dark-canvas: #0b0b0e;
+  --swatch-dark-surface: #16161b;
+  --swatch-brand: #6366f1;
+}
+
+:root[data-theme="graphite"],
+:root[data-theme="harbor"] {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --bg-canvas: #0b0b0e;
+  --bg-sidebar: #111115;
+  --bg-chrome: #131318;
+  --bg-surface: #16161b;
+  --bg-subtle: #131318;
+  --bg-hover: #202026;
+  --bg-active: #2a2a32;
+  --bg-selected: rgba(99, 102, 241, .16);
+  --bg-overlay: #1c1c22;
+  --bg-scrim: rgba(0, 0, 0, .62);
+  --bg-code: #121216;
+  --bg-input: #16161b;
+
+  /* Brand (single indigo accent) */
+  --brand: #6366f1;
+  --brand-hover: #4f46e5;
+  --brand-soft: rgba(99, 102, 241, .16);
+  --brand-selected-text: #a5b4fc;
+  --brand-ring: rgba(99, 102, 241, .28);
+  --text-on-brand: #ffffff;
+
+  /* Typography */
+  --text-primary: #fafafa;
+  --text-secondary: #a1a1aa;
+  --text-tertiary: #a1a1aa;
+  --text-muted: #8e8e99;
+
+  /* Borders */
+  --border: #27272e;
+  --border-strong: #3a3a44;
+  --border-focus: #818cf8;
+
+  /* Semantic states */
+  --success: #4ade80;
+  --success-soft: rgba(74, 222, 128, .12);
+  --warning: #fbbf24;
+  --warning-soft: rgba(251, 191, 36, .12);
+  --danger: #f87171;
+  --danger-text: #fca5a5;
+  --danger-soft: rgba(248, 113, 113, .12);
+  --danger-border: rgba(248, 113, 113, .28);
+
+  /* Shape */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
+
+  /* Elevation */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, .28);
+  --shadow-md: 0 4px 16px rgba(0, 0, 0, .34);
+  --shadow-popover: 0 14px 36px rgba(0, 0, 0, .48), 0 2px 6px rgba(0, 0, 0, .24);
+}

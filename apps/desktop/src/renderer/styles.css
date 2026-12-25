@@ -1,157 +1,51 @@
+/* Legacy aliases mapped onto the single semantic token layer in tokens.css. */
 :root {
-  color-scheme: dark;
   font-family: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", sans-serif;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
-  color: var(--text);
-  background: var(--canvas);
-  --canvas: #10151c;
-  --graphite: #171e27;
-  --steel: #202a36;
-  --text: #e7edf5;
-  --muted: #9aa8b8;
-  --quiet: #738194;
-  --arc: #79b8ff;
-  --arc-ink: #0d1c2b;
-  --border: #2a3542;
-  --border-strong: #3a4858;
-  --surface-code: #131a22;
-  --surface-code-inline: #151d26;
-  --surface-control: #1b242e;
-  --surface-raised: #18212b;
-  --surface-table-head: #1c2631;
-  --surface-brand: #1d2b39;
-  --surface-hover: #283541;
-  --surface-hover-strong: #354251;
-  --surface-selected: #253342;
-  --surface-selected-action: #202d3a;
-  --surface-control-border: #354454;
-  --surface-border-accent: #42576a;
-  --surface-border-hover: #667b91;
-  --brand-border: #5a7088;
-  --scrollbar-thumb: #3a4654;
-  --scrollbar-hover: #536273;
-  --icon: #a5b6c7;
-  --icon-muted: #8499ad;
-  --icon-control: #526d87;
-  --text-body: #dce4ed;
-  --text-secondary: #b7c5d4;
-  --text-code: #d9e2ec;
-  --text-accent-soft: #b9d8f6;
-  --placeholder: #8391a1;
-  --accent-hover: #9acbff;
-  --blockquote: #647f99;
-  --danger-text: #ffe5e5;
-  --danger-border: #76474b;
-  --danger-bg: #482d33;
-  --danger-bg-hover: #5a353b;
-  --scrim: #080c11d9;
-  --chrome: #171e27;
-  --chrome-text: #e7edf5;
-  --chrome-muted: #9aa8b8;
-  --chrome-border: #2a3542;
-  --chrome-control: #202a36;
-  --chrome-control-hover: #283541;
-  --chrome-control-border-hover: #526273;
-  --success: #73c99b;
-  --warning: #e7b66d;
-  --danger: #f08f91;
+  color: var(--text-primary);
+  background: var(--bg-canvas);
+  --canvas: var(--bg-canvas);
+  --text: var(--text-primary);
+  --graphite: var(--bg-overlay);
+  --steel: var(--bg-subtle);
+  --arc: var(--brand);
+  --arc-ink: var(--text-on-brand);
+  --surface-code: var(--bg-code);
+  --surface-code-inline: var(--bg-code);
+  --surface-control: var(--bg-input);
+  --surface-raised: var(--bg-overlay);
+  --surface-table-head: var(--bg-subtle);
+  --surface-brand: var(--bg-selected);
+  --surface-hover: var(--bg-hover);
+  --surface-hover-strong: var(--bg-active);
+  --surface-selected: var(--bg-selected);
+  --surface-selected-action: var(--bg-selected);
+  --surface-control-border: var(--border-strong);
+  --surface-border-accent: var(--border-strong);
+  --surface-border-hover: var(--border-focus);
+  --brand-border: var(--border-strong);
+  --scrollbar-thumb: var(--border-strong);
+  --scrollbar-hover: var(--text-tertiary);
+  --icon: var(--text-secondary);
+  --icon-muted: var(--text-tertiary);
+  --icon-control: var(--text-secondary);
+  --text-body: var(--text-primary);
+  --text-code: var(--text-primary);
+  --text-accent-soft: var(--brand-selected-text);
+  --placeholder: var(--text-tertiary);
+  --accent-hover: var(--brand-hover);
+  --blockquote: var(--text-secondary);
+  --danger-bg: var(--danger-soft);
+  --danger-bg-hover: var(--danger-soft);
+  --chrome: var(--bg-surface);
+  --chrome-text: var(--text-primary);
+  --chrome-muted: var(--text-secondary);
+  --chrome-border: var(--border);
+  --chrome-control: var(--bg-input);
+  --chrome-control-hover: var(--bg-hover);
+  --chrome-control-border-hover: var(--border-strong);
   --code-font: "Cascadia Code", Consolas, monospace;
-}
-
-:root[data-theme="paper"] {
-  color-scheme: light;
-  --canvas: #f4f7fb;
-  --graphite: #e9eff6;
-  --steel: #dce6f0;
-  --text: #182433;
-  --muted: #45576b;
-  --quiet: #607289;
-  --arc: #2269b5;
-  --arc-ink: #ffffff;
-  --border: #d3dde7;
-  --border-strong: #b7c5d2;
-  --surface-code: #f0f4f8;
-  --surface-code-inline: #e8eef5;
-  --surface-control: #ffffff;
-  --surface-raised: #ffffff;
-  --surface-table-head: #e8eef5;
-  --surface-brand: #dfe8f1;
-  --surface-hover: #e4ebf3;
-  --surface-hover-strong: #d6e0ea;
-  --surface-selected: #dce8f5;
-  --surface-selected-action: #d1e1f2;
-  --surface-control-border: #c4d0dc;
-  --surface-border-accent: #a5bfd8;
-  --surface-border-hover: #8ba6c1;
-  --brand-border: #6d88a4;
-  --scrollbar-thumb: #b8c6d4;
-  --scrollbar-hover: #91a3b6;
-  --icon: #53687d;
-  --icon-muted: #61768c;
-  --icon-control: #375d83;
-  --text-body: #25364a;
-  --text-secondary: #40556c;
-  --text-code: #26384d;
-  --text-accent-soft: #1e5b98;
-  --placeholder: #667b91;
-  --accent-hover: #185b9f;
-  --blockquote: #58748f;
-  --success: #24734c;
-  --warning: #855500;
-  --danger: #b42318;
-  --danger-text: #ffffff;
-  --danger-border: #cb8d8a;
-  --danger-bg: #f7e2e0;
-  --danger-bg-hover: #f0d0cd;
-  --scrim: #17223080;
-}
-
-:root[data-theme="harbor"] {
-  --canvas: #0e191f;
-  --graphite: #14252c;
-  --steel: #1d343b;
-  --text: #e3f0ee;
-  --muted: #a6bfbc;
-  --quiet: #7f9e9c;
-  --arc: #71d4b4;
-  --arc-ink: #0d2520;
-  --border: #2a444a;
-  --border-strong: #3e5d61;
-  --surface-code: #102027;
-  --surface-code-inline: #14252b;
-  --surface-control: #1a2b32;
-  --surface-raised: #192c33;
-  --surface-table-head: #1b3036;
-  --surface-brand: #1b3036;
-  --surface-hover: #20383e;
-  --surface-hover-strong: #29444a;
-  --surface-selected: #1d3b3e;
-  --surface-selected-action: #204340;
-  --surface-control-border: #38545a;
-  --surface-border-accent: #426268;
-  --surface-border-hover: #56777b;
-  --brand-border: #46666c;
-  --scrollbar-thumb: #385158;
-  --scrollbar-hover: #4d6d71;
-  --icon: #a6bfbc;
-  --icon-muted: #82a29f;
-  --icon-control: #6e9994;
-  --text-body: #d4e5e2;
-  --text-secondary: #b2cac6;
-  --text-code: #d2e2df;
-  --text-accent-soft: #a1ead1;
-  --placeholder: #8aa9a5;
-  --accent-hover: #98e5cb;
-  --blockquote: #79a8a4;
-  --success: #73c99b;
-  --warning: #e7b66d;
-  --danger: #f08f91;
-  --danger-text: #ffe5e5;
-  --danger-border: #76474b;
-  --danger-bg: #482d33;
-  --danger-bg-hover: #5a353b;
-  --scrim: #071116d9;
 }
 
 * { box-sizing: border-box; }
@@ -186,9 +80,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   -webkit-app-region: drag;
 }
 .topbar-actions, .topbar button { -webkit-app-region: no-drag; }
-@supports (padding: max(0px)) {
-  .topbar { padding-right: max(24px, calc(100vw - env(titlebar-area-x, calc(100vw - 140px)) - env(titlebar-area-width, 0px) + 24px)); }
-}
 .brand-lockup { display: flex; flex: 0 0 190px; align-items: center; gap: 10px; }
 .brand-lockup strong { color: var(--chrome-text); font-size: 14px; font-weight: 680; letter-spacing: .01em; }
 .brand-mark {
@@ -220,7 +111,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   border: 1px solid var(--border-strong);
   border-radius: 9px;
   background: var(--graphite);
-  box-shadow: 0 14px 36px #0005;
+  box-shadow: var(--shadow-popover);
 }
 .appearance-panel-heading { padding: 5px 7px 9px; color: var(--text); font-size: 11px; font-weight: 650; }
 .appearance-option {
@@ -773,7 +664,7 @@ button:disabled:hover { background-color: inherit; }
 .task-diff > pre { min-height: 60px; overflow: auto; margin: 10px 0; padding: 10px; border-radius: 5px; color: var(--text-code); background: var(--surface-code); font: 9px/1.5 var(--code-font); white-space: pre; }
 .task-force-clean { align-self: flex-start; padding: 7px 10px; border: 1px solid var(--danger-border); border-radius: 5px; color: var(--danger); background: var(--danger-bg); font-size: 10px; cursor: pointer; }
 .task-plan-backdrop { z-index: 40; }
-.task-plan-dialog { display: flex; width: min(760px, 100%); max-height: min(88vh, 780px); flex-direction: column; padding: 23px; border: 1px solid var(--border-strong); border-radius: 10px; color: var(--text); background: var(--graphite); box-shadow: 0 18px 55px #0006; }
+.task-plan-dialog { display: flex; width: min(760px, 100%); max-height: min(88vh, 780px); flex-direction: column; padding: 23px; border: 1px solid var(--border-strong); border-radius: 10px; color: var(--text); background: var(--graphite); box-shadow: var(--shadow-popover); }
 .task-plan-dialog h2 { margin: 5px 0 8px; font-size: 19px; }
 .task-plan-goal { max-height: 90px; overflow: auto; margin: 0; color: var(--text-secondary); font-size: 11px; line-height: 1.55; white-space: pre-wrap; }
 .task-plan-steps { display: grid; gap: 9px; overflow: auto; margin: 13px 0; padding-left: 23px; }

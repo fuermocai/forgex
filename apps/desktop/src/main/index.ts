@@ -21,9 +21,9 @@ async function createWindow(): Promise<void> {
     ...(process.platform === 'win32' ? {
       titleBarStyle: 'hidden' as const,
       titleBarOverlay: {
-        color: '#fbfcfe',
-        symbolColor: '#69768c',
-        height: 40,
+        color: '#ffffff',
+        symbolColor: '#71717a',
+        height: 54,
       },
     } : {}),
     webPreferences: {
@@ -49,6 +49,13 @@ async function createWindow(): Promise<void> {
 
   const rendererFile = join(import.meta.dirname, '../renderer/index.html');
   const allowedOrigin = isDevelopment ? process.env.ELECTRON_RENDERER_URL : undefined;
+  if (process.platform === 'win32') {
+    window.webContents.on('dom-ready', () => {
+      if (!window.isDestroyed()) {
+        void window.webContents.executeJavaScript("document.documentElement.dataset.winTitlebar = 'overlay'");
+      }
+    });
+  }
   window.webContents.setWindowOpenHandler(() => {
     return { action: 'deny' };
   });

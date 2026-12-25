@@ -12,9 +12,8 @@ interface ThemeOption {
 }
 
 const themeOptions: ThemeOption[] = [
-  { id: 'graphite', name: '石墨蓝', description: '克制的深色工作区', canvas: '#10151c', surface: '#202a36', accent: '#79b8ff' },
-  { id: 'paper', name: '浅色纸面', description: '清爽明亮，适合日间', canvas: '#f4f7fb', surface: '#e4ebf3', accent: '#2269b5' },
-  { id: 'harbor', name: '海港青', description: '蓝绿底色与薄荷强调色', canvas: '#0e191f', surface: '#1d343b', accent: '#71d4b4' },
+  { id: 'paper', name: '浅色', description: '白色工作区与中性灰侧栏', canvas: 'var(--swatch-light-canvas)', surface: 'var(--swatch-light-surface)', accent: 'var(--swatch-brand)' },
+  { id: 'graphite', name: '深色', description: '低干扰的中性深色工作区', canvas: 'var(--swatch-dark-canvas)', surface: 'var(--swatch-dark-surface)', accent: 'var(--swatch-brand)' },
 ];
 
 export function AppearancePicker(props: { themeId: ThemeId; onSelect(themeId: ThemeId): void }) {

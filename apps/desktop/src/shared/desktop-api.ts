@@ -15,6 +15,7 @@ export interface DesktopSendMessageInput {
 export const IPC_CHANNELS = {
   appState: 'forgex:app-state',
   setPermissionMode: 'forgex:set-permission-mode',
+  setTitleBarOverlay: 'forgex:set-title-bar-overlay',
   recentProjects: 'forgex:recent-projects',
   selectProject: 'forgex:select-project',
   openRemoteProject: 'forgex:open-remote-project',
@@ -335,6 +336,7 @@ export interface SshDiagnosticResult {
 }
 
 export interface DesktopApi {
+  setTitleBarOverlay(colors: { color: string; symbolColor: string }): Promise<void>;
   listSshHosts(): Promise<SshHostProfile[]>;
   saveSshHost(input: SshHostProfileInput & { id?: string }): Promise<SshHostProfile>;
   deleteSshHost(id: string): Promise<void>;

@@ -45,6 +45,17 @@ export function registerShellIpcHandlers(owner: BrowserWindow, runtime: DesktopR
     return runtime.setPermissionMode(mode);
   };
 
+  const setTitleBarOverlay = (event: IpcMainInvokeEvent, input: unknown) => {
+    assertTrustedSender(event, owner);
+    if (process.platform !== 'win32' || !isRecord(input)) return;
+    const { color, symbolColor } = input;
+    if (typeof color !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(color)
+      || typeof symbolColor !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(symbolColor)) {
+      throw new Error('标题栏配色无效');
+    }
+    owner.setTitleBarOverlay({ color, symbolColor, height: 54 });
+  };
+
   const selectProject = async (event: IpcMainInvokeEvent): Promise<ProjectSelection | null> => {
     assertTrustedSender(event, owner);
     const result = await dialog.showOpenDialog(owner, {
@@ -320,6 +331,7 @@ export function registerShellIpcHandlers(owner: BrowserWindow, runtime: DesktopR
 
   ipcMain.handle(IPC_CHANNELS.appState, appState);
   ipcMain.handle(IPC_CHANNELS.setPermissionMode, setPermissionMode);
+  ipcMain.handle(IPC_CHANNELS.setTitleBarOverlay, setTitleBarOverlay);
   ipcMain.handle(IPC_CHANNELS.recentProjects, recentProjects);
   ipcMain.handle(IPC_CHANNELS.selectProject, selectProject);
   ipcMain.handle(IPC_CHANNELS.openRemoteProject, openRemoteProject);
@@ -352,7 +364,7 @@ export function registerShellIpcHandlers(owner: BrowserWindow, runtime: DesktopR
 
   return () => {
     for (const channel of sshHandlers.keys()) ipcMain.removeHandler(channel);
-    for (const channel of [IPC_CHANNELS.appState, IPC_CHANNELS.setPermissionMode, IPC_CHANNELS.recentProjects, IPC_CHANNELS.selectProject, IPC_CHANNELS.openRemoteProject, IPC_CHANNELS.connectModel,
+    for (const channel of [IPC_CHANNELS.appState, IPC_CHANNELS.setPermissionMode, IPC_CHANNELS.setTitleBarOverlay, IPC_CHANNELS.recentProjects, IPC_CHANNELS.selectProject, IPC_CHANNELS.openRemoteProject, IPC_CHANNELS.connectModel,
       IPC_CHANNELS.startSession, IPC_CHANNELS.startChatSession, IPC_CHANNELS.sendMessage, IPC_CHANNELS.cancelTurn, IPC_CHANNELS.startTask,
       IPC_CHANNELS.cancelTask, IPC_CHANNELS.resolveTaskPlan, IPC_CHANNELS.listTasks, IPC_CHANNELS.taskDetail,
       IPC_CHANNELS.resumeTask, IPC_CHANNELS.reconcileTask, IPC_CHANNELS.taskDiff, IPC_CHANNELS.cleanTask,

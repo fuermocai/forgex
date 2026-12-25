@@ -104,7 +104,7 @@ export function ChatView(props: {
   return (
     <div className="chat-view">
       <div className="chat-scroll" ref={scrollRef} onScroll={onScroll}>
-        {props.messages.length === 0 && !props.busy && <div className="chat-empty"><div className="home-orbit"><Icon name="spark" /></div><h2>想聊点什么？</h2><p>这里用于讨论和提问，不会读取或修改项目。</p></div>}
+        {props.messages.length === 0 && !props.busy && <div className="chat-empty"><div className="home-orbit"><Icon name="spark" /></div><h2>有什么想做的？</h2><p>可以继续提问。选择本机项目后，也能从这里发起任务并先确认计划。</p></div>}
         {props.messages.map((message) => {
           if (message.role === 'file-change') return <FileChanges key={message.id} changes={message.changes} />;
           const messageImages = message.role === 'user' ? message.images : undefined;
@@ -183,8 +183,8 @@ export function ChatView(props: {
                 submit();
               }
             }}
-            placeholder="输入消息…"
-            aria-label="输入消息"
+            placeholder="输入问题或描述要完成的事…"
+            aria-label="消息或任务内容"
             rows={2}
           />
           <div className="composer-footer">

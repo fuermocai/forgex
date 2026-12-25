@@ -19,13 +19,13 @@ pnpm desktop:package:win
 
 The NSIS x64 installer is written to `apps/desktop/release/`. The packaged app includes its own Electron/Node runtime; users do not need Node.js installed.
 
-## Task execution
+## Conversations and task execution
 
-The **Tasks** view uses one chat-style input: each message is the task goal and starts a run. The conversation shows the goal, plan, progress, and result; execution metrics, recovery, reconciliation, and worktree actions stay under **执行详情**. ForgeX waits for plan approval before execution and keeps per-step verification, the production quality gate, and the configured task budget. Advanced run options use the project configuration and CLI; the desktop input does not ask users to configure them.
+The desktop uses one conversation workspace and one request input. Without a local project, messages go to a chat session. With a local project, a request starts a task plan; ForgeX shows the plan for approval before execution, then keeps per-step verification, the production quality gate, and the configured task budget. Task progress, results, recovery, reconciliation, and worktree actions stay under **执行详情**. Advanced run options use the project configuration and CLI; the desktop input does not ask users to configure them.
 
 Task records and snapshots use the configured ForgeX event store. The task history exposes diagnosis, safe resume, manual reconciliation, worktree diff review, and explicit worktree cleanup. Steps with unknown external side effects stay blocked until a user confirms whether they completed, may be retried, or should remain blocked. Budget reset is available for older runs without a saved budget snapshot and requires an explicit choice.
 
-The **Chat** view is conversation only and can start without selecting a project. It sends an empty tool allowlist to the Agent, so it cannot read project files, run commands, use SSH, or make changes. Use **Tasks** to work in a local project with a plan, approval, verification, and recovery.
+Without a local project, or with a remote SSH project selected, messages stay in chat and use an empty tool allowlist. They cannot read project files, run commands, use SSH, or make changes. Local project requests use the task plan, approval, verification, and recovery flow.
 
 ## Live file changes
 
@@ -35,7 +35,7 @@ Previews show up to 40 lines per file. Long lines are shortened and common crede
 
 ## Configuration and data
 
-- New installs use the light paper appearance by default. Existing saved appearance preferences are kept.
+- New installs use the light appearance by default. The appearance picker offers light and dark themes; saved dark preferences are kept.
 - Model settings use the existing ForgeX `~/.forgex/config.json` and `~/.forgex/credentials.json` storage.
 - Recent project paths are kept in Electron's per-user `userData/recent-projects.json` file.
 - Project sessions, memory, audit events, and tool permissions continue to use the existing workspace/config paths. Standalone Chat sessions use `userData/chat-workspace/` and still read model settings from `~/.forgex/config.json`.
