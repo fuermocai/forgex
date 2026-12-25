@@ -6,11 +6,11 @@ import { createProvider } from '@forgex/models';
 import type { ModelConfig, ModelProvider } from '@forgex/models';
 import { ApprovalManager, AuditLogger, WorkspaceGuard, createDefaultPolicySettings } from '@forgex/security';
 import type { ToolContext, ToolDefinition as CoreToolDefinition } from '@forgex/shared';
-import { createLogger, ForgeError, isImageMimeType, redactText } from '@forgex/shared';
+import { createLogger, isImageMimeType, redactText } from '@forgex/shared';
 import type { Logger, PolicySettings } from '@forgex/shared';
 import { ToolRegistry } from '@forgex/tools';
 import type { RegisteredTool } from '@forgex/tools';
-import { ForgeXError } from './errors.js';
+import { ForgeXError, toForgeXError } from './errors.js';
 import type {
   ForgeXAgent,
   ForgeXAgentEvent,
@@ -40,7 +40,7 @@ export function createForgeXRuntime(options: ForgeXRuntimeOptions): ForgeXRuntim
   try {
     return createRuntime(options);
   } catch (error) {
-    throw asForgeXError(error);
+    throw toForgeXError(error);
   }
 }
 
@@ -127,7 +127,7 @@ function createRuntime(options: ForgeXRuntimeOptions): ForgeXRuntime {
   } catch (error) {
     evidenceStore?.close();
     store?.close();
-    throw asForgeXError(error);
+    throw toForgeXError(error);
   }
 }
 
@@ -202,7 +202,7 @@ function createRuntimeFacade(construction: RuntimeConstruction): ForgeXRuntime {
         ...(options.taskBudget !== undefined ? { budgetLedger: options.taskBudget } : {}),
         ...(images.length > 0 ? { images: images.map((image) => ({ ...image })) } : {}),
       })).then(toPublicRunResult).catch((error: unknown) => {
-        throw asForgeXError(error);
+        throw toForgeXError(error);
       }).finally(() => {
         activeRuns.delete(runPromise);
       });
@@ -550,19 +550,10 @@ function makeLogger(options: ForgeXRuntimeOptions): Logger {
     : { level: 'error' });
 }
 
-function asForgeXError(error: unknown): ForgeXError {
-  if (error instanceof ForgeXError) return error;
-  if (error instanceof ForgeError) {
-    return new ForgeXError(error.code, redactText(error.message), { cause: error, retryable: error.retryable });
-  }
-  const message = error instanceof Error ? error.message : String(error);
-  return new ForgeXError('SDK_ERROR', redactText(message), { cause: error });
-}
-
 function sdkOperation<Value>(operation: () => Value): Value {
   try {
     return operation();
   } catch (error) {
-    throw asForgeXError(error);
+    throw toForgeXError(error);
   }
 }

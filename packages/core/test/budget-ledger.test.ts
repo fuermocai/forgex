@@ -77,6 +77,49 @@ describe('BudgetLedger', () => {
     expect(child.remainingTokens()).toBe(25);
   });
 
+  it('two-phase reservation blocks concurrent admissions from double-booking the same headroom',()=>{
+    const parent=new BudgetLedger(limits);
+    const first=parent.reserveTokens(60);
+    expect(first).not.toBeNull();
+    // 在途预留必须对第二个请求不可见，否则两边都会读到 100 并同时通过
+    expect(parent.remainingTokens()).toBe(40);
+    expect(parent.canAfford(60)).toBe(false);
+    expect(parent.reserveTokens(60)).toBeNull();
+    const second=parent.reserveTokens(40);
+    expect(second).not.toBeNull();
+    expect(parent.remainingTokens()).toBe(0);
+    expect(parent.settleTokens(first!,30)).toBe(true);
+    expect(parent.snapshot().tokensUsed).toBe(30);
+    // 第二个请求仍持有 40 的预留，所以此时只剩 30 可见
+    expect(parent.remainingTokens()).toBe(30);
+    expect(parent.settleTokens(second!,40)).toBe(true);
+    expect(parent.snapshot().tokensUsed).toBe(70);
+    expect(parent.remainingTokens()).toBe(30);
+  });
+
+  it('releases reserved headroom on failure paths and never double-releases',()=>{
+    const parent=new BudgetLedger(limits);
+    const reservation=parent.reserveTokens(50);
+    expect(parent.remainingTokens()).toBe(50);
+    parent.releaseTokens(reservation!);
+    expect(parent.remainingTokens()).toBe(100);
+    parent.releaseTokens(reservation!);
+    expect(parent.remainingTokens()).toBe(100);
+    expect(parent.snapshot().tokensUsed).toBe(0);
+  });
+
+  it('shares in-flight reservations across child ledgers',()=>{
+    const parent=new BudgetLedger(limits);
+    const child=parent.createChild({maxTokens:50});
+    const reservation=child.reserveTokens(20);
+    expect(parent.remainingTokens()).toBe(80);
+    // 预留占用的是任务级共享额度，子账本的局部上限（50）不受影响
+    expect(child.remainingTokens()).toBe(50);
+    child.releaseTokens(reservation!);
+    expect(parent.remainingTokens()).toBe(100);
+    expect(child.remainingTokens()).toBe(50);
+  });
+
   it('reserves only admission headroom without dropping actual token usage',()=>{
     const parent=new BudgetLedger(limits);
     const first=parent.reserveAdmissionTokens(30);

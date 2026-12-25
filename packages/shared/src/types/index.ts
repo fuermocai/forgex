@@ -173,13 +173,25 @@ export interface TaskBudgetLimits {
   maxTotalWorkers: number;
 }
 
+/** 两阶段 Token 预留句柄（16·G4）：预留期内额度对其他请求不可见，必须结算或释放。 */
+export interface BudgetTokenReservation {
+  readonly id: string;
+  readonly tokens: number;
+}
+
 export interface TaskBudgetController {
   readonly exceededReason?: string;
   createChild(limits?: Partial<TaskBudgetLimits>): TaskBudgetController;
-  /** Estimated admission headroom; does not reserve concurrent requests. */
+  /** 剩余可用 token（已扣掉在途预留）。 */
   remainingTokens?(): number;
   /** 单一准入判断：剩余 token 是否够 minTokens（16·G5） */
   canAfford?(minTokens: number): boolean;
+  /** 临时预留额度；额度不足返回 null，绝不返回部分预留。 */
+  reserveTokens?(tokens: number): BudgetTokenReservation | null;
+  /** 结算：先释放预留、再按真实用量记账，返回是否仍在预算内。 */
+  settleTokens?(reservation: BudgetTokenReservation, actualTokens: number): boolean;
+  /** 释放预留（失败/取消路径），幂等。 */
+  releaseTokens?(reservation: BudgetTokenReservation): void;
   recordTokens(count: number): boolean;
   recordToolCalls(count: number): boolean;
   recordIteration(count?: number): boolean;

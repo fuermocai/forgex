@@ -35,7 +35,7 @@ import type { ContextManager } from '../context/context-manager.js';
 import type { EventBus } from '../events/event-bus.js';
 import type { RunMetricsCollector } from '../runtime/metrics.js';
 import type { ToolDispatcher } from '../runtime/tool-dispatcher.js';
-import type { TaskBudgetController } from '@forgex/shared';
+import type { BudgetTokenReservation, TaskBudgetController } from '@forgex/shared';
 import { Advisor, type AdvisorStage, type AdvisorReview } from './advisor.js';
 import { ProgressDetector, extractReadPaths } from './progress-detector.js';
 import { projectCodingMessages, projectSourceHistory, measureRequest, calibratePromptFactor } from '../context/request-projection.js';
@@ -407,9 +407,16 @@ export class AgentLoop {
       const remaining = options.budgetLedger?.remainingTokens?.();
       const allowedOutput = remaining === undefined ? undefined : Math.min(this.provider.config.maxOutputTokens, Math.floor(remaining - estimatedPrompt));
       // 准入判断统一走 canAfford（16·G5）：没实现该方法的旧账本仍按 allowedOutput 兜底
-      const insufficient = options.budgetLedger?.canAfford
+      let insufficient = options.budgetLedger?.canAfford
         ? !options.budgetLedger.canAfford(estimatedPrompt + 256)
         : allowedOutput !== undefined && allowedOutput < 256;
+      // 两阶段预留（16·G4）：支持 reserveTokens 的账本先占额度，避免并发请求同时通过同一份剩余额度。
+      // 预留覆盖"估算 prompt + 最小输出"，真实用量在结算时按 provider 报告记账。
+      let reservation: BudgetTokenReservation | null = null;
+      if (!insufficient && options.budgetLedger?.reserveTokens) {
+        reservation = options.budgetLedger.reserveTokens(estimatedPrompt + 256);
+        if (!reservation) insufficient = true;
+      }
       if (insufficient) {
         const error = new ForgeError('BUDGET_EXCEEDED', 'token budget insufficient before model request (estimated prompt + minimum output)');
         return { text: lastText, reason: 'error', stopCause:'token_admission', iterations, toolCalls: totalToolCalls, toolResults: allToolResults, error: toToolErrorInfo(error) };
@@ -448,6 +455,8 @@ export class AgentLoop {
           },
         );
       } catch (err) {
+        // 请求失败/取消：预留额度必须释放，否则这份额度会被永久占住
+        if (reservation) options.budgetLedger?.releaseTokens?.(reservation);
         const error = toToolErrorInfo(err);
         const aborted = signal.aborted || isAbortError(err);
         this.events.emit({
@@ -479,7 +488,9 @@ export class AgentLoop {
       this.onModelUsage?.(response.usage.totalTokens);
       this.recordModelResponse(response, responseMs, requestContext);
       if (compact || sourceProjection) promptFactor = calibratePromptFactor(promptFactor, requestContext.estimatedInput, response.usage.promptTokens);
-      if (options.budgetLedger && !options.budgetLedger.recordTokens(response.usage.totalTokens)) {
+      if (options.budgetLedger && !(reservation
+        ? (options.budgetLedger.settleTokens?.(reservation, response.usage.totalTokens) ?? options.budgetLedger.recordTokens(response.usage.totalTokens))
+        : options.budgetLedger.recordTokens(response.usage.totalTokens))) {
         const error = new ForgeError('BUDGET_EXCEEDED', options.budgetLedger.exceededReason ?? '任务 Token 预算耗尽');
         return { text: lastText, reason: 'error', iterations, toolCalls: totalToolCalls, toolResults: allToolResults, error: toToolErrorInfo(error) };
       }

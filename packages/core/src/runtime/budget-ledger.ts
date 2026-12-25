@@ -1,4 +1,4 @@
-import { monotonicNow, type TaskBudgetController, type TaskBudgetLimits } from '@forgex/shared';
+import { monotonicNow, type BudgetTokenReservation, type TaskBudgetController, type TaskBudgetLimits } from '@forgex/shared';
 
 export interface BudgetLimits extends TaskBudgetLimits {}
 
@@ -25,6 +25,10 @@ interface SharedState {
   readonly onChange?: (snapshot: TaskBudgetSnapshot) => void;
   readonly workerWaiters: WorkerWaiter[];
   exceededReason?: string;
+  /** 在途预留额度（16·G4）：准入视图必须扣掉它，否则并发请求会同时通过 */
+  reservedTokens: number;
+  reservationSeq: number;
+  readonly heldReservations: Map<string, number>;
 }
 
 const EMPTY_USAGE = (): TaskBudgetSnapshot => ({
@@ -52,6 +56,9 @@ export class BudgetLedger implements TaskBudgetController {
       usage: EMPTY_USAGE(),
       activeWorkers: 0,
       workerWaiters: [],
+      reservedTokens: 0,
+      reservationSeq: 0,
+      heldReservations: new Map<string, number>(),
       ...(onChange ? { onChange } : {}),
     };
     this.limits = limits;
@@ -69,6 +76,9 @@ export class BudgetLedger implements TaskBudgetController {
       usage: { ...usage },
       activeWorkers: 0,
       workerWaiters: [],
+      reservedTokens: 0,
+      reservationSeq: 0,
+      heldReservations: new Map<string, number>(),
       ...(onChange ? { onChange } : {}),
     };
     const ledger = new BudgetLedger(limits, shared, onChange);
@@ -141,7 +151,39 @@ export class BudgetLedger implements TaskBudgetController {
 
   remainingTokens(): number {
     if (this.exceededReason) return 0;
-    return Math.max(0, Math.min(this.limits.maxTokens - this.localUsage.tokensUsed, this.shared.limits.maxTokens - this.shared.usage.tokensUsed));
+    const localLeft = this.limits.maxTokens - this.localUsage.tokensUsed;
+    const sharedLeft = this.shared.limits.maxTokens - this.shared.usage.tokensUsed - this.shared.reservedTokens;
+    return Math.max(0, Math.min(localLeft, sharedLeft));
+  }
+
+  /**
+   * 两阶段准入（16·G4）：先把额度从"可用"挪到"在途预留"，请求结束再结算或释放。
+   * 只做视图扣减时，两个并发请求会读到同一份剩余额度并同时通过，事后一起超支。
+   * 这里是同步原子操作：额度不足返回 null，从不返回部分预留。
+   */
+  reserveTokens(tokens: number): BudgetTokenReservation | null {
+    const amount = Math.max(0, Math.floor(tokens));
+    if (!Number.isFinite(amount)) return null;
+    if (this.exceededReason) return null;
+    if (amount > this.remainingTokens()) return null;
+    this.shared.reservedTokens += amount;
+    const reservation: BudgetTokenReservation = Object.freeze({ id: `tok-${++this.shared.reservationSeq}`, tokens: amount });
+    this.shared.heldReservations.set(reservation.id, amount);
+    return reservation;
+  }
+
+  /** 结算：先释放预留，再按真实 provider 用量记账（真实用量允许超过预留）。 */
+  settleTokens(reservation: BudgetTokenReservation, actualTokens: number): boolean {
+    this.releaseTokens(reservation);
+    return this.recordTokens(actualTokens);
+  }
+
+  /** 释放预留，幂等；未知句柄直接忽略，避免重复结算把额度算成负数。 */
+  releaseTokens(reservation: BudgetTokenReservation): void {
+    const held = this.shared.heldReservations.get(reservation.id);
+    if (held === undefined) return;
+    this.shared.heldReservations.delete(reservation.id);
+    this.shared.reservedTokens = Math.max(0, this.shared.reservedTokens - held);
   }
 
   /**

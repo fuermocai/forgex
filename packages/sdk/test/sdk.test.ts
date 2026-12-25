@@ -5,7 +5,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import type { ChatRequest, ChatResponse, ModelProvider } from '@forgex/models';
 import type { ToolCall } from '@forgex/shared';
+import { ForgeError } from '@forgex/shared';
 import { createForgeXRuntime, defineForgeXTool, ForgeXError } from '../src/index.js';
+import { toForgeXError } from '../src/errors.js';
 import type { ForgeXRuntimeOptions } from '../src/index.js';
 
 const usage = { promptTokens: 1, completionTokens: 1, totalTokens: 2 };
@@ -262,5 +264,25 @@ describe('ForgeX SDK runtime', () => {
     await expectForgeXError(() => runtime.agent.run('   '), 'INVALID_INPUT');
     await expectForgeXError(() => runtime.agent.enqueueInput('x', 'invalid' as never), 'INVALID_INPUT');
     await runtime.close();
+  });
+
+  it('ForgeXError 保留 code、details、retryable 与 cause，不把内部错误退化成裸文本', () => {
+    // 04·S3：宿主必须能靠 code 区分"权限拒绝"与"工具失败"，并读到结构化 details
+    const inner = new ForgeError('POLICY_DENIED', 'blocked by policy', {
+      retryable: false,
+      details: { tool: 'run_command', reason: 'deny list', token: 'sk-live-abcdef123456' },
+    });
+    const wrapped = toForgeXError(inner);
+    expect(wrapped).toBeInstanceOf(ForgeXError);
+    expect(wrapped.code).toBe('POLICY_DENIED');
+    expect(wrapped.retryable).toBe(false);
+    expect(wrapped.cause).toBe(inner);
+    expect(wrapped.details).toMatchObject({ tool: 'run_command', reason: 'deny list' });
+    // details 同样过脱敏，不能因为结构化就泄露凭据
+    expect(String(wrapped.details?.token)).not.toContain('sk-live-abcdef123456');
+
+    const plain = toForgeXError(new Error('boom'));
+    expect(plain.code).toBe('SDK_ERROR');
+    expect(plain.cause).toBeInstanceOf(Error);
   });
 });
