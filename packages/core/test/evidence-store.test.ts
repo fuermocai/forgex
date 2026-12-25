@@ -170,3 +170,100 @@ describe('EvidenceStore', () => {
     expect(store.count('nope')).toBe(0);
   });
 });
+
+describe('保留策略与引用计数（14·X4）', () => {
+  const put = (instance: EvidenceStore, content: string, sessionId?: string) =>
+    instance.put({ kind: 'tool_output', content, ...(sessionId ? { sessionId } : {}) });
+
+  it('超过条数上限时从最旧开始淘汰，保留最新记录', () => {
+    const capped = new EvidenceStore(':memory:', { maxRecords: 2 });
+    const first = put(capped, 'first');
+    const second = put(capped, 'second');
+    const third = put(capped, 'third');
+    const result = capped.prune();
+
+    expect(result.deleted).toBe(1);
+    expect(capped.get(first.id)).toBeNull();
+    expect(capped.get(second.id)).not.toBeNull();
+    expect(capped.get(third.id)).not.toBeNull();
+    expect(capped.stats().records).toBe(2);
+    capped.close();
+  });
+
+  it('超过字节上限时自动淘汰，freedBytes 与实际删除一致', () => {
+    const capped = new EvidenceStore(':memory:', { maxBytes: 20 });
+    const first = put(capped, 'a'.repeat(10));
+    const second = put(capped, 'b'.repeat(10));
+    const third = put(capped, 'c'.repeat(10));
+    // put 时已超过字节上限，自动淘汰最旧的一条
+    expect(capped.get(first.id)).toBeNull();
+    expect(capped.get(second.id)).not.toBeNull();
+    expect(capped.get(third.id)).not.toBeNull();
+    expect(capped.stats().bytes).toBe(20);
+
+    const result = capped.prune();
+    expect(result.deleted).toBe(0);
+    expect(result.remainingBytes).toBe(20);
+    capped.close();
+  });
+
+  it('仍在被引用的证据不会被 prune 清除，delete 默认拒绝', () => {
+    const capped = new EvidenceStore(':memory:', { maxRecords: 1 });
+    const first = put(capped, 'a'.repeat(10));
+    expect(capped.retain(first.id)).toBe(true);
+    expect(capped.retainCount(first.id)).toBe(1);
+    put(capped, 'b'.repeat(10));
+
+    const result = capped.prune();
+    expect(result.skippedRetained).toBe(1);
+    expect(capped.get(first.id)).not.toBeNull();
+
+    expect(() => capped.delete(first.id)).toThrowError(/仍被引用/);
+    expect(capped.delete(first.id, { force: true })).toBe(true);
+    expect(capped.get(first.id)).toBeNull();
+    capped.close();
+  });
+
+  it('release 后计数归零即可正常删除，且不会出现负数', () => {
+    const capped = new EvidenceStore(':memory:');
+    const ref = put(capped, 'x');
+    capped.retain(ref.id, 2);
+    expect(capped.retainCount(ref.id)).toBe(2);
+    capped.release(ref.id, 5);
+    expect(capped.retainCount(ref.id)).toBe(0);
+    capped.release(ref.id, 1);
+    expect(capped.retainCount(ref.id)).toBe(0);
+    expect(capped.delete(ref.id)).toBe(true);
+    capped.close();
+  });
+
+  it('受保护会话的证据在 prune 时跳过', () => {
+    // 条数上限只靠显式 prune 触发（字节上限才有 put 时自动淘汰），便于观察跳过行为
+    const capped = new EvidenceStore(':memory:', { maxRecords: 1 });
+    const live = put(capped, 'live', 'sess-active');
+    capped.protectSession('sess-active');
+    const ended = put(capped, 'ended', 'sess-ended');
+
+    const result = capped.prune();
+    expect(result.skippedProtected).toBe(1);
+    expect(result.deleted).toBe(1);
+    expect(capped.get(live.id)).not.toBeNull();
+    expect(capped.get(ended.id)).toBeNull();
+
+    // 会话结束、解除保护后，再超限就会被淘汰
+    capped.unprotectSession('sess-active');
+    put(capped, 'next', 'sess-next');
+    capped.prune();
+    expect(capped.get(live.id)).toBeNull();
+    capped.close();
+  });
+
+  it('retentionMs 按时间淘汰过期证据', () => {
+    const capped = new EvidenceStore(':memory:', { retentionMs: 60_000 });
+    const ref = put(capped, 'old');
+    expect(capped.prune().deleted).toBe(0);
+    expect(capped.prune(Date.now() + 120_000).deleted).toBe(1);
+    expect(capped.get(ref.id)).toBeNull();
+    capped.close();
+  });
+});

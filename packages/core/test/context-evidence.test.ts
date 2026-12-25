@@ -179,4 +179,36 @@ describe('ContextManager 证据外置', () => {
     expect(result.compressed).toBe(true);
     expect(result.estimatedTokens).toBeLessThanOrEqual(manager.budgetTokens());
   });
+
+  it('外置的证据在上下文仍引用时 retain，消息被淘汰后 release（14·X4）', () => {
+    const manager = new ContextManager({
+      systemPrompt: 'sys',
+      contextWindow: 2048,
+      maxOutputTokens: 512,
+      safetyMarginTokens: 128,
+      evidenceStore: store,
+      evidenceSessionId: 'sess-retain',
+    });
+    manager.append({ role: 'user', content: 'task' });
+    manager.append(toolMsg(makeBigText(2500), 'c1'));
+    manager.append({ role: 'user', content: 'next' });
+    manager.append(toolMsg(makeBigText(2500), 'c2'));
+    manager.build();
+
+    const refs = store.listBySession('sess-retain');
+    expect(refs.length).toBeGreaterThanOrEqual(1);
+    const externalized = refs[0]!;
+    // 占位符还在上下文里 → 必须被引用，否则 prune 会把它清掉，占位符变死链
+    expect(store.retainCount(externalized.id)).toBe(1);
+
+    // 大量新轮次迫使旧消息被删除，占位符消失后引用计数必须归零
+    for (let i = 0; i < 6; i++) {
+      manager.append({ role: 'user', content: `round ${i}` });
+      manager.append(toolMsg(makeBigText(2000), `r${i}`));
+    }
+    manager.build();
+    expect(store.retainCount(externalized.id)).toBe(0);
+    // 归零后即可正常回收（不再被"仍被引用"挡住）
+    expect(store.delete(externalized.id)).toBe(true);
+  });
 });

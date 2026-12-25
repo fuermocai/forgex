@@ -129,6 +129,8 @@ export class ContextManager {
   private compressionCount = 0;
   /** 本次会话观测到的 token 峰值（压缩前），用于会话轮换判据 */
   private peakTokens = 0;
+  /** 当前上下文仍持有占位符的证据（14·X4 引用计数）：消失时 release，避免证据被永久钉住 */
+  private readonly retainedEvidence = new Set<string>();
 
   constructor(options: ContextManagerOptions) {
     if (!options.systemPrompt.trim()) {
@@ -428,6 +430,8 @@ export class ContextManager {
       this.compressionCount += 1;
       this.history = working;
     }
+    // 引用计数对账：上下文里还在的占位符 retain，已经消失的 release（14·X4）
+    this.syncEvidenceReferences(working);
 
     const pinnedCount = working.filter((message) => this.isPinned(message)).length;
     const estimatedTokens = total();
@@ -440,6 +444,30 @@ export class ContextManager {
       withinBudget: estimatedTokens <= budget,
       pinned: pinnedCount,
     };
+  }
+
+  /**
+   * 引用计数对账（14·X4）：证据被外置时 retain，占位符从上下文消失后 release。
+   * 用"每次 build 后对账"代替散落在各压缩分支里的 retain/release，避免漏放导致永久钉住。
+   */
+  private syncEvidenceReferences(messages: ChatMessage[]): void {
+    const store = this.evidenceStore;
+    if (!store) return;
+    const live = new Set<string>();
+    for (const message of messages) {
+      const id = evidenceIdFromPlaceholder(message.content);
+      if (id !== null) live.add(id);
+    }
+    for (const id of this.retainedEvidence) {
+      if (live.has(id)) continue;
+      store.release(id, 1);
+      this.retainedEvidence.delete(id);
+    }
+    for (const id of live) {
+      if (this.retainedEvidence.has(id)) continue;
+      // retain 返回 false 说明证据已不存在（被策略淘汰或会话清理），无需记账
+      if (store.retain(id, 1)) this.retainedEvidence.add(id);
+    }
   }
 
   /** 强截断一批消息；includePinned=false 时跳过"必须保留"的消息。 */
@@ -484,6 +512,18 @@ export class ContextManager {
     }
     return changed;
   }
+}
+
+/**
+ * 从占位符文本里取回 evidence id（14·X4）。
+ * 占位符格式由 `renderEvidencePlaceholder` 定义：`[内容已外置为证据 evidence_id=ev_xxx …`。
+ */
+const EVIDENCE_PLACEHOLDER_ID = /^\[内容已外置为证据 evidence_id=(ev_[0-9a-z-]+)/i;
+
+function evidenceIdFromPlaceholder(content: string | null | undefined): string | null {
+  if (!content) return null;
+  const match = EVIDENCE_PLACEHOLDER_ID.exec(content);
+  return match ? match[1]! : null;
 }
 
 /**
