@@ -10,7 +10,7 @@ export interface CreateTaskRunInput {
   user_prompt: string; plan_id?: string; session_id?: string; workspace: string; model: string;
   isolation?: 'in_place' | 'worktree'; metrics?: { toolCalls: number; modelCalls: number; totalTokens: number };
 }
-export interface WorktreeBinding { root: string; path: string; branch: string; baseCommit: string; }
+export interface WorktreeBinding { root: string; path: string; branch: string; baseCommit: string; pathHash?: string; }
 type Row = Record<string, unknown>;
 
 export class TaskRunStore {
@@ -64,7 +64,15 @@ export class TaskRunStore {
   }
 
   setWorktree(runId: string, binding: WorktreeBinding): void {
-    this.updateRun(runId, { isolation: 'worktree', worktree_root: binding.root, worktree_path: binding.path, worktree_branch: binding.branch, base_commit: binding.baseCommit });
+    this.updateRun(runId, {
+      isolation: 'worktree',
+      worktree_root: binding.root,
+      worktree_path: binding.path,
+      worktree_branch: binding.branch,
+      base_commit: binding.baseCommit,
+      // 19·V4：路径指纹一起落库，后续 diff/删除前可发现"记录被改过"
+      worktree_path_hash: binding.pathHash ?? null,
+    });
   }
 
   getRunSummary(runId: string): TaskRunSummary | null { const row = this.getRun(runId); return row ? toSummary(row) : null; }
@@ -172,5 +180,6 @@ function toSummary(row: Row): TaskRunSummary {
     worktreePath: typeof row.worktree_path === 'string' ? row.worktree_path : null,
     worktreeBranch: typeof row.worktree_branch === 'string' ? row.worktree_branch : null,
     baseCommit: typeof row.base_commit === 'string' ? row.base_commit : null,
+    worktreePathHash: typeof row.worktree_path_hash === 'string' ? row.worktree_path_hash : null,
   };
 }

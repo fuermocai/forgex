@@ -19,6 +19,8 @@ export interface TaskRunSummary {
   exitCode: number | null; finalMessage: string | null; durationMs: number | null; toolCalls: number; modelCalls: number;
   totalTokens: number; metricsSource: 'recorded' | 'partial' | 'backfilled_estimate' | 'unavailable';
   isolation: 'in_place' | 'worktree'; worktreeRoot: string | null; worktreePath: string | null; worktreeBranch: string | null; baseCommit: string | null;
+  /** worktree 路径指纹（19·V4）；旧记录没有该字段 */
+  worktreePathHash?: string | null;
 }
 /** Persistence port implemented by the host; recovery owns the decision logic, not the event store. */
 export interface TaskRecoveryStore {

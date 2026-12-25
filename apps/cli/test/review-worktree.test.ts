@@ -9,7 +9,7 @@
  *   - 子模块 / sparse-checkout / 非默认 `core.worktree` 配置：未覆盖；
  *   - 网络文件系统下的 realpath 语义：未覆盖。
  */
-import { realpathSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { realpathSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -23,6 +23,7 @@ import {
   readWorktreeDiff,
   removeReviewWorktree,
   worktreeDirName,
+  worktreePathHash,
   type ReviewWorktreeRecord,
 } from '../src/task-run/review-worktree.js';
 
@@ -128,6 +129,53 @@ describe.skipIf(!HAS_GIT)('createReviewWorktree（真实 git）', () => {
     expect(readFileSync(join(record.path, 'app.js'), 'utf8')).toContain('changed');
     expect(readFileSync(join(repo, 'app.js'), 'utf8')).toContain('hello');
     expect(git(repo, ['status', '--porcelain'])).toBe('');
+  });
+
+  it('创建时落盘路径指纹，且与 runId/repoRoot/path 推导一致（19·V4）', async () => {
+    const repo = makeRepo();
+    const root = makeRoot();
+    const record = await createReviewWorktree({ repoRoot: repo, runId: 'run_hash1', root });
+
+    expect(record.pathHash).toBe(worktreePathHash(record.runId, record.repoRoot, record.path));
+    expect(record.pathHash).toMatch(/^[0-9a-f]{16}$/);
+  });
+
+  it('记录被改过（指纹不符）时 diff 与删除都拒绝，旧记录（无指纹）仍可用（19·V4）', async () => {
+    const repo = makeRepo();
+    const root = makeRoot();
+    const record = await createReviewWorktree({ repoRoot: repo, runId: 'run_hash2', root });
+
+    // 篡改：把 path 换成另一个目录（指纹是按原 path 算的）
+    const tampered: ReviewWorktreeRecord = { ...record, path: join(root, 'run-somewhere-else') };
+    const diffError = await expectCode(() => readWorktreeDiff(tampered), 'WORKTREE_PATH_INVALID');
+    expect(diffError.message).toContain('指纹不一致');
+    await expectCode(
+      () => removeReviewWorktree(tampered, { root, force: true }),
+      'WORKTREE_PATH_INVALID',
+    );
+
+    // 旧记录（无 pathHash）继续按目录名推导校验，不因缺字段判废
+    const legacy: ReviewWorktreeRecord = { ...record };
+    delete legacy.pathHash;
+    const diff = await readWorktreeDiff(legacy);
+    expect(diff.runId).toBe('run_hash2');
+  });
+
+  it('目录被手工改名后，删除报错里带出仓库登记的真实位置（19·V4）', async () => {
+    const repo = makeRepo();
+    const root = makeRoot();
+    const record = await createReviewWorktree({ repoRoot: repo, runId: 'run_renamed', root });
+
+    renameSync(record.path, join(root, 'hand-renamed'));
+
+    // 记录里的路径已被移走：不再"只报不存在"，而是把 git 登记的位置一起报出来
+    const error = await expectCode(
+      () => removeReviewWorktree(record, { root, force: true }),
+      'WORKTREE_NOT_FOUND',
+    );
+    const candidates = (error.details as { candidates?: string[] } | undefined)?.candidates ?? [];
+    expect(candidates.length).toBeGreaterThan(0);
+    expect(candidates[0]!.replace(/\\/g, '/')).toContain('run-run_renamed');
   });
 });
 

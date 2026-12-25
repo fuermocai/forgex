@@ -283,6 +283,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
             path: summary.worktreePath!,
             branch: summary.worktreeBranch!,
             baseCommit: summary.baseCommit!,
+            ...(summary.worktreePathHash ? { pathHash: summary.worktreePathHash } : {}),
           };
           loaded.config.security.workspaceRoots = [worktree.path];
           loaded.config.security.writableRoots = [worktree.path];
@@ -486,12 +487,13 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
             runId,
             root: loaded.config.worktree.root,
           });
-          // 映射持久化：runId ↔ path / branch / baseCommit
+          // 映射持久化：runId ↔ path / branch / baseCommit / 路径指纹
           store.setWorktree(runId, {
             root: worktree.root,
             path: worktree.path,
             branch: worktree.branch,
             baseCommit: worktree.baseCommit,
+            ...(worktree.pathHash ? { pathHash: worktree.pathHash } : {}),
           });
           // 权限、审批、审计都跟着生效工作区走：把 workspaceRoots 收窄到 worktree
           loaded.config.security.workspaceRoots = [worktree.path];

@@ -20,6 +20,7 @@
  *   - 删除失败不吞异常（与 sandbox 里的 GitWorktreeProvider 不同，那里是尽力而为）。
  */
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { canonicalPath, worktreeDirName, assertPathInsideRoot } from '@forgex/recovery';
@@ -42,6 +43,33 @@ export interface ReviewWorktreeRecord {
   branch: string;
   /** 创建时的基线提交 */
   baseCommit: string;
+  /**
+   * 路径指纹（19·V4）：sha256(runId \0 repoRoot \0 path) 前 16 位。
+   * 目录被手工改名/移动、或记录被手工改过时，指纹对不上就能立刻发现，
+   * 不必只靠"目录名是否等于 run-<runId>"这一条推断（改名后那条会误判成陌生目录）。
+   */
+  pathHash?: string;
+}
+
+/** 计算 worktree 路径指纹（19·V4）；只用于发现"记录与磁盘不是同一份"，不参与任何权限判定 */
+export function worktreePathHash(runId: string, repoRoot: string, path: string): string {
+  return createHash('sha256').update(`${runId}\u0000${repoRoot}\u0000${path}`, 'utf8').digest('hex').slice(0, 16);
+}
+
+/**
+ * 校验记录与判定指纹一致（19·V4）。
+ * 旧记录没有 `pathHash` 时跳过——不能因为缺字段就把历史任务全部判废。
+ */
+export function assertWorktreeIdentity(record: ReviewWorktreeRecord): void {
+  if (!record.pathHash) return;
+  const expected = worktreePathHash(record.runId, record.repoRoot, record.path);
+  if (record.pathHash === expected) return;
+  throw new ForgeError(
+    'WORKTREE_PATH_INVALID',
+    `任务 ${record.runId} 的 worktree 记录指纹不一致（记录 ${record.pathHash} ≠ 计算 ${expected}），`
+      + '说明路径/仓库被手工改过或记录被移植过，拒绝继续操作；请核对后修正记录',
+    { details: { runId: record.runId, recorded: record.pathHash, expected, path: record.path, repoRoot: record.repoRoot } },
+  );
 }
 
 export interface ChangedFile {
@@ -313,6 +341,7 @@ export async function createReviewWorktree(options: CreateWorktreeOptions): Prom
     path,
     branch,
     baseCommit: state.head,
+    pathHash: worktreePathHash(options.runId, state.repoRoot, path),
   };
 }
 
@@ -373,6 +402,9 @@ export async function readWorktreeDiff(
 ): Promise<WorktreeDiff> {
   const run = options.git ?? defaultGitRunner;
   const maxBytes = options.maxPatchBytes ?? DEFAULT_MAX_PATCH_BYTES;
+
+  // 19·V4：记录指纹对不上时先拒绝，避免把"另一个目录"的 diff 当成这个任务的产物
+  assertWorktreeIdentity(record);
 
   if (!existsSync(record.path)) {
     throw new ForgeError('WORKTREE_NOT_FOUND', `worktree 目录不存在: ${record.path}`, {
@@ -478,6 +510,9 @@ export async function removeReviewWorktree(
 ): Promise<{ path: string; branch: string; branchDeleted: boolean }> {
   const run = options.git ?? defaultGitRunner;
 
+  // 19·V4：删除是不可逆操作，指纹不符一律拒绝（宁可让人人工核对）
+  assertWorktreeIdentity(record);
+
   const expectedName = worktreeDirName(record.runId);
   const expectedBranch = `${BRANCH_PREFIX}${record.runId}`;
   if (record.branch !== expectedBranch) {
@@ -488,10 +523,13 @@ export async function removeReviewWorktree(
     );
   }
   if (basename(record.path) !== expectedName) {
+    // 19·V4：目录被手工改名时，把仓库里实际登记的同分支 worktree 报出来，便于人工修正记录
+    const candidates = await locateWorktreesByBranch(run, record.repoRoot, record.branch);
     throw new ForgeError(
       'WORKTREE_PATH_INVALID',
-      `路径 ${record.path} 不属于任务 ${record.runId}（期望目录名 ${expectedName}），拒绝删除`,
-      { details: { runId: record.runId, path: record.path, expectedName } },
+      `路径 ${record.path} 不属于任务 ${record.runId}（期望目录名 ${expectedName}），拒绝删除`
+        + (candidates.length > 0 ? `；仓库里同分支的实际位置是 ${candidates.join(' / ')}，请修正记录后重试` : ''),
+      { details: { runId: record.runId, path: record.path, expectedName, candidates } },
     );
   }
 
@@ -514,8 +552,10 @@ export async function removeReviewWorktree(
   }
 
   if (!existsSync(target)) {
+    // 19·V4：目录被移动/删除时给出来源线索，而不是只报"不存在"
+    const candidates = await locateWorktreesByBranch(run, record.repoRoot, expectedBranch);
     throw new ForgeError('WORKTREE_NOT_FOUND', `worktree 目录不存在: ${target}`, {
-      details: { runId: record.runId, path: target },
+      details: { runId: record.runId, path: target, candidates },
     });
   }
 
@@ -583,6 +623,25 @@ export async function removeReviewWorktree(
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * 在仓库里按分支找 worktree 的真实位置（19·V4）。
+ * 记录被手工移动/改名后，"目录名推导"已失效，只有 git 自己的登记还知道它去哪了。
+ * 查询失败一律返回空数组：这里只做线索，不能因为 git 不可用把错误换成另一个错误。
+ */
+async function locateWorktreesByBranch(run: GitRunner, repoRoot: string, branch: string): Promise<string[]> {
+  const list = await run(['worktree', 'list', '--porcelain'], repoRoot).catch(() => null);
+  if (!list || list.code !== 0) return [];
+  const found: string[] = [];
+  let currentPath: string | null = null;
+  for (const rawLine of list.stdout.split('\n')) {
+    const line = rawLine.replace(/\r$/, '').trim();
+    if (line.startsWith('worktree ')) { currentPath = line.slice('worktree '.length); continue; }
+    if (currentPath && line === `branch refs/heads/${branch}`) found.push(currentPath);
+    if (line.length === 0) currentPath = null;
+  }
+  return found;
 }
 
 function truncateBytes(text: string, maxBytes: number): string {

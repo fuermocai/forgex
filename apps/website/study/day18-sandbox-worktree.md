@@ -39,3 +39,14 @@ forgex run --worktree
   → 结束不自动合并、不复制回、不自动删除
   → forgex task diff <runId> 审阅；task clean <runId> 显式清理（删除前复核归属）
 ```
+
+## 归属复核的四个凭据
+
+`task diff` / `task clean` 都要先确认"磁盘上这个目录真的是这个 runId 的产物"，靠四件事交叉验证：
+
+| 凭据 | 作用 |
+| --- | --- |
+| 目录名 = `run-<runId>` | 最直观的一层，但目录可以被人改名，单靠它不够 |
+| 路径指纹 `pathHash` | `sha256(runId \0 repoRoot \0 path)` 前 16 位随记录落库；记录被改过/移植过时立刻暴露（旧记录无该字段则跳过） |
+| `realpath` 仍在管理根内 | 防软链接、挂载点逃逸 |
+| `git worktree list` 登记 | 防"同名目录被塞进管理根"，也是目录被移动后的唯一线索 |

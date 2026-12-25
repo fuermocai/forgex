@@ -617,6 +617,7 @@ function requireWorktreeRecord(store: TaskRunStore, configuredRoot: string, runI
     path: run.worktreePath,
     branch: run.worktreeBranch,
     baseCommit: run.baseCommit,
+    ...(run.worktreePathHash ? { pathHash: run.worktreePathHash } : {}),
   };
 }
 
