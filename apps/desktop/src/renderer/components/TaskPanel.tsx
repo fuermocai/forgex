@@ -297,7 +297,7 @@ export function TaskPanel(props: {
               <span>{props.busy ? phase : '输入内容即创建任务'}</span>
               {props.busy
                 ? <button type="button" className="cancel-button" onClick={() => void window.forgex.cancelTask()}>取消任务</button>
-                : <button className="send-button" type="submit" disabled={!prompt.trim() || loading} aria-label="开始任务">{loading ? '提交中…' : <Icon name="send" />}</button>}
+                : <button className="send-button icon-send-button" type="submit" disabled={!prompt.trim() || loading} aria-label="开始任务">{loading ? '提交中…' : <Icon name="send" />}</button>}
             </div>
           </form>
         </div>

@@ -61,7 +61,7 @@ export function WorkbenchHome(props: WorkbenchHomeProps) {
                   {props.project ? '切换项目' : '选择项目'}
                 </button>
                 <span className="enter-hint">Enter 发送</span>
-                <button className="send-button" type="submit" disabled={!props.prompt.trim() || props.busy || !props.modelConfigured}
+                <button className="send-button icon-send-button" type="submit" disabled={!props.prompt.trim() || props.busy || !props.modelConfigured}
                   aria-label="发送消息或任务"><Icon name="send" /></button>
               </div>
             </div>

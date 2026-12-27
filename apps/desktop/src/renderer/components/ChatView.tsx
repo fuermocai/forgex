@@ -199,7 +199,7 @@ export function ChatView(props: {
             </div>
             {props.busy
               ? <button className="cancel-button" onClick={props.onCancel}>取消运行</button>
-              : <button className="send-button" onClick={submit} disabled={!canSubmit} aria-label="发送消息"><Icon name="send" /></button>}
+              : <button className="send-button icon-send-button" onClick={submit} disabled={!canSubmit} aria-label="发送消息"><Icon name="send" /></button>}
           </div>
         </div>
       </div>

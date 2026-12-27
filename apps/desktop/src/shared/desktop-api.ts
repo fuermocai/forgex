@@ -86,6 +86,8 @@ export interface SessionSummary {
   model: string;
   updatedAt: string;
   status: string;
+  relation?: 'root' | 'rotation' | 'fork' | 'child' | 'orphan';
+  depth?: number;
 }
 
 export interface DesktopMessage {

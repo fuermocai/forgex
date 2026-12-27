@@ -596,10 +596,21 @@ export class DesktopRuntime {
   listSessions(): SessionSummary[] {
     const runtime = this.requireRuntime();
     const workspace = this.workspaceRoot;
-    return runtime.store.listSessionsWithMessages(Number.MAX_SAFE_INTEGER)
+    const sessionsWithMessages = new Set(runtime.store.listSessionsWithMessages(Number.MAX_SAFE_INTEGER)
       .filter((session) => session.workspace === workspace)
-      .slice(0, 100)
-      .map(toSessionSummary);
+      .map((session) => session.id));
+    const sessions: SessionSummary[] = [];
+    const sessionTree = runtime.store.listSessionTree({ limit: Number.MAX_SAFE_INTEGER });
+    const appendTree = (node: (typeof sessionTree)[number], visibleDepth: number) => {
+      const isVisible = sessionsWithMessages.has(node.session.id);
+      if (isVisible) {
+        const relation = visibleDepth === 0 && node.relation !== 'root' ? 'orphan' : node.relation;
+        sessions.push({ ...toSessionSummary(node.session), relation, depth: visibleDepth });
+      }
+      for (const child of node.children) appendTree(child, isVisible ? visibleDepth + 1 : visibleDepth);
+    };
+    for (const root of sessionTree) appendTree(root, 0);
+    return sessions;
   }
 
   getSessionMessages(sessionId: string) {

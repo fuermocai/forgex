@@ -117,6 +117,7 @@ kbd { padding: 2px 5px; border: 1px solid var(--ui-line); border-radius: 5px; co
 .session-open .list-row-label { overflow: hidden; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .session-actions { display: none; align-items: center; gap: 2px; }
 .session-row:hover .session-actions, .session-row:focus-within .session-actions { display: flex; }
+.session-row.selected .session-actions { display: flex; }
 .session-actions button { padding: 3px 4px; border: 0; border-radius: 4px; color: var(--ui-muted); background: var(--ui-surface); cursor: pointer; font-size: 8px; }
 .session-actions button:hover { color: var(--ui-blue); }
 .session-rename-form, .session-delete-confirm { display: flex; width: 100%; align-items: center; gap: 4px; }
@@ -877,16 +878,20 @@ body { background: var(--ui-canvas); color: var(--ui-ink); }
 }
 .redesigned-app-shell .composer textarea, .redesigned-app-shell .task-chat-composer textarea { color: var(--ui-ink); font-size: 14px; line-height: 1.6; }
 .redesigned-app-shell .composer textarea::placeholder, .redesigned-app-shell .task-chat-composer textarea::placeholder { color: var(--ui-quiet); }
-.redesigned-app-shell .send-button {
-  width: 32px;
-  height: 32px;
+.redesigned-app-shell .send-button.icon-send-button {
+  width: 34px;
+  min-width: 34px;
+  height: 34px;
+  min-height: 34px;
+  flex: 0 0 34px;
+  padding: 0;
   border: 0;
   border-radius: 50%;
   color: var(--text-on-brand);
   background: var(--brand);
   box-shadow: none;
 }
-.redesigned-app-shell .send-button:hover:not(:disabled) { background: var(--brand-hover); color: var(--text-on-brand); }
+.redesigned-app-shell .send-button.icon-send-button:hover:not(:disabled) { background: var(--brand-hover); color: var(--text-on-brand); }
 
 /* Details panel (collapsed by default, available from the topbar) */
 .redesigned-app-shell .details-panel {

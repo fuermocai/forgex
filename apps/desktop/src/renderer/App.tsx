@@ -409,19 +409,21 @@ export default function App() {
     }
   };
 
-  const renameSession = async (item: SessionSummary, title: string) => {
+  const renameSession = async (item: SessionSummary, title: string): Promise<boolean> => {
     setError('');
     try {
       await window.forgex.renameSession({ sessionId: item.id, title });
       await refreshSessions();
       setSession((current) => current?.id === item.id ? { ...current, title } : current);
       setNotice('会话名称已更新');
+      return true;
     } catch (reason) {
       setError(messageOf(reason));
+      return false;
     }
   };
 
-  const deleteSession = async (item: SessionSummary) => {
+  const deleteSession = async (item: SessionSummary): Promise<boolean> => {
     setError('');
     try {
       await window.forgex.deleteSession(item.id);
@@ -436,8 +438,10 @@ export default function App() {
         else if (!project) await openStandaloneChat(nextSession?.id);
       }
       setNotice('会话已删除');
+      return true;
     } catch (reason) {
       setError(messageOf(reason));
+      return false;
     }
   };
 
@@ -574,7 +578,7 @@ export default function App() {
           {showProjectMenu && <div className="project-menu"><ProjectPicker projects={recentProjects} activePath={project?.path ?? null} disabled={starting} onOpen={(item) => { setShowProjectMenu(false); requestOpenProject(item); }} /></div>}
         </div>
 
-        <div className="session-heading"><span>最近对话</span><button className="small-icon-button" aria-label="新建对话" title="新建对话" onClick={createNewChat} disabled={starting}><Icon name="plus" /></button></div>
+        <div className="session-heading"><span>{project ? '当前项目会话' : '个人聊天会话'}</span><button className="small-icon-button" aria-label="新建会话" title="新建会话" onClick={createNewChat} disabled={starting}><Icon name="plus" /></button></div>
         <div className="session-list">
           {(project || session) && sessions.length > 0 && visibleSessions.length > 0 && <SessionList sessions={visibleSessions} activeId={session?.id ?? null} busy={busy} opening={starting}
             onOpen={(item) => project
