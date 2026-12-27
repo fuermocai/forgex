@@ -323,7 +323,7 @@ export class DesktopRuntime {
         ?? (this.permissionModeOverride
           && (!this.permissionModeOverride.projectPath || (this.projectPath && isSamePath(this.permissionModeOverride.projectPath, this.projectPath)))
           ? this.permissionModeOverride.mode
-          : loaded?.config.security.mode ?? 'standard'),
+          : loaded?.config.security.mode ?? 'yolo'),
       projectPath: this.projectPath,
       modelConfigPath: loaded?.configPath ?? defaultConfigPath(),
       providers: PROVIDERS_KEYS.map((id) => {

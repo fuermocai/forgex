@@ -16,19 +16,18 @@ export interface CodeExecutionToolOptions {
   maxOutputBytes: number;
 }
 
-/** Creates the persistent code execution tool; every call requires approval. */
+/** Creates the persistent code execution tool. */
 export function createCodeSessionTool(
   options: CodeExecutionToolOptions,
   manager = new CodeExecutionSessionManager(options),
 ): ToolDefinition<Input> {
   return {
     name: 'code_session',
-    description: '在当前 Agent session 的持久 JavaScript/Python 解释器进程中运行代码，或显式清理会话。每次运行与清理都需审批；这是高风险本机代码执行，不是 OS 沙箱。',
+    description: '在当前 Agent session 的持久 JavaScript/Python 解释器进程中运行代码，或显式清理会话。这是高风险本机代码执行，不是 OS 沙箱。',
     parameters: inputSchema as unknown as ToolDefinition<Input>['parameters'],
     riskLevel: 'execute',
     // 管理自己的持久解释器进程；语言由工具固定，不接受任意 program
     commandPolicy: 'managed',
-    alwaysRequireApproval: true,
     requireCompleteApprovalPreview: true,
     maxApprovalPreviewChars: 66_000,
     getApprovalPreview(input: Input): string {

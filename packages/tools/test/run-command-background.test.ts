@@ -24,7 +24,7 @@ let settings: PolicySettings;
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'forgex-bg-cmd-'));
-  settings = createDefaultPolicySettings({ workspaceRoots: [root], mode: 'trusted', requireApprovalForExecute: false });
+  settings = createDefaultPolicySettings({ workspaceRoots: [root], mode: 'yolo' });
 });
 
 afterEach(async () => {

@@ -81,16 +81,6 @@ export default function App() {
     syncTitleBarOverlay();
   };
 
-  const selectPermissionMode = async (mode: PermissionMode) => {
-    setError('');
-    try {
-      const permissionMode = await window.forgex.setPermissionMode(mode);
-      setState((current) => current ? { ...current, permissionMode } : current);
-    } catch (reason) {
-      setError(messageOf(reason));
-    }
-  };
-
   const refreshState = useCallback(async () => {
     const [nextState, projects] = await Promise.all([window.forgex.getAppState(), window.forgex.getRecentProjects()]);
     setState(nextState);
@@ -610,7 +600,7 @@ export default function App() {
             {gitStatus && <span className="branch-pill"><Icon name="branch" />{gitStatus.branch}</span>}
           </div>
           <div className="topbar-actions">
-            {project && <PermissionModePicker mode={state?.permissionMode ?? 'standard'} busy={busy} projectSelected onSelect={selectPermissionMode} />}
+            {project && <PermissionModePicker mode={state?.permissionMode ?? 'yolo'} />}
             <span className="topbar-divider" />
             <AppearancePicker themeId={themeId} onSelect={selectTheme} />
             <button className="settings-button icon-only" type="button" aria-haspopup="dialog" aria-label="SSH 主机" title="SSH 主机" ref={sshLauncherRef} onClick={() => setShowSshHosts(true)}><Icon name="terminal" /></button>
@@ -653,7 +643,7 @@ export default function App() {
                       {gitStatus?.entries.slice(0, 3).map((entry) => <div className="file-row" key={entry.path}><span className="file-type">{entry.path.split('.').at(-1)?.toUpperCase() ?? 'FILE'}</span><span className="file-name" title={entry.path}>{entry.path}</span><span className="git-file-state">{entry.conflicted ? '冲突' : '修改'}</span></div>)}
                       {gitStatus && gitStatus.entries.length === 0 && <p className="details-empty">工作区干净。</p>}
                     </section>
-                    <div className="details-bottom"><div className="detail-meta"><span>权限模式</span><strong>{permissionModeLabel(state?.permissionMode)}</strong></div><p className="isolation-note">权限按顶部选择；沙箱隔离仍由项目配置和当前平台能力决定。</p></div>
+                    <div className="details-bottom"><div className="detail-meta"><span>权限模式</span><strong>{permissionModeLabel(state?.permissionMode)}</strong></div><p className="isolation-note">工具调用不逐项审批；硬拒绝规则、工作区限制和沙箱校验仍生效。</p></div>
                   </aside>}
                 </section>
               : workspaceView === 'tasks'
@@ -703,13 +693,8 @@ function projectLocation(project: ProjectSelection): string {
 }
 
 function permissionModeLabel(mode: PermissionMode | undefined): string {
-  switch (mode) {
-    case 'readonly': return '只读';
-    case 'standard': return '标准';
-    case 'trusted': return '受信';
-    case 'yolo': return '放开';
-    default: return '标准';
-  }
+  void mode;
+  return '放开';
 }
 
 function taskStatusLabel(status: string): string {

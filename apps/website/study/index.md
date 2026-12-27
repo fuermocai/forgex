@@ -38,7 +38,7 @@
 | [14](/study/day14-context-compact) | Context Compact | 确定性压缩、证据外置、轮换交接 |
 | [15](/study/day15-memory) | Memory | 写入校验、冲突处理、召回约束 |
 | [16](/study/day16-token-budget) | Token Budget | 分层账本、并发名额、快照恢复 |
-| [17](/study/day17-permission) | Permission | 四模式矩阵、命令校验、审批生命周期 |
+| [17](/study/day17-permission) | Permission | 单一放开模式、命令校验、硬拒绝规则 |
 | [18](/study/day18-sandbox-worktree) | Sandbox 与 Worktree | 能力分级、隔离边界、清理复核 |
 | [19](/study/day19-error-recovery) | Error Recovery | 中断分类、恢复流程、未知结果处理 |
 | [20](/study/day20-benchmark) | Benchmark | 评测证据、红线规则、CI 接入 |

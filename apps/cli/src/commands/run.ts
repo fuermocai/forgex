@@ -122,8 +122,7 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
 
   let approvalHandler: ApprovalHandler | undefined;
   if (autoApprove) {
-    // 17·R4：--yes 只替代"人工回答 ask"，不参与 deny 判定：
-    // 策略层的 deny / 硬拒绝在到达审批之前就已经拒绝，这里的 handler 根本不会被调用。
+    // --yes 确认任务计划；策略层不使用逐工具审批，拒绝与硬边界仍独立生效。
     approvalHandler = () => true;
   } else if (rl) {
     approvalHandler = async (request) => {
@@ -447,10 +446,8 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
         emitResult({ plan, cancellationReason: '用户拒绝计划执行' }, json, 'aborted', 1);
         return 1;
       }
-      const hasApprovalGates = loaded.config.security.requireApprovalForWrite
-        || loaded.config.security.requireApprovalForExecute;
-      if (!autoApprove && !rl && !options.approvePlan && !hasApprovalGates) {
-        const reason = '非交互模式下必须显式传入 --yes 才能执行计划；当前策略未设置写入或执行审批门槛';
+      if (!autoApprove && !rl && !options.approvePlan) {
+        const reason = '非交互模式下必须显式传入 --yes 或提供计划审批回调，才能执行计划';
         emitText(stderr, json, `\n⛔ ${reason}\n`);
         emitResult({ plan, cancellationReason: reason }, json, 'aborted', 1);
         return 1;

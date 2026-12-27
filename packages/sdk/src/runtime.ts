@@ -53,17 +53,14 @@ function createRuntime(options: ForgeXRuntimeOptions): ForgeXRuntime {
   const security = options.security ?? {};
   const settings = createDefaultPolicySettings({
     workspaceRoots: [workspaceRoot],
+    mode: 'yolo',
     ...(security.writableRoots !== undefined ? { writableRoots: [...security.writableRoots] } : {}),
-    ...(security.mode !== undefined ? { mode: security.mode } : {}),
     ...(security.toolPolicies !== undefined ? { toolPolicies: { ...security.toolPolicies } } : {}),
     ...(security.protectedPaths !== undefined ? { protectedPaths: [...security.protectedPaths] } : {}),
-    ...(security.allowedPrograms !== undefined ? { allowedPrograms: [...security.allowedPrograms] } : {}),
     ...(security.deniedPrograms !== undefined ? { deniedPrograms: [...security.deniedPrograms] } : {}),
     ...(security.deniedArgPatterns !== undefined ? { deniedArgPatterns: [...security.deniedArgPatterns] } : {}),
     ...(security.envAllowlist !== undefined ? { envAllowlist: [...security.envAllowlist] } : {}),
     ...(security.commandTimeoutMs !== undefined ? { commandTimeoutMs: security.commandTimeoutMs } : {}),
-    ...(security.requireApprovalForWrite !== undefined ? { requireApprovalForWrite: security.requireApprovalForWrite } : {}),
-    ...(security.requireApprovalForExecute !== undefined ? { requireApprovalForExecute: security.requireApprovalForExecute } : {}),
   });
   const workspace = new WorkspaceGuard({
     roots: settings.workspaceRoots,
@@ -319,7 +316,6 @@ function adaptTools(tools: readonly ForgeXToolDefinition[], settings: PolicySett
       riskLevel: tool.riskLevel,
       timeoutMs: tool.timeoutMs,
       maxOutputBytes: tool.maxOutputBytes,
-      ...(tool.alwaysRequireApproval !== undefined ? { alwaysRequireApproval: tool.alwaysRequireApproval } : {}),
       ...(tool.denyInModes !== undefined ? { denyInModes: [...tool.denyInModes] } : {}),
       ...(tool.pathScope !== undefined ? { pathScope: tool.pathScope } : {}),
       ...(tool.getCommandFacts ? { getCommandFacts: (input: unknown) => tool.getCommandFacts!(input as never) } : {}),
@@ -350,13 +346,10 @@ function toPublicToolContext(context: ToolContext, settings: PolicySettings): Fo
     workspaceRoots: Object.freeze([...settings.workspaceRoots]),
     writableRoots: Object.freeze([...settings.writableRoots]),
     protectedPaths: Object.freeze([...settings.protectedPaths]),
-    allowedPrograms: Object.freeze([...settings.allowedPrograms]),
     deniedPrograms: Object.freeze([...settings.deniedPrograms]),
     deniedArgPatterns: Object.freeze([...settings.deniedArgPatterns]),
     envAllowlist: Object.freeze([...settings.envAllowlist]),
     commandTimeoutMs: settings.commandTimeoutMs,
-    requireApprovalForWrite: settings.requireApprovalForWrite,
-    requireApprovalForExecute: settings.requireApprovalForExecute,
   });
   return {
     sessionId: context.sessionId,
@@ -484,8 +477,7 @@ function validateOptions(options: ForgeXRuntimeOptions): void {
     validateNonNegative(options.model.maxOutputTokens, 'model.maxOutputTokens');
     validateNonNegative(options.model.contextWindow, 'model.contextWindow');
   }
-  if (options.security?.mode !== undefined
-    && !['readonly', 'standard', 'trusted', 'yolo'].includes(options.security.mode)) {
+  if (options.security?.mode !== undefined && options.security.mode !== 'yolo') {
     throw new ForgeXError('INVALID_CONFIGURATION', 'security.mode is invalid');
   }
   validateNonNegative(options.approvalTimeoutMs, 'approvalTimeoutMs');

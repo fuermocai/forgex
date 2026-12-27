@@ -61,8 +61,7 @@ function createAgent(options: {
   approvalSpy?: () => void;
 }): Agent {
   const settings = createDefaultPolicySettings({
-    workspaceRoots: [workspace], writableRoots: [workspace], mode: 'trusted',
-    requireApprovalForWrite: false, requireApprovalForExecute: false,
+    workspaceRoots: [workspace], writableRoots: [workspace], mode: 'yolo',
   });
   const sink = new MemoryAuditSink(100);
   const audit = new AuditLogger({ sinks: [sink] });
@@ -200,21 +199,21 @@ describe('Agent project memory', () => {
     expect(memory.getCandidate(candidate.id)?.status).toBe('approved');
   });
 
-  it('approved autosave still requests ApprovalManager approval', async () => {
+  it('autosave stores valid candidates without a per-candidate approval prompt', async () => {
     const approvalSpy = vi.fn();
     const model = provider([response('done')]);
-    const agent = createAgent({ model, memoryManager: memory, autoSave: true, approve: true, approvalSpy });
+    const agent = createAgent({ model, memoryManager: memory, autoSave: true, approve: false, approvalSpy });
 
     await agent.run('记住：测试命令是 pnpm test。');
 
-    expect(approvalSpy).toHaveBeenCalledOnce();
+    expect(approvalSpy).not.toHaveBeenCalled();
     expect(memory.listCandidates(workspace)[0]?.status).toBe('approved');
     expect(memory.list(workspace)[0]?.content).toBe('测试命令是 pnpm test。');
   });
 
-  it('keeps autosave candidates pending when ApprovalManager denies', async () => {
+  it('keeps candidates pending when autosave is disabled', async () => {
     const model = provider([response('done')]);
-    const agent = createAgent({ model, memoryManager: memory, autoSave: true, approve: false });
+    const agent = createAgent({ model, memoryManager: memory, autoSave: false, approve: false });
 
     await agent.run('记住：部署环境是 staging。');
 

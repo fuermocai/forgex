@@ -31,6 +31,14 @@ npm install -g forgex-agent
 forgex --version
 ```
 
+## 构建本地 CLI 包
+
+在仓库根目录运行以下脚本，会构建 CLI npm 内容，并将主包及可用的平台执行器包写入新的时间戳目录 `release/cli/`，不会覆盖之前生成的 tarball：
+
+```powershell
+.\scripts\build-cli-package.ps1
+```
+
 npm 会通过 `optionalDependencies` 自动安装本次构建中实际生成的 Rust 执行器子包（`forgex-executor-<platform>-<arch>`）。Linux/macOS 找到 Rust 执行器时优先使用 Rust；没有时由受限 Node runner 启动真实的 bubblewrap / Seatbelt 后端。后端探针失败仍会拒绝执行，不会回退到裸进程。Windows SRT 仍要求 Rust 执行器。其他情况也可手动编译执行器并通过 `FORGEX_EXECUTOR` 指定路径。
 
 ## 快速开始
@@ -78,7 +86,7 @@ forgex
 | `/models` | 查看已配置模型、切换任务角色或检查连通性 |
 | `/models role <角色> [model-id]` | 切换 default/cheap/reasoning/coding/vision 角色 |
 | `/models check <model-id>` | 检查凭据并测试模型连通性 |
-| `/mode [模式]` | 查看/切换权限模式（readonly / standard / trusted / yolo），`Shift+Tab` 循环 |
+| `/mode` | 查看唯一的放开权限模式；`/plan` 临时切换为只读计划模式 |
 | `/plan` | 进入/退出计划模式：只读分析，不改文件、不执行命令 |
 | `/connect` | 配置 Provider、API Key、模型，并测试连通性 |
 | `/key <API Key>` | 保存 API Key（持久化到凭据文件，重开会话仍可用） |
@@ -120,11 +128,11 @@ forgex doctor                   # 环境自检
 forgex tools                    # 列出内置工具
 forgex sessions                 # 查看历史会话
 forgex config                   # 查看最终生效配置（Key 脱敏）
-forgex policy explain [--json]  # 查看生效权限矩阵（模式 × 风险级、审批开关与覆盖项）
+forgex policy explain [--json]  # 查看 yolo 模式下的风险判定与硬拒绝规则
 forgex rpc                      # 启动 stdio JSONL RPC 服务
 ```
 
-`forgex run` 支持 `--session <id>` 继续历史会话，`--yes` 自动批准本次需要人工确认（ask）的调用；它不能覆盖策略 `deny` 或硬拒绝，也不改变沙箱隔离级别（仅建议在隔离环境使用）。
+`forgex run` 支持 `--session <id>` 继续历史会话，`--yes` 自动确认任务计划以便非交互运行；它不能覆盖硬拒绝、工作区限制或沙箱要求。
 `forgex task usage` 默认不估算费用；可显式传入输入和输出费率，例如
 `forgex task usage --limit 50 3.00 15.00`（分别为 USD/1M 输入 tokens 和 USD/1M 输出 tokens，费率应用于所列所有模型）。
 历史任务没有完整输入/输出 token 明细、明细未持久化或无法与任务总量核对时，会标为不可估算；不会用总 tokens 猜测输入/输出比例。
@@ -135,13 +143,13 @@ forgex rpc                      # 启动 stdio JSONL RPC 服务
 仓库有未提交改动时会直接拒绝，不会 stash/reset。
 `delegate_task` 只在实际会话运行时注册；静态 `forgex tools` 清单不会列出没有执行器的动态工具。会话式 Agent 可一次提交多个独立任务，每个子 Agent 从派发时的 Git 快照创建单独 worktree，完成后返回状态、改动路径和 patch 预览；patch 完整文件默认保存在 `.forgex/subagents/`（与事件日志同目录），不会自动合并回父工作区。父工作区可以有未提交和未跟踪改动，所有 worker 共用同一派发基线。文件工具的读写根限制为 worker 自己的 worktree；命令仍走当前执行策略与审批，worktree 不会限制进程访问外部文件或网络。
 
-父 Agent 对 `delegate_task` 的审批通过后，worker 使用内部 `yolo` 权限模式，不再逐项弹出写入/命令审批。CommandGuard/PolicyEngine 硬拒绝规则以及文件工具的保护路径和 WorkspaceGuard 检查仍然生效；命令进程仍可能访问 worker 目录之外的文件或网络，请只委派可信任务。
+worker 使用内部 `yolo` 权限模式，不逐项弹出写入/命令审批。CommandGuard/PolicyEngine 硬拒绝规则以及文件工具的保护路径和 WorkspaceGuard 检查仍然生效；命令进程仍可能访问 worker 目录之外的文件或网络，请只委派可信任务。
 
 子 Agent 并发通过 `agent.subagentMaxConcurrency` 配置，默认 `3`，可设为 `0` 表示不设并发上限；最大配置值为 `32`。子 Agent 不会继续派生子 Agent。包含 Git 子模块或配置了外部 Git clean/smudge/process filter 的仓库会拒绝派发，避免生成不完整快照或运行仓库配置的外部程序。Git worktree 只隔离工作目录，不是 OS 沙箱，也不限制进程访问工作区以外的文件或网络。
 
 ### MCP stdio 工具服务器
 
-CLI 可通过 `mcp.servers` 启动 MCP stdio 工具服务器，并把发现的工具注册到现有 `ToolDispatcher`。`chat`、`run`、`rpc` 及桌面运行时会显式连接；未配置服务器时不启动子进程。配置示例、环境变量白名单、超时范围及平台限制见 [MCP 集成说明](../../docs/MCP.md)。MCP 子进程以当前用户权限运行，工具需要逐次人工审批且 `yolo` 模式拒绝调用；`forgex config` 会将 `env` 值脱敏显示。当前不提供 MCP server、HTTP/SSE、OAuth、resources 或 prompts。
+CLI 可通过 `mcp.servers` 启动 MCP stdio 工具服务器，并把发现的工具注册到现有 `ToolDispatcher`。`chat`、`run`、`rpc` 及桌面运行时会显式连接；未配置服务器时不启动子进程。配置示例、环境变量白名单、超时范围及平台限制见 [MCP 集成说明](../../docs/MCP.md)。MCP 子进程以当前用户权限运行；在唯一的 yolo 模式下，MCP 工具因缺少宿主隔离保证而被拒绝。`forgex config` 会将 `env` 值脱敏显示。当前不提供 MCP server、HTTP/SSE、OAuth、resources 或 prompts。
 
 ### Skills (`SKILL.md`)
 
@@ -156,7 +164,7 @@ CLI 和桌面 Agent 会发现 `.agents/skills`、`.forgex/skills` 项目目录�
 `forgex rpc` 在标准输入和标准输出上运行 JSONL 协议，供 Python、Go 等宿主进程控制当前 CLI Agent。一个 RPC 子进程绑定一个工作区和一个运行时；模型、权限和配置在启动时读取。
 
 ```bash
-forgex rpc [--config <path>] [--mode readonly|standard|trusted|yolo] [--session <id>] [--plan]
+forgex rpc [--config <path>] [--mode yolo] [--session <id>] [--plan]
 ```
 
 标准输出只包含协议记录，诊断日志写到标准错误。协议提供 `run`、`abort`、输入排队、计划模式、模型角色、消息与会话管理，以及最近一轮指标查询。审批请求会作为 `approval_request` 消息推送；客户端未在配置的审批时限内答复时，审批会被拒绝。RPC 运行继续使用当前 Dispatcher 的策略、路径校验、审批、审计、取消和沙箱执行链。
@@ -206,7 +214,7 @@ forgex rpc [--config <path>] [--mode readonly|standard|trusted|yolo] [--session 
 
 旧式 `model` 配置仍然可用。`/models check <model-id>` 可在实际任务前检查连通性；凭据只从指定环境变量或现有凭据文件读取。
 
-为限制超大数组的配置校验开销，`models`、`security.remoteHosts`、`tools.languageServers` 和 `tools.debugAdapters` 最多各 64 项；`security.workspaceRoots` / `writableRoots` 最多 32 项，`allowedPrograms` 最多 128 项。远程主机的 `aliases` 最多 64 项、`allowedPaths` 最多 128 项；verification 命令最多 32 项，每条 `args` 最多 256 项。超出上限的配置会被拒绝。
+为限制超大数组的配置校验开销，`models`、`security.remoteHosts`、`tools.languageServers` 和 `tools.debugAdapters` 最多各 64 项；`security.workspaceRoots` / `writableRoots` 最多 32 项。远程主机的 `aliases` 最多 64 项、`allowedPaths` 最多 128 项；verification 命令最多 32 项，每条 `args` 最多 256 项。超出上限的配置会被拒绝。
 
 ChatGPT 计划授权是本地开源工具的 Sign in with ChatGPT 流程，用户需在浏览器中同意 `chatgpt.tokens.use.direct` 权限。访问令牌到期后 ForgeX 会刷新并原子更新本机凭据。它只提供模型推理授权，不会启动 Codex Harness；ForgeX 继续使用自己的 Agent Runtime、工具权限和沙箱策略。远程托管或商业部署的授权资格应按 OpenAI 当前接入说明另行确认。
 
@@ -216,11 +224,11 @@ ChatGPT 计划授权是本地开源工具的 Sign in with ChatGPT 流程，用�
 
 Advisor 默认关闭。启用后可按轮检查计划、工具调用、工具结果和最终答复，输出提醒或阻塞意见；Advisor 失败或超时不会阻塞主 Agent。可用 `advisor.modelId` 指定已配置模型，否则使用 reasoning 角色或默认模型。
 
-仓库上下文检索默认关闭。设置 `agent.autoRepositoryContext` 为 `true` 后，主 Agent 每轮会通过只读 `hybrid_search` 检索当前工作区，并把最多 6 条、约 5,000 字符的命中作为不可信上下文提示。检索仍经过工具分发、工作区校验、策略和审计；显式工具白名单未包含 `hybrid_search` 时不会运行，策略要求审批时仍会请求审批。
+仓库上下文检索默认关闭。设置 `agent.autoRepositoryContext` 为 `true` 后，主 Agent 每轮会通过只读 `hybrid_search` 检索当前工作区，并把最多 6 条、约 5,000 字符的命中作为不可信上下文提示。检索仍经过工具分发、工作区校验、策略和审计；显式工具白名单未包含 `hybrid_search` 时不会运行。
 
 ### 项目记忆
 
-项目记忆默认开启，按工作区隔离，默认写入启动目录下的 `.forgex/memory.jsonl`。设置 `memory.enabled` 为 `false` 可完全关闭记忆读写；`autoRecall` 可单独关闭召回，`autoSave` 默认关闭。以 `记住：...` 或 `remember: ...` 开头的明确陈述会生成待审核候选，不会直接成为长期记忆。审核命令：
+项目记忆默认开启，按工作区隔离，默认写入启动目录下的 `.forgex/memory.jsonl`。设置 `memory.enabled` 为 `false` 可完全关闭记忆读写；`autoRecall` 可单独关闭召回，`autoSave` 默认关闭。以 `记住：...` 或 `remember: ...` 开头的明确陈述会生成候选；未开启 `autoSave` 时，候选需在记忆面板审核，开启后通过校验的候选会自动保存。审核命令：
 
 ```text
 /memory candidates
@@ -232,17 +240,16 @@ Advisor 默认关闭。启用后可按轮检查计划、工具调用、工具结
 
 ### 编码与外部工具
 
-- LSP 支持诊断、符号、定义、引用、hover、code actions 和 rename；WorkspaceEdit 先显示逐文件 diff，再由独立写入工具申请审批后应用。
-- 可配置持久 Python/JavaScript 会话和 DAP adapter；每次执行/调试操作需审批，输出限长。它们以 ForgeX 当前 OS 用户权限运行，不是 OS 沙箱。
-- `web_search` 使用 DuckDuckGo，`github_query` 只读查询 GitHub API。浏览器自动化默认关闭；启用时要求配置浏览器和精确主机 allowlist，使用无凭据临时 profile，每次操作都需审批。
-- 高风险工具的完整审批预览必须可核对；预览过长或需要脱敏时会拒绝操作。
+- LSP 支持诊断、符号、定义、引用、hover、code actions 和 rename；WorkspaceEdit 由独立写入工具应用，并经过工作区与受保护路径校验。
+- 可配置持久 Python/JavaScript 会话和 DAP adapter；工具调用不逐项审批，输出限长。它们以 ForgeX 当前 OS 用户权限运行，不是 OS 沙箱。
+- `web_search` 使用 DuckDuckGo，`github_query` 只读查询 GitHub API。浏览器自动化默认关闭；启用时要求配置浏览器和精确主机 allowlist，使用无凭据临时 profile。
 
 ## 安全说明
 
-- 审批按「模式 × 工具风险级」判定，不是所有写操作都会弹窗：默认 `standard` 模式下，`write_file`、`edit_file`、`edit_file_hashline` 会直接修改授权工作区内的代码文件；其他写入工具（如 LSP `apply_workspace_edit`、`ssh_write_file`、记忆写入）与命令执行仍需人工审批。设置 `security.requireApprovalForWrite: true` 可恢复逐次写入审批；`requireApprovalForExecute: false` 可关闭标准模式的命令审批。
-- `readonly` 拒绝全部写入与执行；`trusted` 放行写入，命令与高权限操作仍按配置审批；`yolo` 关闭审批，但硬拒绝规则、受保护路径与执行层沙箱检查仍然生效。
-- 受保护路径（默认 `.git`、`.forgex`、`.env`、`.env.local`、`.env.production`、`.ssh`、`node_modules`）与硬拒绝程序在任何模式下都拒绝，配置无法放宽。
-- 运行 `forgex policy explain [--json]` 查看当前生效的模式 × 风险级矩阵、审批开关与实际覆盖项；矩阵由运行时同一个 `PolicyEngine.evaluate()` 计算。
+- ForgeX 只提供一个放开权限模式 `yolo`，工具调用不逐项审批。旧配置中的 `readonly`、`standard`、`trusted` 会兼容读取并映射为 `yolo`。
+- 放开模式仍执行硬拒绝、受保护路径和工作区校验。`run_command` 需要可用的 OS 沙箱；沙箱缺失或探测失败时拒绝执行。外部 MCP 工具在当前没有宿主隔离保证时仍会被拒绝。
+- 受保护路径（默认 `.git`、`.forgex`、`.env`、`.env.local`、`.env.production`、`.ssh`、`node_modules`）与硬拒绝程序无法通过权限模式放开。
+- 运行 `forgex policy explain [--json]` 查看放开模式下各风险级的判定和硬拒绝规则。
 - 审计日志写入 `~/.forgex/audit.jsonl`，敏感字段会脱敏。
 - 会话、审计、指标与任务状态默认保存在当前工作区的 `.forgex/events.jsonl`。
 - 临时目录 / Git worktree 只隔离文件视图；Rust 执行器或受限 Node runner 只提供超时、输出限额与进程树清理——

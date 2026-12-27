@@ -268,7 +268,7 @@ export async function doctorCommand(args: ParsedArgs, options: { cwd: string }):
     checks.push({
       name: '权限策略',
       status: 'ok',
-      detail: `mode=${loaded.config.security.mode} 写审批=${loaded.config.security.requireApprovalForWrite} 执行审批=${loaded.config.security.requireApprovalForExecute}`,
+      detail: `mode=${loaded.config.security.mode} 逐项审批=关闭`,
     });
   }
 

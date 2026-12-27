@@ -220,17 +220,17 @@ CLI 的 `forgex run --workflow <id>` 已接入工作流节点执行：`workflow-
 | `delegate_task` | 非 Windows SRT 后端，且注入了 `delegateTask` | execute |
 | `memory_search` / `memory_propose` / `memory_update` / `memory_forget` | `memory.enabled` | read / write |
 
-### 8.3 逐次审批的高风险工具
+### 8.3 唯一权限模式
 
-`lsp`、`apply_workspace_edit`、`code_session`、`dap_debug`、`browser_automation` 以及三个记忆写入工具设置了 `alwaysRequireApproval: true`，即使处于 `trusted` / `yolo` 模式也逐次请求审批。其中 `apply_workspace_edit`、`code_session`、`dap_debug`、`browser_automation` 还要求 `requireCompleteApprovalPreview`，预览未展示完整则拒绝执行。
+CLI、桌面与 SDK 使用唯一的 `yolo` 权限模式，不对工具调用逐项审批。旧 CLI 配置值 `readonly`、`standard`、`trusted` 会映射到 `yolo`；旧的审批开关与工具 `allow` / `ask` 覆盖不再生效。工具级 `deny`、受保护路径、WorkspaceGuard、CommandGuard 与 fail-closed OS 沙箱仍在执行路径中。
 
-远端工作工具（`ssh_exec` 等）**不**设置 `alwaysRequireApproval`：是否审批由 PolicyEngine 按权限模式判定（`standard` 下命令默认需审批、远端写入需审批，`trusted` 下执行按 `requireApprovalForExecute`、`yolo` 放行）。标准模式默认自动放行仅限本地工作区的普通文件编辑工具。目录边界（`remoteRoot` + `..`/软链接复核）与破坏性程序拒绝在所有模式下都生效。
+MCP 工具因缺少宿主隔离保证而由策略层拒绝。`/plan` 通过单独的只读标记拒绝写入和命令，不构成第二个权限模式。任务计划确认和工作流显式人工审批仍由任务生命周期处理。
 
 `workspaceMode: 'remote'`（桌面端“把远端目录作为项目打开”）只注册 `ssh_*` 与 `web_search` / `github_query` / 记忆工具，本地文件、命令与 Git 工具全部不注册。此时本地 cwd 只是 `userData/remote-projects/` 下的占位目录，用于承载会话库与配置；项目绑定的主机在注入白名单时用**用户选定的远端目录**覆盖 `remoteRoot`（面板支持从 `/` 开始浏览或直接输入任意绝对路径，`/` 本身不能作为项目根）。桌面端 Chat 为纯对话，会传空工具白名单；远端项目不能通过 Chat 调用 SSH 工具。桌面端任务模式与 Git 面板在该模式下禁用并给出明确提示。
 
 ### 8.4 隔离边界
 
-`code_session`、`dap_debug`、`browser_automation`、`ssh_inspect` 与远端工作工具不是沙箱：它们以当前 OS 用户（或远端登录用户）权限运行，审批只控制"是否执行"，不限制进程可访问的文件与网络。详见 [安全设计](SECURITY.md) 第 9 节。
+`code_session`、`dap_debug`、`browser_automation`、`ssh_inspect` 与远端工作工具不是沙箱：它们以当前 OS 用户（或远端登录用户）权限运行，放开模式不会弹逐项确认；其输入校验、路径边界和硬拒绝不能替代 OS 隔离。详见 [安全设计](SECURITY.md) 第 9 节。
 
 ### 8.5 后台任务（Background Tasks）
 

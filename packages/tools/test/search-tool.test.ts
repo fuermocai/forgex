@@ -26,8 +26,7 @@ beforeEach(async () => {
   );
   settings = createDefaultPolicySettings({
     workspaceRoots: [root],
-    mode: 'trusted',
-    requireApprovalForWrite: false,
+    mode: 'yolo',
     commandTimeoutMs: 20_000,
   });
 });

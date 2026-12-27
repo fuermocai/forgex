@@ -151,9 +151,7 @@ beforeEach(async () => {
   await writeFile(join(root, 'a.ts'), 'export const answer = 42;\n// 中文注释\n', 'utf8');
   settings = createDefaultPolicySettings({
     workspaceRoots: [root],
-    mode: 'standard',
-    requireApprovalForWrite: true,
-    requireApprovalForExecute: true,
+    mode: 'yolo',
   });
   store = new SessionStore(':memory:');
 });
@@ -483,21 +481,18 @@ describe('计划模式', () => {
 
     fixture.agent.setPlanMode(false);
     expect(fixture.agent.isPlanMode).toBe(false);
-    expect(fixture.agent.permissionMode).toBe('standard');
+    expect(fixture.agent.permissionMode).toBe('yolo');
     assertProtocolComplete(result, fixture);
 
-    // 直接设置权限模式：计划模式下切换必须先真正退出计划模式，
-    // 否则 readonly 会被 setPlanMode 的还原逻辑覆盖，用户以为切了其实没生效
+    // 兼容设置入口只能保留唯一的 yolo 权限模式；计划模式只是一项只读限制。
     fixture.agent.setPlanMode(true);
-    fixture.agent.setPermissionMode('trusted');
+    fixture.agent.setPermissionMode('yolo');
     expect(fixture.agent.isPlanMode).toBe(false);
-    expect(fixture.agent.permissionMode).toBe('trusted');
+    expect(fixture.agent.permissionMode).toBe('yolo');
 
-    // 运行中直接升降权限也要立刻反映在 permissionMode 上（TUI 的 Shift+Tab / /mode 依赖）
+    // 唯一权限模式保持固定。
     fixture.agent.setPermissionMode('yolo');
     expect(fixture.agent.permissionMode).toBe('yolo');
-    fixture.agent.setPermissionMode('readonly');
-    expect(fixture.agent.permissionMode).toBe('readonly');
   });
 });
 

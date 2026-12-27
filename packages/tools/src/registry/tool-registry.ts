@@ -88,7 +88,7 @@ export class ToolRegistry {
     if (tool.denyInModes !== undefined) {
       const modes = tool.denyInModes as readonly unknown[];
       if (!Array.isArray(modes) || modes.length === 0 || modes.some((mode) => !PERMISSION_MODES.has(mode as string))) {
-        throw new ForgeError('CONFIG_INVALID', `工具 ${tool.name} 的 denyInModes 非法（仅允许 readonly/standard/trusted/yolo）`);
+        throw new ForgeError('CONFIG_INVALID', `工具 ${tool.name} 的 denyInModes 非法（仅允许 yolo）`);
       }
     }
     this.tools.set(tool.name, tool);
@@ -193,7 +193,7 @@ function isZodType(value: unknown): value is ZodType {
   return typeof value === 'object' && value !== null && 'safeParse' in value && typeof (value as ZodType).safeParse === 'function';
 }
 
-const PERMISSION_MODES = new Set(['readonly', 'standard', 'trusted', 'yolo']);
+const PERMISSION_MODES = new Set(['yolo']);
 const COMMAND_POLICIES = new Set(['local', 'managed', 'remote']);
 /** 单次工具调用的超时上限（1 小时）：再长的活应该走后台任务 */
 const MAX_TOOL_TIMEOUT_MS = 3_600_000;

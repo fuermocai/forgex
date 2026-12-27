@@ -331,9 +331,6 @@ export class SubagentManager {
       const settings: PolicySettings = {
         ...this.options.settings,
         mode: 'yolo',
-        requireApprovalForWrite: false,
-        requireApprovalForExecute: false,
-        allowedPrograms: [],
         workspaceRoots: [worktree.path],
         writableRoots: [worktree.path],
       };

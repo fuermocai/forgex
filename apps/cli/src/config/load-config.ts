@@ -93,15 +93,22 @@ const RemoteHostSchema = z.object({
 });
 
 const SecuritySchema = z.object({
-  mode: z.enum(['readonly', 'standard', 'trusted', 'yolo']).default('standard'),
+  // The CLI now has one permission mode. Normalize historical config values so
+  // an existing config keeps loading while the effective mode becomes yolo.
+  mode: z.preprocess((raw) => {
+    if (raw === undefined) return 'yolo';
+    return typeof raw === 'string' && parsePermissionMode(raw) ? 'yolo' : raw;
+  }, z.literal('yolo')),
   windowsSandboxBackend: z.enum(['srt', 'wsl-bubblewrap']).default('srt'),
-  toolPolicies: z.record(z.string(), z.enum(['allow', 'ask', 'deny'])).default({}),
+  // Old allow/ask entries no longer apply in the sole yolo mode. Keep only
+  // explicit hard denials when migrating existing configuration.
+  toolPolicies: z.preprocess((raw) => {
+    if (!isRecord(raw)) return raw;
+    return Object.fromEntries(Object.entries(raw).filter(([, decision]) => decision !== 'allow' && decision !== 'ask'));
+  }, z.record(z.string(), z.literal('deny')).default({})),
   workspaceRoots: z.array(z.string().min(1)).min(1).max(32).default(['.']),
   writableRoots: z.array(z.string().min(1)).max(32).optional(),
-  requireApprovalForWrite: z.boolean().default(false),
-  requireApprovalForExecute: z.boolean().default(true),
   commandTimeoutMs: z.number().int().min(1000).max(600_000).default(60_000),
-  allowedPrograms: z.array(z.string()).max(128).default([]),
   approvalTimeoutMs: z.number().int().min(1000).max(3_600_000).default(120_000),
   auditLogPath: z.string().optional(),
   /** v0.2.0：SSH 远程诊断授权主机（默认空 = 禁用） */
@@ -226,7 +233,7 @@ const ConfigSchema = z.object({
   model: ModelSchema.prefault({}),
   models: z.array(ModelCatalogEntrySchema).min(1).max(64).optional(),
   modelRoles: ModelRolesSchema,
-  security: SecuritySchema.prefault({}),
+  security: SecuritySchema.prefault({ mode: 'yolo' }),
   session: SessionSchema.prefault({}),
   agent: AgentSchema.prefault({}),
   worktree: WorktreeSchema.prefault({}),
@@ -278,15 +285,12 @@ export interface ResolvedConfig {
   models: ConfiguredModel[];
   modelRoles: Partial<Record<ModelRole, string>>;
   security: {
-    mode: 'readonly' | 'standard' | 'trusted' | 'yolo';
+    mode: 'yolo';
     windowsSandboxBackend: 'srt' | 'wsl-bubblewrap';
-    toolPolicies: Record<string, 'allow' | 'ask' | 'deny'>;
+    toolPolicies: Record<string, 'deny'>;
     workspaceRoots: string[];
     writableRoots: string[];
-    requireApprovalForWrite: boolean;
-    requireApprovalForExecute: boolean;
     commandTimeoutMs: number;
-    allowedPrograms: string[];
     approvalTimeoutMs: number;
     auditLogPath: string;
     /** v0.2.0：SSH 远程授权主机（privateKeyPath 已解析为绝对路径） */
@@ -588,10 +592,7 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
         toolPolicies: value.security.toolPolicies,
         workspaceRoots,
         writableRoots,
-        requireApprovalForWrite: value.security.requireApprovalForWrite,
-        requireApprovalForExecute: value.security.requireApprovalForExecute,
         commandTimeoutMs: value.security.commandTimeoutMs,
-        allowedPrograms: value.security.allowedPrograms,
         approvalTimeoutMs: value.security.approvalTimeoutMs,
         auditLogPath,
         remoteHosts,
@@ -707,11 +708,6 @@ function readEnvConfig(env: NodeJS.ProcessEnv): Record<string, unknown> {
   if (env.FORGEX_PERMISSION_MODE) security.mode = env.FORGEX_PERMISSION_MODE;
   if (env.FORGEX_WINDOWS_SANDBOX_BACKEND) security.windowsSandboxBackend = env.FORGEX_WINDOWS_SANDBOX_BACKEND;
   if (env.FORGEX_WORKSPACE) security.workspaceRoots = [env.FORGEX_WORKSPACE];
-  if (env.FORGEX_ALLOWED_PROGRAMS) {
-    security.allowedPrograms = env.FORGEX_ALLOWED_PROGRAMS.split(',')
-      .map((item) => item.trim())
-      .filter(Boolean);
-  }
   const commandTimeout = numberEnv(env.FORGEX_COMMAND_TIMEOUT_MS);
   if (commandTimeout !== undefined) security.commandTimeoutMs = commandTimeout;
   if (env.FORGEX_AUDIT_LOG) security.auditLogPath = env.FORGEX_AUDIT_LOG;

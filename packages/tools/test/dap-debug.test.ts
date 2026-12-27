@@ -21,7 +21,7 @@ process.stdin.on('data',chunk=>{buffer=Buffer.concat([buffer,chunk]);for(;;){con
 beforeEach(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), 'forgex-dap-')));
   await writeFile(join(root, 'sample.py'), 'print("hello")\n', 'utf8');
-  settings = createDefaultPolicySettings({ workspaceRoots: [root], mode: 'standard' });
+  settings = createDefaultPolicySettings({ workspaceRoots: [root], mode: 'yolo' });
   manager = new DapSessionManager();
 });
 

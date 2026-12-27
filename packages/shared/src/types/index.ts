@@ -81,8 +81,8 @@ export interface ChatMessage {
  */
 export type RiskLevel = 'read' | 'write' | 'execute' | 'privileged';
 
-/** 权限模式（由用户配置决定，模型无权修改） */
-export type PermissionMode = 'readonly' | 'standard' | 'trusted' | 'yolo';
+/** ForgeX 的唯一权限模式；模型无权修改。 */
+export type PermissionMode = 'yolo';
 
 /** 策略判定结果 */
 export type PolicyDecision = 'allow' | 'ask' | 'deny';
@@ -242,15 +242,13 @@ export interface ToolDefinition<Input = unknown, Output = JsonValue> {
   /** Zod schema —— 既用于运行时校验，也用于生成 JSON Schema 给模型 */
   readonly parameters: ZodType<Input>;
   readonly riskLevel: RiskLevel;
-  /** Requests approval for every call outside yolo mode; hard policy denials still apply in every mode. */
-  readonly alwaysRequireApproval?: boolean;
   /**
    * Permission modes where this tool is always denied, even if the mode would otherwise allow it.
-   * Declared by the tool, enforced by PolicyEngine before the mode matrix.
+   * Declared by the tool and enforced by PolicyEngine before other policy checks.
    */
   readonly denyInModes?: readonly PermissionMode[];
   /**
-   * 写入/执行目标的落盘范围。默认 `filesystem`：写工具必须在审批前给出可校验的本地路径，
+   * 写入/执行目标的落盘范围。默认 `filesystem`：写工具必须在执行前给出可校验的本地路径，
    * 否则 Dispatcher 直接拒绝（`write_path_undeclared`）。作用于记忆库、远端主机等
    * 不落本地文件的写工具应声明 `virtual`。
    */
@@ -569,16 +567,16 @@ export interface RunMetrics {
 
 export interface PolicySettings {
   mode: PermissionMode;
-  /** Optional exact tool-name overrides; deny is hard, allow/ask refine the mode default. */
-  toolPolicies?: Record<string, PolicyDecision>;
+  /** Internal plan-only restriction; does not create a second permission mode. */
+  readOnly?: boolean;
+  /** Optional exact tool-name hard denials. */
+  toolPolicies?: Record<string, 'deny'>;
   /** 授权工作区根目录（绝对路径） */
   workspaceRoots: string[];
   /** 额外允许写入的根目录（默认等于 workspaceRoots） */
   writableRoots: string[];
   /** 即使在可写目录内也禁止写入的路径（如 .git、node_modules） */
   protectedPaths: string[];
-  /** 允许直接执行的程序名白名单；为空表示全部需要审批 */
-  allowedPrograms: string[];
   /** 始终拒绝的程序名 */
   deniedPrograms: string[];
   /** 始终拒绝的 argv 模式（正则字符串），用于拦截危险参数组合 */
@@ -590,10 +588,6 @@ export interface PolicySettings {
   envAllowlist: string[];
   /** 单条命令最大执行时长（毫秒） */
   commandTimeoutMs: number;
-  /** 文件写入前是否必须人工审批 */
-  requireApprovalForWrite: boolean;
-  /** 命令执行前是否必须人工审批 */
-  requireApprovalForExecute: boolean;
   /** 审计日志文件路径（JSONL）；为空则只写会话库 */
   auditLogPath?: string;
   /**

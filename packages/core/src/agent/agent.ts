@@ -203,7 +203,6 @@ export class Agent {
   private firstRun = true;
   private planMode = false;
   /** 进入计划模式前的权限模式，退出时还原 */
-  private modeBeforePlan: PermissionMode | null = null;
   private readonly queuedInputs: QueuedAgentInput[] = [];
   private running = false;
   private readonly extensions = new ExtensionRegistry();
@@ -873,46 +872,22 @@ export class Agent {
 
     if (this.memory.autoSave) {
       for (const candidate of candidates) {
-        const request = {
-          id: uuid(),
-          tool: 'memory_candidate_save',
-          riskLevel: 'write' as const,
-          reason: '用户显式提出的项目记忆自动保存需要审批',
-          input: redactValue({ candidateId: candidate.id, key: candidate.input.key, content: candidate.input.content }) as JsonValue,
-          preview: redactValue(candidate.input.content) as string,
-        };
-        this.events.emit({ type: 'approval:required', request, ts: Date.now() });
-        const decision = await this.approvals.request(request, signal);
-        this.events.emit({ type: 'approval:resolved', id: request.id, decision, ts: Date.now() });
-        this.activeMetrics?.recordApproval();
-        await this.audit.record({
-          type: 'approval',
-          sessionId: this.sessionId,
-          tool: request.tool,
-          riskLevel: request.riskLevel,
-          decision,
-          reason: request.reason,
-          actor: 'user',
-          input: request.input,
-        });
-        if (decision === 'approved') {
-          try {
-            const approved = this.memory.manager.approveCandidate(candidate.id, this.workspaceRoot);
-            if (approved.result.conflict) {
-              this.events.emit({ type: 'notice', level: 'warn', message: `记忆候选 ${candidate.id} 与已有用户事实冲突，仍待审核；请先拒绝该候选，再用“记住：...”提交修正版`, ts: Date.now() });
-            } else {
-              this.store?.appendEvent('memory.candidate.approved', {
-                sessionId: this.sessionId,
-                candidateId: candidate.id,
-                memoryId: approved.result.entry.id,
-              });
-            }
-          } catch (error) {
-            this.logger?.warn('记忆候选审批后写入失败', {
+        try {
+          const approved = this.memory.manager.approveCandidate(candidate.id, this.workspaceRoot);
+          if (approved.result.conflict) {
+            this.events.emit({ type: 'notice', level: 'warn', message: `记忆候选 ${candidate.id} 与已有用户事实冲突，仍待审核；请先拒绝该候选，再用“记住：...”提交修正版`, ts: Date.now() });
+          } else {
+            this.store?.appendEvent('memory.candidate.approved', {
+              sessionId: this.sessionId,
               candidateId: candidate.id,
-              error: error instanceof Error ? error.message : String(error),
+              memoryId: approved.result.entry.id,
             });
           }
+        } catch (error) {
+          this.logger?.warn('记忆候选自动保存失败', {
+            candidateId: candidate.id,
+            error: error instanceof Error ? error.message : String(error),
+          });
         }
       }
     }
@@ -983,7 +958,7 @@ export class Agent {
     return this.provider;
   }
 
-  /** 当前权限模式（计划模式开启时为 readonly） */
+  /** 当前唯一权限模式；计划模式用独立只读标记限制写入。 */
   get permissionMode(): PermissionMode {
     return this.settings.mode;
   }
@@ -1031,21 +1006,14 @@ export class Agent {
    * 计划模式开关。
    *
    * 开启时同时做两件事（缺一不可）：
-   *  1. 权限模式强制为 readonly —— 即使模型执意调用 edit_file/run_command 也会被策略拒绝；
+   *  1. 独立只读限制拒绝 edit_file/run_command；
    *  2. 系统提示词追加"只输出计划、不执行修改"的约束 —— 让模型主动先规划。
-   * 关闭时还原进入前的权限模式。
+   * 关闭时清除只读限制，恢复唯一的 yolo 权限模式。
    */
   setPlanMode(enabled: boolean): void {
     if (enabled === this.planMode) return;
     this.planMode = enabled;
-
-    if (enabled) {
-      this.modeBeforePlan = this.settings.mode;
-      this.settings.mode = 'readonly';
-    } else if (this.modeBeforePlan !== null) {
-      this.settings.mode = this.modeBeforePlan;
-      this.modeBeforePlan = null;
-    }
+    this.settings.readOnly = enabled;
 
     this.context.setSystemPrompt(this.activeSystemPrompt());
     this.events.emit({
@@ -1059,18 +1027,13 @@ export class Agent {
   }
 
   /**
-   * 运行时直接设置权限模式（TUI 的 Shift+Tab 与 `/mode`、纯文本模式的 `/mode` 都走这里）。
-   *
-   * 关键点：如果当前处于计划模式，先真正退出计划模式再落目标权限。
-   * 否则 `settings.mode` 会被计划模式的 readonly 残留覆盖，用户以为切到了 trusted
-   * 实际仍然只读——这类"看起来切了但没生效"的安全配置差异必须避免。
-   * 与 setPlanMode 一样发 notice，TUI / 纯文本两种渲染都能立刻看到结果。
+   * 兼容运行时权限设置入口。唯一有效模式为 yolo。
    */
   setPermissionMode(mode: PermissionMode): void {
     const wasPlan = this.planMode;
     if (wasPlan) {
       this.planMode = false;
-      this.modeBeforePlan = null;
+      this.settings.readOnly = false;
       this.context.setSystemPrompt(this.activeSystemPrompt());
     }
 

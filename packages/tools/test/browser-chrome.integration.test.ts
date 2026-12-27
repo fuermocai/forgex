@@ -17,7 +17,7 @@ describe('BrowserSessionManager real Chromium smoke test', () => {
     if (!address || typeof address === 'string') throw new Error('Local test server did not bind an ephemeral port');
     const host = `127.0.0.1:${address.port}`;
     const root = process.cwd();
-    const settings = createDefaultPolicySettings({ workspaceRoots: [root], mode: 'standard' });
+    const settings = createDefaultPolicySettings({ workspaceRoots: [root], mode: 'yolo' });
     const ctx: ToolContext = {
       sessionId: 'browser-chrome-smoke',
       workspaceRoot: root,

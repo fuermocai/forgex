@@ -103,7 +103,7 @@ export function createMyTool(): ToolDefinition<Input> {
 3. 在 `packages/tools/src/index.ts` 导出，并加入 `createBuiltinTools()`。注意两种注册方式：
    - **无条件注册**：直接放进 `tools` 数组（如 `createReadFileTool()`）。
    - **条件注册**：依赖配置或外部进程的工具必须用展开语法按条件注入，避免把用不到的 Schema 发给模型。例如 `...(hasLanguageServers ? [createLspTool(...)] : [])`。如果新增条件工具，需要同时在 `create-runtime.ts` 传入对应选项。
-4. 高风险工具的额外声明：`alwaysRequireApproval: true`（无视 `trusted`/`yolo` 逐次审批）、`requireCompleteApprovalPreview: true` + `maxApprovalPreviewChars`（预览不完整则拒绝执行）、`getApprovalPreview` / `getApprovalPaths`（给审批卡片提供预览）。
+4. 工具调用使用唯一的 `yolo` 权限模式，不提供逐次审批字段。写工具必须声明可校验路径，继续使用 `pathScope`、`getApprovalPaths` 和 `getResourceAccess` 参与工作区边界校验。
 5. 在 `packages/tools/test/` 下新增或扩展测试（按能力分文件，不要都塞进 `tools.test.ts`）：
    - 正常路径（真实文件/系统）；
    - 权限拒绝路径（通过 Dispatcher 或 PolicyEngine）；
@@ -291,7 +291,7 @@ Benchmark 使用本地假模型 + 真实工具：
 - `forgex doctor`：优先运行，检查 Node、配置、工作区、事件日志、rg/git、诊断能力。
 - `forgex config`：确认配置来源与最终值（Key 脱敏）。
 - 模型请求失败：检查 `baseUrl` 是否包含 `/v1`、网关是否要求额外 header、是否禁用 SSE。
-- 工具总是被拒绝：检查 `mode`、`requireApprovalForWrite/Execute`、是否处于非交互环境（默认拒绝）。
+- 工具被拒绝：检查工具级 `deny`、保护路径、工作区根、CommandGuard 和 OS 沙箱探测结果。
 - 端口诊断为 `found=false`：确认服务是否真的监听、是否绑定到其他地址/协议。
 - 事件日志不可读：确认 `FORGEX_DB_PATH`（默认 `.forgex/events.jsonl`）指向的文件及其目录可读写。
 - Windows 下中文乱码：源文件使用 UTF-8；诊断工具对 UTF-16LE 日志做了兼容。

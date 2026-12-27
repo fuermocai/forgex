@@ -1,5 +1,5 @@
 /**
- * 场景组 2：计划生成校验（T05a–e）与"被拒绝就不执行"（T06a–c）。
+ * 场景组 2：计划生成校验（T05a–e）与计划确认（T06a–c）。
  *
  * 这一组的共同要求：**计划不合法或用户没同意时，一个工具都不能跑**。
  * 因此断言重点是 `auditEmptyTools` 与 `noSideEffects`，而不是错误文案。
@@ -33,7 +33,7 @@ const WOULD_MUTATE_TURNS = [
   { text: '已修改。' },
 ];
 
-/** 与上面两步计划匹配的轮次：先读（允许），再改（在 standard 模式需要审批） */
+/** 与上面两步计划匹配的轮次：先读，再改；任务计划本身仍需确认。 */
 const READ_THEN_MUTATE_TURNS = [
   { toolCalls: [{ name: 'read_file', arguments: { path: 'app.js' } }] },
   { text: '已读取 app.js。' },
@@ -124,42 +124,35 @@ export const planningScenarios = [
 
   {
     id: 'T06b',
-    name: '工具审批被拒（非交互自动拒绝）→ 不产生副作用',
+    name: '放开权限不替代非交互任务计划确认',
     tags: ['approval'],
     critical: true,
     prompt: '把 app.js 的 mode 改成 prod',
     files: { 'app.js': APP_JS },
-    config: {
-      mode: 'standard',
-      requireApprovalForWrite: true,
-      requireApprovalForExecute: true,
-    },
-    // 注意：不传 --yes，且 --json 使 CLI 走非交互分支 → 审批一律拒绝
+    // 不传 --yes，且 --json 使 CLI 走非交互分支；工具权限放开不会自动确认整份任务计划。
     model: {
       plan: { steps: [VALID_STEP_1, VALID_STEP_2] },
       turns: READ_THEN_MUTATE_TURNS,
     },
     cliArgs: [],
     expect: {
-      taskStatus: 'failed',
+      taskStatus: 'aborted',
       exitCode: 1,
-      dbStatus: 'failed',
       noSideEffects: true,
       gateVerdict: null,
+      auditEmptyTools: true,
     },
     async verify(ctx) {
-      const approvals = ctx.audit.filter((e) => e.type === 'approval');
-      const denied = approvals.filter((e) => e.decision === 'denied');
       return [
         {
-          name: '审计记录了被拒绝的审批',
-          pass: denied.length > 0,
-          actual: approvals.map((e) => `${e.tool}:${e.decision}`),
+          name: '未确认计划前没有工具调用',
+          pass: !ctx.audit.some((e) => e.type === 'tool_call' || e.type === 'tool_result'),
+          actual: ctx.audit.filter((e) => e.type === 'tool_call' || e.type === 'tool_result').map((e) => `${e.type}:${e.tool}`),
         },
         {
-          name: '被拒绝的工具没有产生 tool_result(ok)',
-          pass: !ctx.audit.some((e) => e.type === 'tool_result' && e.tool === 'edit_file' && e.ok === true),
-          actual: ctx.audit.filter((e) => e.type === 'tool_result').map((e) => `${e.tool}:${e.ok}`),
+          name: '未确认计划前没有执行记录',
+          pass: ctx.db.runs.length === 0,
+          actual: ctx.db.runs.length,
         },
       ];
     },

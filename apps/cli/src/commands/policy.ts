@@ -2,7 +2,7 @@
  * forgex policy explain：打印当前生效的权限矩阵。
  *
  * 为什么需要这个命令：
- *  - 审批行为由"模式 × 风险级 × requireApprovalFor* × toolPolicies"共同决定，
+ *  - 放开模式的判定仍受硬拒绝、路径和工具 deny 策略影响，
  *    只读 README 很容易记成"所有写操作都会弹窗"；
  *  - 矩阵直接调用 PolicyEngine.evaluate() 计算，保证输出与运行时判定同源；
  *  - 支持 --json，便于部署脚本或桌面端复用同一份结果。
@@ -58,10 +58,7 @@ export function policyCommand(args: ParsedArgs, options: { cwd: string }): numbe
     writableRoots: security.writableRoots,
     mode: security.mode,
     toolPolicies: security.toolPolicies,
-    allowedPrograms: security.allowedPrograms,
     commandTimeoutMs: security.commandTimeoutMs,
-    requireApprovalForWrite: security.requireApprovalForWrite,
-    requireApprovalForExecute: security.requireApprovalForExecute,
     auditLogPath: security.auditLogPath,
     remoteHosts: security.remoteHosts,
   });
@@ -80,7 +77,7 @@ export function policyCommand(args: ParsedArgs, options: { cwd: string }): numbe
 /**
  * 渲染人类可读的矩阵。
  *
- * 决策列固定为四档模式；第一列用 string-width 计算宽度，避免中文场景名
+ * 当前只展示唯一的 yolo 权限模式；第一列用 string-width 计算宽度，避免中文场景名
  * 把表格挤歪（`padEnd` 按码点计数，中文会少补空格）。
  */
 export function renderPolicyExplanation(explanation: PolicyExplanation, meta: PolicyExplanationMeta): string {
@@ -89,8 +86,7 @@ export function renderPolicyExplanation(explanation: PolicyExplanation, meta: Po
 
   lines.push(`ForgeX 生效权限策略（schema ${explanation.schemaVersion}）`);
   lines.push(`当前模式：${explanation.mode}`);
-  lines.push(`写入审批：${explanation.approval.requireApprovalForWrite ? '需要（requireApprovalForWrite=true）' : '按工具（requireApprovalForWrite=false）'}`);
-  lines.push(`命令审批：${explanation.approval.requireApprovalForExecute ? '需要（requireApprovalForExecute=true）' : '关闭（requireApprovalForExecute=false）'}`);
+  lines.push('逐项审批：关闭（当前唯一权限模式为 yolo）');
   lines.push(`配置来源：${meta.sources.join(' > ')}${meta.configPath ? `（${meta.configPath}）` : '（未找到配置文件，使用默认值）'}`);
   lines.push('');
 

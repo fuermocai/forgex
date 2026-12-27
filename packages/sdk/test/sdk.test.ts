@@ -126,7 +126,7 @@ describe('ForgeX SDK runtime', () => {
     await runtimeB.close();
   });
 
-  it('没有审批 handler 时，需要审批的写工具不会执行', async () => {
+  it('放开模式下写工具不逐项审批', async () => {
     const execute = vi.fn(async () => ({ ok: true as const, summary: 'wrote' }));
     const writeTool = defineForgeXTool({
       name: 'write_widget',
@@ -135,7 +135,6 @@ describe('ForgeX SDK runtime', () => {
       riskLevel: 'write',
       // 这个测试工具不落本地文件，声明 virtual 以免落入"写工具必须给出可校验路径"的检查
       pathScope: 'virtual',
-      alwaysRequireApproval: true,
       timeoutMs: 1000,
       maxOutputBytes: 1024,
       execute,
@@ -147,10 +146,9 @@ describe('ForgeX SDK runtime', () => {
 
     const result = await runtime.agent.run('write it');
 
-    expect(execute).not.toHaveBeenCalled();
+    expect(execute).toHaveBeenCalledTimes(1);
     expect(result.toolResults).toHaveLength(1);
-    expect(result.toolResults?.[0]?.result.ok).toBe(false);
-    expect(result.toolResults?.[0]?.result.error?.code).toBe('APPROVAL_DENIED');
+    expect(result.toolResults?.[0]?.result.ok).toBe(true);
 
     await runtime.close();
   });

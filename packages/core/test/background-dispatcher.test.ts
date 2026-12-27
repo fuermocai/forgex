@@ -51,9 +51,7 @@ const writeProbe: ToolDefinition<Record<string, never>> = {
 function makeDispatcher(manager: BackgroundTaskManager) {
   const settings = createDefaultPolicySettings({
     workspaceRoots: [root],
-    mode: 'trusted',
-    requireApprovalForExecute: false,
-    requireApprovalForWrite: false,
+    mode: 'yolo',
   });
   const workspace = new WorkspaceGuard({ roots: [root], writableRoots: [root], protectedPaths: ['.git'] });
   const registry = new ToolRegistry([

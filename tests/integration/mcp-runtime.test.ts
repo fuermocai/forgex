@@ -44,7 +44,7 @@ interface ServerConfig {
 }
 
 async function makeRuntime(options: {
-  mode?: 'standard' | 'trusted' | 'yolo';
+  mode?: 'yolo';
   servers?: ServerConfig[];
   approval?: (request: unknown) => Promise<boolean>;
   modelBaseUrl?: string;
@@ -65,7 +65,7 @@ async function makeRuntime(options: {
         timeoutMs: 5000,
       },
     } : {}),
-    security: { mode: options.mode ?? 'standard', workspaceRoots: [cwd] },
+    security: { mode: options.mode ?? 'yolo', workspaceRoots: [cwd] },
     memory: { enabled: false },
     mcp: {
       servers: (options.servers ?? []).map((server) => ({
@@ -114,8 +114,8 @@ async function startScriptedSkillMcpModel(marker: string): Promise<ScriptedModel
           }
           nextCall = { name: 'mcp_fixture_echo', args: { text: marker } };
         } else {
-          if (!JSON.stringify(body.messages).includes(marker)) throw new Error('MCP result did not contain the reference marker.');
-          content = `Verified ${marker} through MCP.`;
+          if (!JSON.stringify(body.messages).includes('POLICY_DENIED')) throw new Error('MCP hard denial was not returned to the Agent.');
+          content = 'The reference was loaded, and the external MCP call was denied by policy.';
         }
         const toolCalls = nextCall ? [{
           id: `skill-mcp-e2e-${requests.length}`,
@@ -162,14 +162,12 @@ function callTool(name: string, args: Record<string, unknown> = { text: 'from Fo
 }
 
 describe('MCP runtime integration', () => {
-  it('runs an Agent turn that loads a Skill reference and sends its contents through MCP', async () => {
+  it('loads a Skill reference but denies the external MCP call in the single permission mode', async () => {
     const marker = 'REF:SUMMIT-42';
     const model = await startScriptedSkillMcpModel(marker);
     models.push(model);
     const { runtime } = await makeRuntime({
-      mode: 'trusted',
       servers: [{ id: 'fixture' }],
-      approval: async () => true,
       modelBaseUrl: model.baseUrl,
       prepareCwd: async (workspace) => {
         const skillDirectory = join(workspace, '.agents', 'skills', 'e2e-proof');
@@ -195,12 +193,12 @@ describe('MCP runtime integration', () => {
     expect(model.requests).toHaveLength(4);
     expect(model.requests[0]?.tools?.map((tool) => tool.function.name)).toContain('mcp_fixture_echo');
     expect(model.failure).toBeUndefined();
-    expect(mcpResult).toMatchObject({ ok: true, data: { echoed: marker } });
-    expect(result.text).toContain(marker);
+    expect(mcpResult).toMatchObject({ ok: false, error: { code: 'POLICY_DENIED' } });
+    expect(result.text).toContain('denied by policy');
   });
 
-  it('connects, registers MCP tools, and invokes them through ToolDispatcher after approval', async () => {
-    const { runtime } = await makeRuntime({ mode: 'trusted', servers: [{ id: 'fixture' }], approval: async () => true });
+  it('connects and registers MCP tools, but rejects calls before they reach the server', async () => {
+    const { runtime } = await makeRuntime({ servers: [{ id: 'fixture' }] });
     expect(runtime.agent.dispatcher.registeredToolNames()).not.toContain('mcp_fixture_echo');
     await runtime.connectMcp();
     expect(runtime.agent.dispatcher.registeredToolNames()).toContain('mcp_fixture_echo');
@@ -208,69 +206,11 @@ describe('MCP runtime integration', () => {
       sessionId: runtime.agent.sessionId,
       signal: new AbortController().signal,
     });
-    expect(result).toMatchObject({ ok: true, data: { echoed: 'from ForgeX' } });
+    expect(result).toMatchObject({ ok: false, error: { code: 'POLICY_DENIED' } });
     await runtime.connectMcp();
     expect(runtime.agent.dispatcher.registeredToolNames().filter((name) => name === 'mcp_fixture_echo')).toHaveLength(1);
   });
 
-  it('rejects the call when approval is denied', async () => {
-    const { runtime } = await makeRuntime({ mode: 'trusted', servers: [{ id: 'fixture' }], approval: async () => false });
-    await runtime.connectMcp();
-    const result = await runtime.agent.dispatcher.execute(callTool('mcp_fixture_echo'), {
-      sessionId: runtime.agent.sessionId,
-      signal: new AbortController().signal,
-    });
-    expect(result).toMatchObject({ ok: false, error: { code: 'APPROVAL_DENIED' } });
-  });
-
-  it('rejects MCP calls in yolo mode even when the approval handler would approve', async () => {
-    const { runtime } = await makeRuntime({ mode: 'yolo', servers: [{ id: 'fixture' }], approval: async () => true });
-    await runtime.connectMcp();
-    const result = await runtime.agent.dispatcher.execute(callTool('mcp_fixture_echo'), {
-      sessionId: runtime.agent.sessionId,
-      signal: new AbortController().signal,
-    });
-    expect(result).toMatchObject({ ok: false, error: { code: 'POLICY_DENIED' } });
-  });
-
-  it('marks server-reported tool errors as outcome-unknown', async () => {
-    const { runtime } = await makeRuntime({
-      mode: 'trusted',
-      servers: [{ id: 'fixture', args: ['--is-error'] }],
-      approval: async () => true,
-    });
-    await runtime.connectMcp();
-    const result = await runtime.agent.dispatcher.execute(callTool('mcp_fixture_echo'), {
-      sessionId: runtime.agent.sessionId,
-      signal: new AbortController().signal,
-    });
-    expect(result).toMatchObject({ ok: false, error: { code: 'MCP_TOOL_FAILED', outcomeUnknown: true } });
-  });
-
-  it('marks transport failure and cancellation as outcome-unknown', async () => {
-    const crashed = await makeRuntime({
-      mode: 'trusted',
-      servers: [{ id: 'fixture', args: ['--exit-on-call'] }],
-      approval: async () => true,
-    });
-    await crashed.runtime.connectMcp();
-    const transportResult = await crashed.runtime.agent.dispatcher.execute(callTool('mcp_fixture_echo'), {
-      sessionId: crashed.runtime.agent.sessionId,
-      signal: new AbortController().signal,
-    });
-    expect(transportResult).toMatchObject({ ok: false, error: { code: 'MCP_TRANSPORT_FAILED', outcomeUnknown: true } });
-
-    const slow = await makeRuntime({ mode: 'trusted', servers: [{ id: 'fixture' }], approval: async () => true });
-    await slow.runtime.connectMcp();
-    const controller = new AbortController();
-    const pending = slow.runtime.agent.dispatcher.execute(callTool('mcp_fixture_slow', {}), {
-      sessionId: slow.runtime.agent.sessionId,
-      signal: controller.signal,
-    });
-    setTimeout(() => controller.abort(), 50);
-    const cancellationResult = await pending;
-    expect(cancellationResult).toMatchObject({ ok: false, error: { outcomeUnknown: true } });
-  });
 
   it('does not start a process when no servers are configured', async () => {
     const { runtime } = await makeRuntime();

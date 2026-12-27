@@ -19,6 +19,12 @@ pnpm desktop:package:win
 
 The NSIS x64 installer is written to `apps/desktop/release/`. The packaged app includes its own Electron/Node runtime; users do not need Node.js installed.
 
+To build into a fresh output folder without replacing an earlier installer, run this from the repository root:
+
+```powershell
+.\scripts\build-desktop-exe.ps1
+```
+
 ## Conversations and task execution
 
 The desktop uses one conversation workspace and one request input. Without a local project, messages go to a chat session. With a local project, a request starts a task plan; ForgeX shows the plan for approval before execution, then keeps per-step verification, the production quality gate, and the configured task budget. Task progress, results, recovery, reconciliation, and worktree actions stay under **执行详情**. Advanced run options use the project configuration and CLI; the desktop input does not ask users to configure them.
@@ -52,12 +58,12 @@ A saved SSH host with a trusted host-key fingerprint can be opened as a project.
 - The directory you select is the project's authorization boundary: only that directory (and its subtree) is reachable through the remote tools. The host's configured remote working directory is just the default suggestion for the picker; choosing a path outside it does not widen that host's default scope for other sessions, and `/` itself cannot be opened as a project root.
 - A deleted host or a no-longer-trusted fingerprint makes opening fail instead of silently falling back to a local project.
 - Git changes and Tasks are disabled for remote projects: both depend on a local worktree, deterministic verification and the local quality gate. Chat can discuss the remote project but does not execute SSH commands.
-- Remote commands run as the SSH login user on the remote host and are not covered by the local OS sandbox. Host fingerprint checks, workspace policy and approvals apply exactly as for local projects; destructive programs and recursive forced deletes stay hard-denied in every permission mode.
+- Remote commands run as the SSH login user on the remote host and are not covered by the local OS sandbox. Host fingerprint checks and workspace policy still apply; destructive programs and recursive forced deletes stay hard-denied.
 
 ## Security and platform limits
 
 The renderer has Node integration disabled, context isolation and Chromium sandbox enabled, and a small allow-listed IPC API. The main process validates IPC senders and payloads. Agent permissions and OS sandbox support are still determined by the selected project's ForgeX configuration and the current platform provider; the desktop shell does not add a new OS sandbox.
 
-The top-bar permission picker supports `readonly`, `standard`, `trusted`, and `yolo`. A selection applies to the current desktop process, including chat and task runs, and is not written to the project config; restarting ForgeX restores the configured mode. Mode changes are blocked while a chat or task is running. The core policy's hard-deny rules remain in force in every mode.
+The desktop uses the single `yolo` permission mode. Tool calls do not prompt for individual approval; hard-deny rules, workspace checks, protected paths, and fail-closed OS sandbox requirements remain active. Existing project configs with `readonly`, `standard`, or `trusted` are read as `yolo`.
 
 The first packaged target is Windows x64. macOS and Linux packaging will need platform-specific verification, especially for native dependencies and sandbox providers.

@@ -34,8 +34,7 @@ beforeEach(async () => {
   await writeFile(join(root, 'logs', 'app.log'), ['boot', 'start', 'warn: slow', 'error: boom', 'exit'].join('\n'), 'utf8');
   settings = createDefaultPolicySettings({
     workspaceRoots: [root],
-    mode: 'trusted',
-    requireApprovalForWrite: false,
+    mode: 'yolo',
     commandTimeoutMs: 20_000,
   });
 });
@@ -98,7 +97,7 @@ describe('ToolRegistry', () => {
       'lsp', 'apply_workspace_edit', 'code_session', 'dap_debug', 'browser_automation',
     ]));
     for (const name of ['lsp', 'apply_workspace_edit', 'code_session', 'dap_debug', 'browser_automation']) {
-      expect(registry.require(name).alwaysRequireApproval).toBe(true);
+      expect(registry.require(name).riskLevel).toBeDefined();
     }
   });
 
@@ -424,7 +423,6 @@ describe('run_command', () => {
     const yolo = createDefaultPolicySettings({
       workspaceRoots: [root],
       mode: 'yolo',
-      requireApprovalForWrite: false,
       commandTimeoutMs: 20_000,
     });
     const ctx: ToolContext = { ...makeCtx(), policy: yolo };

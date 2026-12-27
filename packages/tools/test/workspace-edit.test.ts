@@ -16,7 +16,7 @@ beforeEach(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), 'forgex-workspace-edit-')));
   await writeFile(join(root, 'a.ts'), 'const a = "😀";\r\n', 'utf8');
   await writeFile(join(root, 'b.ts'), 'const b = 2;\n', 'utf8');
-  settings = createDefaultPolicySettings({ workspaceRoots: [root], mode: 'standard' });
+  settings = createDefaultPolicySettings({ workspaceRoots: [root], mode: 'yolo' });
   store = new WorkspaceEditPreviewStore();
 });
 

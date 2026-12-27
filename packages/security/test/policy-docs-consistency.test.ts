@@ -2,7 +2,7 @@
  * 文档与运行时策略的一致性守卫。
  *
  * `docs/SECURITY.md` 里的模式矩阵是给人读的静态表，`explainPolicy()` 是运行时
- * 判定。两边一旦漂移，用户会按文档预期审批行为。这个测试直接解析文档表格，
+ * 判定。两边一旦漂移，用户会按文档预期判定。这个测试直接解析文档表格，
  * 与默认配置下的解释结果逐格比对；改策略或改表格都会在这里失败。
  */
 import { readFile } from 'node:fs/promises';
@@ -17,7 +17,7 @@ import {
 } from '../src/index.js';
 
 const SECURITY_DOC_PATH = fileURLToPath(new URL('../../../docs/SECURITY.md', import.meta.url));
-const MODE_PATTERN = /`(readonly|standard|trusted|yolo)`/;
+const MODE_PATTERN = /`(yolo)`/;
 
 interface DocRow {
   mode: PermissionMode;
@@ -32,7 +32,7 @@ function splitRow(line: string): string[] {
   return line.split('|').slice(1, -1).map((cell) => cell.trim());
 }
 
-/** write 列在 standard 行是复合描述，按文档原文解析成两档 */
+/** write 列当前只有 allow / deny。 */
 function parseWriteCell(cell: string): { code: string; other: string } {
   if (cell === 'allow' || cell === 'deny') return { code: cell, other: cell };
   if (cell.includes('常规本地文件编辑 allow') && cell.includes('其余 ask')) {
@@ -67,7 +67,7 @@ function decisionOf(explanation: PolicyExplanation, mode: PermissionMode, caseId
 }
 
 describe('docs/SECURITY.md 权限矩阵与 explainPolicy 一致', () => {
-  it('四档模式的每个格子都与运行时判定相同', async () => {
+  it('唯一模式的每个格子都与运行时判定相同', async () => {
     const content = await readFile(SECURITY_DOC_PATH, 'utf8');
     const rows = readDocRows(content);
 

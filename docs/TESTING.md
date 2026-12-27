@@ -39,7 +39,7 @@ ForgeX 的测试分成两个 Vitest 项目，目的不是“跑得快”，而�
 `tests/docs-claims.test.ts` 把关键声明锁在源码上：
 
 - `apps/cli/README.md` 中出现的每个 `forgex <子命令>` 必须在 `apps/cli/src/main.ts` 里有对应分支。
-- README 不得再出现“写文件默认需要审批”这类与 `requireApprovalForWrite=false` 矛盾的表述。
+- 文档应说明唯一 yolo 模式不逐项审批，并准确列出仍生效的硬拒绝、工作区与沙箱边界。
 - MCP 集成目录只能有 stdio 客户端与适配器，源码不得引入 `StreamableHTTP` / `SSEClientTransport`，`docs/MCP.md` 必须保留“不提供 MCP 服务端、HTTP/SSE/WebSocket 传输”的声明。
 - `executeIsolated(` 只能出现在 `packages/tools/src/execution/run-command.ts`；覆盖范围一旦扩大，测试会强制同步安全文档。
 

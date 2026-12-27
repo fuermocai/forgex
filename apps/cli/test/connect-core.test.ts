@@ -132,9 +132,7 @@ describe('配置读写', () => {
   it('readExistingConfig 对缺失文件返回默认值', () => {
     const cfg = readExistingConfig(join(tmpdir(), 'forgex-does-not-exist', 'config.json'));
     expect(cfg.model.model).toBe('local-model');
-    expect(cfg.security.mode).toBe('standard');
-    expect(cfg.security.requireApprovalForWrite).toBe(false);
-    expect(cfg.security.requireApprovalForExecute).toBe(true);
+    expect(cfg.security.mode).toBe('yolo');
   });
 
   it('writeModelSelection 只改 model 段并保留其他字段', async () => {
@@ -182,9 +180,7 @@ describe('配置读写', () => {
       // apiKeyEnv 跟随 baseUrl 反查预设：DeepSeek 端点就该是 DEEPSEEK_API_KEY，
       // 否则 /key 落盘位置和配置声明不一致，下次启动读不到
       expect(written.model.apiKeyEnv).toBe('DEEPSEEK_API_KEY');
-      expect(written.security.mode).toBe('standard');
-      expect(written.security.requireApprovalForWrite).toBe(false);
-      expect(written.security.requireApprovalForExecute).toBe(true);
+      expect(written.security.mode).toBe('yolo');
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

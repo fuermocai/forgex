@@ -157,7 +157,7 @@ Pass@1 = 每题首次尝试的独立验收成功率；solvedNonCompleted 统计�
 ## 安全与限制
 
 - 仅评测可信源码和自有仓库，推荐在可丢弃 VM/低权限专用用户中运行；不要在生产服务器、带生产 SSH Key/云凭据的账号下运行。
-- ForgeX 使用 trusted 模式、工作区路径校验及无交互审批，**不保证 OS 级命令隔离**；Codex 使用 workspace-write。临时 Git 仓库不是安全沙箱。独立验收会执行修改后的源码；验收进程减少继承的环境变量并使用临时 HOME，但不是 OS 沙箱。
+- ForgeX 使用 yolo 模式、工作区路径校验及硬拒绝规则，**不保证 OS 级命令隔离**；Codex 使用 workspace-write。临时 Git 仓库不是安全沙箱。独立验收会执行修改后的源码；验收进程减少继承的环境变量并使用临时 HOME，但不是 OS 沙箱。
 - Windows 目前要求原生 codex.exe 在 PATH 中，npm .cmd shim 不在本版本支持范围内；优先使用 Linux/WSL。订阅模式下两个客户端必须在当前账号和平台支持 ChatGPT 计划授权；API Key 模式仅支持 ForgeX，不绕过平台限制。
 - 初版只提供本地真实源码切片集，暂未提供全仓库 SWE-bench 适配、完整容器沙箱、自动恢复中断任务、严格同模型/同推理强度控制或实际账单数据。
 - 离线 CI 仅运行 selftest / dry-run，不调用真实模型；真实评测由维护者在本地显式运行。

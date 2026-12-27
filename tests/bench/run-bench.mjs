@@ -138,9 +138,7 @@ async function runTask({ baseUrl, workspace, mode, index, port }) {
   const audit = new AuditLogger({ sinks: [new MemoryAuditSink(100)] });
   const settings = createDefaultPolicySettings({
     workspaceRoots: [workspace],
-    mode: 'standard',
-    requireApprovalForWrite: false,
-    requireApprovalForExecute: false,
+    mode: 'yolo',
   });
   const provider = createProvider({
     baseUrl,

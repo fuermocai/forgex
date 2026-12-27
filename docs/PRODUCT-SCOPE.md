@@ -4,7 +4,7 @@
 
 ForgeX 只做一个楔子：**受控内网里的运维 + 改码 Agent**。
 
-它服务的场景是：工程师在一个受管工作区里，让 Agent 读代码、改代码、跑测试，并通过 SSH / DevOps 工具诊断和操作内网主机；每一次写文件、执行命令、访问远端都要留下可审计的记录，危险动作默认被策略拦住。不是“什么都能干的通用 Agent”，而是“在受控环境里能把事做完、且事后说得清”的 Agent。
+它服务的场景是：工程师在一个受管工作区里，让 Agent 读代码、改代码、跑测试，并通过 SSH / DevOps 工具诊断和操作内网主机；每一次写文件、执行命令、访问远端都要留下可审计的记录，危险动作默认被策略拦住。工具调用不逐项审批，计划和明确的工作流审批节点仍由用户确认。
 
 ## 为什么选这个楔子
 
@@ -19,9 +19,9 @@ ForgeX 只做一个楔子：**受控内网里的运维 + 改码 Agent**。
 | 能力 | 默认状态 | 边界 |
 | --- | --- | --- |
 | 本地读/写/搜索/编辑 | 开启 | 受 `WorkspaceGuard`、受保护路径与策略约束 |
-| `run_command` | 开启，执行前审批 | `shell: false`，`CommandGuard` 硬拒绝，按平台探针路由 OS 沙箱 |
-| SSH 远端检查/执行 | 配置主机后开启 | 远端命令不受本地 OS 沙箱隔离；逐次审批与审计 |
-| DevOps 诊断 | 开启 | 只读诊断优先；变更类操作走命令审批 |
+| `run_command` | 开启，不逐项审批 | `shell: false`，`CommandGuard` 硬拒绝，按平台探针路由 OS 沙箱 |
+| SSH 远端检查/执行 | 配置主机后开启 | 远端命令不受本地 OS 沙箱隔离；工作区策略与审计仍生效 |
+| DevOps 诊断 | 开启 | 只读诊断优先；命令仍受硬拒绝与沙箱规则约束 |
 | Git worktree 隔离 | 开启 | 只隔离文件视图，不提供进程/网络隔离 |
 | 审批、审计、策略解释 | 开启 | `forgex policy explain` 是策略的唯一可读说明入口 |
 | 子 Agent 并行 | 开启（Windows SRT 后端除外） | 共用任务预算；每个 worker 独立 worktree |
@@ -35,7 +35,7 @@ ForgeX 只做一个楔子：**受控内网里的运维 + 改码 Agent**。
 | 浏览器自动化 | 关闭 | `tools.browserAutomation.enabled=true` 且配置命令 | 外部浏览器进程不在 ForgeX 沙箱内；按 host 白名单 |
 | 代码执行会话（Node/Python REPL） | 关闭 | `tools.codeExecution.enabled=true` | 长驻进程，资源与清理由会话管理器负责 |
 | DAP 调试 | 关闭 | 配置 `tools.debugAdapters` | 适配器是外部进程，权限等同当前用户 |
-| MCP | 关闭 | 配置 MCP server | 仅 stdio；每次调用审批；`yolo` 拒绝；子进程不受沙箱隔离 |
+| MCP | 关闭 | 配置 MCP server | 仅 stdio；`yolo` 策略拒绝调用；子进程不受沙箱隔离 |
 | LSP | 关闭 | 配置 `tools.languageServers` | 语言服务器是外部进程 |
 | 工作流 / 自治编排 | 关闭 | 显式命令或配置 | 不进入默认聊天主链路；失败恢复语义弱于任务 Harness |
 | 桌面端 | 预览 | 安装 Windows x64 包 | 仅 Windows 验证；复用 CLI 运行时 |

@@ -99,7 +99,7 @@ let fake: FakeModel | null = null;
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'forgex-rotation-'));
   await writeFile(join(root, 'a.ts'), 'export const answer = 42;\n', 'utf8');
-  settings = createDefaultPolicySettings({ workspaceRoots: [root], mode: 'standard' });
+  settings = createDefaultPolicySettings({ workspaceRoots: [root], mode: 'yolo' });
   store = new SessionStore(':memory:');
 });
 

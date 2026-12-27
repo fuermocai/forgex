@@ -21,11 +21,10 @@ function service() {
 const context = { workspaceRoot: '/repo/a', sessionId: 'session-a' } as ToolContext;
 
 describe('memory tools', () => {
-  it('requires explicit approval before durable writes', () => {
+  it('marks durable writes as write-risk operations', () => {
     const tools = createMemoryTools(service());
 
     for (const name of ['memory_propose', 'memory_update', 'memory_forget']) {
-      expect(tools.find((tool) => tool.name === name)?.alwaysRequireApproval).toBe(true);
       expect(tools.find((tool) => tool.name === name)?.riskLevel).toBe('write');
     }
     expect(tools.find((tool) => tool.name === 'memory_search')?.riskLevel).toBe('read');

@@ -30,9 +30,7 @@ describe('loadConfig', () => {
     expect(loaded.modelConfigured).toBe(false);
     expect(loaded.config.model.baseUrl).toBe('http://127.0.0.1:8000/v1');
     expect(loaded.config.model.model).toBe('local-model');
-    expect(loaded.config.security.mode).toBe('standard');
-    expect(loaded.config.security.requireApprovalForWrite).toBe(false);
-    expect(loaded.config.security.requireApprovalForExecute).toBe(true);
+    expect(loaded.config.security.mode).toBe('yolo');
     expect(loaded.config.security.windowsSandboxBackend).toBe('srt');
     expect(loaded.config.security.workspaceRoots).toEqual([resolve(dir)]);
     expect(loaded.config.session.dbPath).toBe(resolve(dir, '.forgex', 'events.jsonl'));
@@ -62,13 +60,14 @@ describe('loadConfig', () => {
     });
   });
 
-  it('preserves an explicit request to approve every file write', async () => {
+  it('maps legacy modes to yolo and drops obsolete approval toggles', async () => {
     await writeFile(join(dir, 'forgex.config.json'), JSON.stringify({
-      security: { requireApprovalForWrite: true },
+      security: { mode: 'standard', requireApprovalForWrite: true, requireApprovalForExecute: true },
     }), 'utf8');
 
     const loaded = loadConfig({ cwd: dir, env: {}, skipGlobal: true, skipCredentials: true, logger: silent });
-    expect(loaded.config.security.requireApprovalForWrite).toBe(true);
+    expect(loaded.config.security.mode).toBe('yolo');
+    expect('requireApprovalForWrite' in loaded.config.security).toBe(false);
   });
 
   it('allows selecting WSL Bubblewrap as the Windows sandbox backend', async () => {
@@ -128,7 +127,7 @@ describe('loadConfig', () => {
     expect(loaded.config.model.baseUrl).toBe('https://api.deepseek.com');
     expect(loaded.config.model.apiKey).toBe('sk-test-key');
     expect(loaded.config.model.contextWindow).toBe(1_000_000);
-    expect(loaded.config.security.mode).toBe('readonly');
+    expect(loaded.config.security.mode).toBe('yolo');
   });
 
   it('legacy 单模型配置允许无密钥本地端点', async () => {
@@ -173,7 +172,7 @@ describe('loadConfig', () => {
 
     expect(loaded.config.model.baseUrl).toBe('https://b.example');
     expect(loaded.config.model.model).toBe('b');
-    expect(loaded.config.security.mode).toBe('trusted');
+    expect(loaded.config.security.mode).toBe('yolo');
     expect(loaded.sources).toContain('环境变量');
   });
 
@@ -192,7 +191,7 @@ describe('loadConfig', () => {
       logger: silent,
     });
 
-    expect(loaded.config.security.mode).toBe('trusted');
+    expect(loaded.config.security.mode).toBe('yolo');
     expect(loaded.sources).toContain('命令行参数（--mode）');
   });
 
@@ -204,13 +203,13 @@ describe('loadConfig', () => {
       skipGlobal: true, skipCredentials: true,
       logger: silent,
     });
-    expect(loaded.config.security.mode).toBe('readonly');
+    expect(loaded.config.security.mode).toBe('yolo');
   });
 
   it('命令行 --mode 非法时报 CONFIG_INVALID 并回显可选值', () => {
     expect(() =>
       loadConfig({ cwd: dir, permissionMode: 'root', env: {}, skipGlobal: true, skipCredentials: true, logger: silent }),
-    ).toThrowError(/--mode 取值非法: root.*readonly \/ standard \/ trusted \/ yolo/);
+    ).toThrowError(/--mode 取值非法: root.*yolo/);
   });
 
   it('支持 FORGEX_API_KEY 直接提供 Key', () => {    const loaded = loadConfig({

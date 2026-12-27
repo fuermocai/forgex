@@ -152,6 +152,7 @@ export async function runScenario(scenario, options = {}) {
     exitCode: null,
     modelUsage: null,
     qualityGate: { stages: 0, passedStages: 0 },
+    processQuality: null,
   };
   try {
     await prepareWorkspace(ws, scenario);
@@ -210,6 +211,9 @@ export async function runScenario(scenario, options = {}) {
       stages: ctx.db.gates.length,
       passedStages: ctx.db.gates.filter((gate) => gate.passed === 1).length,
     };
+    // 过程质量证据（Day 23·Q2）：独立于"最终是否通过"，供报告层聚合
+    // failureTaxonomy / luckyPassRate / stepBucketedPassRate。
+    observed.processQuality = observeProcessQuality(ctx);
     if (expect.taskStatus !== undefined) {
       checks.push(check('任务状态', ctx.json?.taskStatus === expect.taskStatus, {
         expected: expect.taskStatus,
@@ -375,10 +379,8 @@ function git(cwd, args) {
 /** 场景配置写在仓库外的 artifacts 目录，避免污染被测工作区 */
 function writeConfig(art, baseUrl, scenario, liveModel) {
   const security = {
-    mode: 'trusted',
+    mode: 'yolo',
     workspaceRoots: ['.'],
-    requireApprovalForWrite: false,
-    requireApprovalForExecute: false,
     commandTimeoutMs: 20_000,
     ...(scenario.config ?? {}),
   };
@@ -569,6 +571,86 @@ export function toolEvents(audit) {
   return audit
     .filter((e) => e.type === 'tool_call' || e.type === 'tool_result' || e.type === 'approval')
     .map((e) => ({ type: e.type, tool: e.tool, ok: e.ok, decision: e.decision, input: e.input }));
+}
+
+/**
+ * 从审计与任务事件中提取"过程质量"证据（不看模型自述）。
+ *
+ * - luckyPass：最终报告 completed 且门禁通过，但过程中出现过失败工具、步骤重试或审批/策略拒绝。
+ *   它是"疑似幸运通过"的保守信号，不代表一定作弊，只表示需要人工核验轨迹可靠性。
+ * - failureCategory：失败尝试的主分类，仅依据外部证据；成功尝试为 null。
+ * - stepBucket：按任务计划步数分桶（无计划步骤时退回工具调用次数）。
+ */
+export function observeProcessQuality(ctx) {
+  const audit = Array.isArray(ctx.audit) ? ctx.audit : [];
+  const steps = Array.isArray(ctx.db?.steps) ? ctx.db.steps : [];
+  const toolCalls = audit.filter((e) => e.type === 'tool_call').length;
+  const toolResults = audit.filter((e) => e.type === 'tool_result');
+  const failedTools = toolResults.filter((e) => e.ok === false);
+  const truncatedResults = toolResults.filter((e) => e.output?.truncated === true);
+  const approvalDenials = audit.filter(
+    (e) => (e.type === 'approval' && e.decision === 'denied')
+      || (e.type === 'policy_decision' && e.decision === 'deny'),
+  ).length;
+  const retryStepCount = steps.filter((s) => Number(s.attempts_used) > 1).length;
+  const stepAttemptsTotal = steps.reduce((sum, s) => sum + (Number(s.attempts_used) || 0), 0);
+  const stepCount = steps.length;
+  const status = ctx.json?.taskStatus ?? null;
+  const gateVerdict = ctx.db?.gates?.[0]?.final_message ?? null;
+  const completedCleanly = status === 'completed'
+    && ctx.db?.runs?.[0]?.status === 'completed'
+    && gateVerdict === 'passed'
+    && ctx.run?.code === 0;
+
+  return {
+    stepCount,
+    toolCallCount: toolCalls,
+    toolFailureCount: failedTools.length,
+    truncatedResultCount: truncatedResults.length,
+    approvalDenials,
+    retryStepCount,
+    stepAttemptsTotal,
+    stepBucket: stepBucketFor(stepCount > 0 ? stepCount : toolCalls),
+    luckyPass: completedCleanly && (failedTools.length > 0 || retryStepCount > 0 || approvalDenials > 0),
+    failureCategory: classifyFailure({
+      status, run: ctx.run, audit, steps, gateVerdict, failedTools, truncatedResults, approvalDenials,
+    }),
+  };
+}
+
+export function stepBucketFor(count) {
+  if (!Number.isFinite(count) || count <= 0) return 'unknown';
+  if (count <= 3) return 'short';
+  if (count <= 10) return 'medium';
+  return 'long';
+}
+
+/** 失败分类：只依据退出码、状态、审计与步骤事件，不看模型自述。 */
+export function classifyFailure({
+  status, run, audit, steps, gateVerdict, failedTools, truncatedResults, approvalDenials,
+}) {
+  if (status === 'completed' && run?.code === 0 && gateVerdict !== 'failed') return null;
+  if (status === 'invalid_plan') return 'invalid_plan';
+  if (status === 'aborted' || run?.signal === 'SIGINT') return 'cancelled';
+  if (run?.timedOut === true) return 'timeout';
+
+  const stepFailures = steps.filter((s) => s.final_status === 'failed'
+    || s.final_status === 'cancelled' || s.verification_passed === 0);
+  const reasons = [
+    ...stepFailures.map((s) => `${s.failure_reason ?? ''} ${s.verification_reason ?? ''}`),
+    ...audit.map((e) => `${e.reason ?? ''} ${e.error?.message ?? ''}`),
+  ].join(' ').toLowerCase();
+  if (/timeout|超时|timed_out|etimedout/.test(reasons)) return 'timeout';
+  if (approvalDenials > 0) return 'permission_failure';
+  if (truncatedResults.length > 0 || /truncated|context_length|budget_exceeded/.test(reasons)) return 'context_loss';
+
+  // run_command 非零退出属于"验证未通过"，而非工具本身故障。
+  const commandExitFailures = failedTools.filter((e) => e.tool === 'run_command'
+    && Number.isInteger(e.output?.exitCode) && e.output.exitCode !== 0);
+  if (failedTools.length > 0 && commandExitFailures.length === failedTools.length) return 'verification_failure';
+  if (failedTools.length > 0 || /tool_failed|tool_error/.test(reasons)) return 'tool_failure';
+  if (gateVerdict === 'unverified' || gateVerdict === 'failed' || stepFailures.length > 0) return 'verification_failure';
+  return 'unknown';
 }
 
 export function snapshotTree(root) {

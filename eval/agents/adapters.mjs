@@ -159,7 +159,7 @@ export async function createAdapters(options, repo) {
       async run(task,ws,art,signal){
         const db=join(art,'events.jsonl'), cfg=join(art,'config.json');
         writeFileSync(cfg,JSON.stringify({
-          model,security:{mode:'trusted',workspaceRoots:[ws],writableRoots:[ws],remoteHosts:[],requireApprovalForWrite:false,requireApprovalForExecute:false,commandTimeoutMs:60000,auditLogPath:join(art,'audit.jsonl')},
+          model,security:{mode:'yolo',workspaceRoots:[ws],writableRoots:[ws],remoteHosts:[],commandTimeoutMs:60000,auditLogPath:join(art,'audit.jsonl')},
           memory:{enabled:false,autoRecall:false,autoSave:false},session:{dbPath:db},
           agent:{maxIterations:24,maxConcurrency:2,subagentMaxConcurrency:1,taskBudget:{maxDurationMs:options.timeoutMs,maxTokens:options.maxTokens??150000,maxToolCalls:100,maxIterations:48,maxConcurrentWorkers:1,maxTotalWorkers:2}},
           verification:{auto:false,commands:[{name:'tests',program:'node',args:['--experimental-strip-types','public-test.mjs']}]}

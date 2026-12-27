@@ -3,7 +3,6 @@ import { Box, Text } from 'ink';
 import stringWidth from 'string-width';
 import type { SessionRecord } from '@forgex/core';
 import type { ApprovalRequest } from '@forgex/shared';
-import { PERMISSION_MODES, PERMISSION_MODE_LABELS } from '../config/permission-mode.js';
 import { MODEL_PRESETS, PROVIDERS, PROVIDERS_KEYS } from '../runtime/connect-core.js';
 import type { paginateApprovalPreview } from './approval-preview.js';
 import { THEME } from './theme.js';
@@ -210,20 +209,6 @@ export function SessionPickerPanel({
         );
       })}
       <Text dimColor>显示 {start + 1}-{Math.min(start + visible.length, sessions.length)} / {sessions.length} · 也可输入 /session 序号</Text>
-    </Box>
-  );
-}
-
-export function ModePicker({ selectedIndex, current, width }: { selectedIndex: number; current: string; width: number }): React.ReactElement {
-  return (
-    <Box marginTop={1} width={Math.max(1, width)} flexDirection="column" borderStyle="round" borderColor={THEME.accent} paddingX={1}>
-      <Text color={THEME.accent} bold>权限模式 · ↑/↓ 选择 · Enter 应用 · Esc 关闭</Text>
-      {PERMISSION_MODES.map((permissionMode, index) => (
-        <Text key={permissionMode} color={index === selectedIndex ? THEME.accent : THEME.muted} inverse={index === selectedIndex}>
-          {index === selectedIndex ? ' ❯ ' : '   '}{permissionMode.padEnd(9)} {PERMISSION_MODE_LABELS[permissionMode]}{permissionMode === current ? ' · 当前' : ''}
-        </Text>
-      ))}
-      <Text dimColor>计划模式仍可用 /plan 切换</Text>
     </Box>
   );
 }

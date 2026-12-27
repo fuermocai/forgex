@@ -40,7 +40,7 @@ function makeTool(name: string): ToolDefinition<Record<string, never>> {
 }
 
 function makeDispatcher(toolNames: string[]): ToolDispatcher {
-  const settings = createDefaultPolicySettings({ workspaceRoots: [root], mode: 'standard' });
+  const settings = createDefaultPolicySettings({ workspaceRoots: [root], mode: 'yolo' });
   const workspace = new WorkspaceGuard({ roots: [root], writableRoots: [root] });
   const registry = new ToolRegistry(toolNames.map((name) => makeTool(name) as never));
   const approvals = new ApprovalManager({ handler: () => true });

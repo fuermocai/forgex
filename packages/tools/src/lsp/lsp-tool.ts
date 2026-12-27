@@ -22,12 +22,11 @@ type Input = z.infer<typeof inputSchema>;
 export function createLspTool(servers: readonly LspServerConfig[], workspaceEdits: WorkspaceEditPreviewStore): ToolDefinition<Input> {
   return {
     name: 'lsp',
-    description: '使用已配置的语言服务器查询代码信息并预览 rename/code action 的 WorkspaceEdit。服务器进程每次调用都需人工审批；LSP 修改必须再由 apply_workspace_edit 工具单独审批应用。位置的行列从 0 开始。',
+    description: '使用已配置的语言服务器查询代码信息并预览 rename/code action 的 WorkspaceEdit。LSP 查询不逐项审批；修改仍须通过 apply_workspace_edit，并受工作区与受保护路径校验。位置的行列从 0 开始。',
     parameters: inputSchema as unknown as ToolDefinition<Input>['parameters'],
     riskLevel: 'execute',
     // 管理已配置的语言服务器进程
     commandPolicy: 'managed',
-    alwaysRequireApproval: true,
     timeoutMs: 60_000,
     maxOutputBytes: 64 * 1024,
     tags: ['coding', 'lsp', 'execute'],

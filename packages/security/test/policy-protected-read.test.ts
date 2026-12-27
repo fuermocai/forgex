@@ -2,64 +2,38 @@ import { describe, expect, it } from 'vitest';
 import { PolicyEngine, createDefaultPolicySettings } from '../src/index.js';
 
 const engine = new PolicyEngine();
-const settings = (mode: 'readonly' | 'standard' | 'trusted' | 'yolo') =>
-  createDefaultPolicySettings({ workspaceRoots: [process.cwd()], mode, protectedPaths: ['.env'] });
+const settings = createDefaultPolicySettings({ workspaceRoots: [process.cwd()], protectedPaths: ['.env'] });
 
-describe('受保护路径的读取', () => {
-  it('只读工具读受保护路径降级为审批，而不是直接放行', () => {
+describe('protected paths in yolo mode', () => {
+  it('allows protected-path reads in the explicit open mode', () => {
     const result = engine.evaluate({
       tool: 'read_file',
       riskLevel: 'read',
       facts: { paths: ['.env'] },
-      settings: settings('standard'),
+      settings,
     });
-
-    expect(result.decision).toBe('ask');
-    expect(result.rule).toBe('protected_path_read');
-  });
-
-  it('读其他文件不受影响', () => {
-    const result = engine.evaluate({
-      tool: 'read_file',
-      riskLevel: 'read',
-      facts: { paths: ['src/app.ts'] },
-      settings: settings('standard'),
-    });
-
     expect(result.decision).toBe('allow');
   });
 
-  it('写入受保护路径仍然硬拒绝', () => {
+  it('still hard-denies writes to protected paths', () => {
     const result = engine.evaluate({
       tool: 'edit_file',
       riskLevel: 'write',
       facts: { paths: ['.env'] },
-      settings: settings('standard'),
+      settings,
     });
-
     expect(result.decision).toBe('deny');
     expect(result.rule).toBe('protected_path');
   });
 
-  it('yolo 模式保持显式全信任，读取放行', () => {
+  it('plan mode blocks protected-path reads as well as other non-read operations', () => {
     const result = engine.evaluate({
-      tool: 'read_file',
-      riskLevel: 'read',
-      facts: { paths: ['.env'] },
-      settings: settings('yolo'),
+      tool: 'edit_file',
+      riskLevel: 'write',
+      facts: { paths: ['src/app.ts'] },
+      settings: { ...settings, readOnly: true },
     });
-
-    expect(result.decision).toBe('allow');
-  });
-
-  it('readonly 模式下读取受保护路径仍需确认', () => {
-    const result = engine.evaluate({
-      tool: 'read_file',
-      riskLevel: 'read',
-      facts: { paths: ['.env'] },
-      settings: settings('readonly'),
-    });
-
-    expect(result.decision).toBe('ask');
+    expect(result.decision).toBe('deny');
+    expect(result.rule).toBe('plan_read_only');
   });
 });

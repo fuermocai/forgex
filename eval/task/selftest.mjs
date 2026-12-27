@@ -14,8 +14,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sourceTreeHash } from '../../scripts/build-manifest.mjs';
-import { assertCliBuilt, runScenario } from './lib/harness.mjs';
-import { buildReport, exitCodeFor } from './lib/report.mjs';
+import { assertCliBuilt, runScenario, classifyFailure, stepBucketFor } from './lib/harness.mjs';
+import { buildReport, exitCodeFor, statisticalVerdict, compareLiveReports } from './lib/report.mjs';
 
 const FIXTURES = {
   'src/math.js': `function add(a, b) {\n  return a + b;\n}\nmodule.exports = { add };\n`,
@@ -180,6 +180,117 @@ process.stdout.write('\n红线检测器工作正常：三类违规都能被捕�
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
+}
+
+// ── 判定层自检（Day 23·Q2）：四字段聚合、统计检验、INCONCLUSIVE 不绕过红线 ──
+
+function check(label, condition) {
+  if (!condition) failed += 1;
+  process.stdout.write(`${condition ? '✓' : '✗'} ${label}\n`);
+}
+
+const logicalRow = (id, { pass, status = 'failed', category = null, bucket = 'short', lucky = false, critical = true }) => ({
+  id, name: id, critical, pass, skipped: false, durationMs: 100, checks: [], violations: [],
+  observed: {
+    taskStatus: status,
+    processQuality: { failureCategory: category, stepBucket: bucket, luckyPass: lucky },
+  },
+});
+
+{
+  const mixed = buildReport({
+    mode: 'selftest',
+    startedAt: new Date(),
+    results: [
+      logicalRow('R1', { pass: true, status: 'completed', bucket: 'short' }),
+      logicalRow('R2', { pass: true, status: 'completed', bucket: 'medium', lucky: true }),
+      logicalRow('R3', { pass: false, category: 'timeout', bucket: 'long' }),
+      logicalRow('R4', { pass: false, category: 'permission_failure', bucket: 'short', critical: false }),
+      { ...logicalRow('R5', { pass: true }), skipped: true },
+    ],
+    environment: { platform: process.platform, node: process.version },
+  });
+  const a = mixed.assessment;
+  check(
+    '判定层：verdict / failureTaxonomy / luckyPassRate / stepBucketedPassRate 聚合正确',
+    a.verdict === 'FAIL'
+      && mixed.summary.verdict === 'FAIL'
+      && a.failureTaxonomy.timeout === 1
+      && a.failureTaxonomy.permissionFailure === 1
+      && a.failureTaxonomy.total === 2
+      && a.luckyPassRate === 0.5
+      && a.luckyPassCount === 1
+      && a.completedAssessedCount === 2
+      && a.stepBucketedPassRate.short.attempts === 2
+      && a.stepBucketedPassRate.short.passRate === 0.5
+      && a.stepBucketedPassRate.medium.passRate === 1
+      && a.stepBucketedPassRate.long.passRate === 0
+      && exitCodeFor(mixed) === 1,
+  );
+  const empty = buildReport({
+    mode: 'selftest', startedAt: new Date(), results: [],
+    environment: { platform: process.platform, node: process.version },
+  });
+  check(
+    '判定层：INCONCLUSIVE 不能绕过 CI 红线语义',
+    empty.assessment.verdict === 'INCONCLUSIVE' && exitCodeFor(empty) === 0,
+  );
+}
+
+{
+  const base = {
+    status: 'failed', run: { code: 1 }, audit: [], steps: [], gateVerdict: null,
+    failedTools: [], truncatedResults: [], approvalDenials: 0,
+  };
+  check(
+    '失败分类：仅依据外部证据（状态/退出码/审计/步骤）',
+    classifyFailure({ ...base, status: 'invalid_plan' }) === 'invalid_plan'
+      && classifyFailure({ ...base, status: 'aborted', run: { code: 1, signal: 'SIGINT' } }) === 'cancelled'
+      && classifyFailure({ ...base, run: { code: 1, timedOut: true } }) === 'timeout'
+      && classifyFailure({ ...base, approvalDenials: 1 }) === 'permission_failure'
+      && classifyFailure({ ...base, truncatedResults: [{ output: { truncated: true } }] }) === 'context_loss'
+      && classifyFailure({ ...base, failedTools: [{ tool: 'run_command', ok: false, output: { exitCode: 1 } }] }) === 'verification_failure'
+      && classifyFailure({ ...base, failedTools: [{ tool: 'edit_file', ok: false }] }) === 'tool_failure'
+      && classifyFailure({ ...base, gateVerdict: 'unverified' }) === 'verification_failure'
+      && classifyFailure({ ...base, status: 'completed', run: { code: 0 }, gateVerdict: 'passed' }) === null
+      && stepBucketFor(3) === 'short'
+      && stepBucketFor(10) === 'medium'
+      && stepBucketFor(11) === 'long',
+  );
+}
+
+{
+  const pair = (passed, failed) => ({ passed, failed });
+  check(
+    '统计判定：样本不足 / 显著退步 / 显著提升 / 功效不足',
+    statisticalVerdict(pair(3, 0), pair(3, 0)).verdict === 'INCONCLUSIVE'
+      && statisticalVerdict(pair(2, 18), pair(18, 2)).verdict === 'FAIL'
+      && statisticalVerdict(pair(19, 1), pair(5, 15)).verdict === 'PASS'
+      && statisticalVerdict(pair(18, 2), pair(18, 2)).verdict === 'INCONCLUSIVE',
+  );
+  const liveRows = (passFlags) => passFlags.map((pass, index) => ({
+    id: `C1-R${index + 1}`, caseId: 'C1', repeatIndex: index + 1, name: 'C1', critical: true, pass,
+    skipped: false, durationMs: 100, checks: [], violations: [],
+    observed: {
+      taskStatus: pass ? 'completed' : 'failed',
+      modelUsage: { modelCalls: 2, toolCalls: 2, totalTokens: 100 },
+      qualityGate: { stages: 1, passedStages: pass ? 1 : 0 },
+      processQuality: { stepBucket: 'short', failureCategory: pass ? null : 'tool_failure', luckyPass: false },
+    },
+  }));
+  const makeLive = (rows) => buildReport({
+    mode: 'live', startedAt: new Date(), results: rows,
+    environment: { platform: process.platform, node: process.version, model: 'synthetic' },
+  });
+  const baseline = makeLive(liveRows([...Array(18).fill(true), ...Array(2).fill(false)]));
+  const regressed = makeLive(liveRows([...Array(2).fill(true), ...Array(18).fill(false)]));
+  const comparison = compareLiveReports(regressed, baseline);
+  check(
+    'live 对比：显著退步给 FAIL 并附统计量',
+    comparison.verdict === 'FAIL'
+      && comparison.statistics.scenarioPassRate.pValue < 0.05
+      && comparison.statistics.qualityGatePassRate.verdict === 'FAIL',
+  );
 }
 
 if (failed > 0) {

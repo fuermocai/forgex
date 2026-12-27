@@ -41,10 +41,10 @@ export interface ForgeXModelOptions {
 }
 
 /** Effective workspace permission mode selected by the host application. */
-export type ForgeXPermissionMode = 'readonly' | 'standard' | 'trusted' | 'yolo';
+export type ForgeXPermissionMode = 'yolo';
 
 /** Per-tool policy override understood by the runtime. */
-export type ForgeXPolicyDecision = 'allow' | 'ask' | 'deny';
+export type ForgeXPolicyDecision = 'deny';
 
 /** Risk classification used by tool policy and approval prompts. */
 export type ForgeXRiskLevel = 'read' | 'write' | 'execute' | 'privileged';
@@ -79,13 +79,10 @@ export interface ForgeXPolicyView {
   readonly workspaceRoots: readonly string[];
   readonly writableRoots: readonly string[];
   readonly protectedPaths: readonly string[];
-  readonly allowedPrograms: readonly string[];
   readonly deniedPrograms: readonly string[];
   readonly deniedArgPatterns: readonly string[];
   readonly envAllowlist: readonly string[];
   readonly commandTimeoutMs: number;
-  readonly requireApprovalForWrite: boolean;
-  readonly requireApprovalForExecute: boolean;
 }
 
 /** Workspace path resolver supplied by the security layer. */
@@ -155,9 +152,8 @@ export interface ForgeXToolDefinition<Input = unknown, Output extends ForgeXJson
   readonly description: string;
   readonly parameters: ZodType<Input>;
   readonly riskLevel: ForgeXRiskLevel;
-  readonly alwaysRequireApproval?: boolean;
   /**
-   * 模式级硬拒绝：命中所列模式时，策略层在模式矩阵之前直接拒绝。
+   * 模式级硬拒绝：命中所列模式时，策略层在权限放行之前直接拒绝。
    * 适合"在任何情况下都不该在无人值守模式运行"的工具（如外部 MCP 远程调用）。
    */
   readonly denyInModes?: readonly ForgeXPermissionMode[];
@@ -322,14 +318,11 @@ export interface ForgeXSecurityOptions {
   mode?: ForgeXPermissionMode;
   writableRoots?: readonly string[];
   protectedPaths?: readonly string[];
-  allowedPrograms?: readonly string[];
   deniedPrograms?: readonly string[];
   deniedArgPatterns?: readonly string[];
   envAllowlist?: readonly string[];
   toolPolicies?: Readonly<Record<string, ForgeXPolicyDecision>>;
   commandTimeoutMs?: number;
-  requireApprovalForWrite?: boolean;
-  requireApprovalForExecute?: boolean;
 }
 
 /** Agent-specific controls applied to every run in this runtime. */

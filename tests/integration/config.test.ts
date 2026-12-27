@@ -83,7 +83,7 @@ describe('配置加载', () => {
     expect(loaded.config.model.model).toBe('env-model');
     expect(loaded.config.model.apiKey).toBe('env-key');
     expect(loaded.config.model.contextWindow).toBe(8192);
-    expect(loaded.config.security.mode).toBe('standard');
+    expect(loaded.config.security.mode).toBe('yolo');
     expect(loaded.config.security.workspaceRoots).toEqual([resolve(cwd, 'repo')]);
   });
 

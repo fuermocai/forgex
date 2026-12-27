@@ -8,37 +8,35 @@ ForgeX 的假设是：**模型输出不可信**。模型可能被提示注入、
 | --- | --- | --- |
 | 路径穿越 / 符号链接逃逸 | 模型请求读取或写入工作区外的文件 | `WorkspaceGuard`：realpath 解析 + 最近存在祖先检查 + 写入根限制 |
 | 命令注入 | 模型传入 `"rm -rf /"`、`sh -c "..."`、`node -e "..."` | `CommandGuard`：program+args 结构、shell/解释器内联拒绝、参数黑名单、程序黑名单 |
-| 越权写入 | 模型修改 `.git`、`.env`、`node_modules` | 受保护路径（写操作默认拒绝，需显式配置；读取需审批） |
-| 未经批准执行 | 模型自行运行构建/测试/脚本 | `PolicyEngine` 判定 `ask` → `ApprovalManager`；无 handler 时自动拒绝 |
+| 越权写入 | 模型修改 `.git`、`.env`、`node_modules` | 受保护路径和 `WorkspaceGuard`（硬拒绝，权限模式不能放开） |
+| 越过执行边界 | 模型运行危险命令、越界写文件或启动不可信代码 | `CommandGuard`、`WorkspaceGuard`、硬拒绝列表与 fail-closed OS 沙箱 |
 | 秘密泄露 | API Key、密码出现在日志/会话/审计 | Key 仅在 Provider 请求头；`redactValue` 递归脱敏；会话/审计不记录原始 Key |
-| 提示注入 | 仓库文件或日志中含"忽略之前指令" | 系统提示词声明工具输出是数据；权限不因文本改变；写/执行仍需审批 |
+| 提示注入 | 仓库文件或日志中含"忽略之前指令" | 系统提示词声明工具输出是数据；文本不能改写本地策略或放宽硬边界 |
 | 资源耗尽 | 超大文件、无限输出、死循环、僵尸进程 | 读取/输出字节上限、Token 预算、最大迭代、循环检测、进程树终止 |
 | 审计缺失 | 操作发生后无法追溯 | 所有工具调用/策略判定/审批/结果写审计；会话库同时作为 sink |
 
 ## 2. 权限模型
 
-四档模式（`PolicySettings.mode`）：
+ForgeX 只保留 `yolo` 一个放开模式（`PolicySettings.mode`）。旧配置中的 `readonly`、`standard`、`trusted` 会在 CLI 启动时映射到 `yolo`。
 
 | 模式 | read | write | execute | privileged |
 | --- | --- | --- | --- | --- |
-| `readonly` | allow | deny | deny | deny |
-| `standard`（默认） | allow | 常规本地文件编辑 allow，其余 ask | ask | deny |
-| `trusted` | allow | allow | ask | ask |
 | `yolo` | allow | allow | allow | allow |
 
-判定顺序（`policy-engine.ts`）：
+默认放行前仍执行这些拒绝规则（`policy-engine.ts`）：
 
-0. 工具声明的模式级硬拒绝（`ToolDefinition.denyInModes`）→ `deny`，规则 `tool_mode_denied`；
-1. 受保护路径（非 read）→ `deny`；只读工具命中受保护路径在非 `yolo` 模式下 → `ask`（规则 `protected_path_read`），避免不提醒就读取密钥文件；
-2. 黑名单程序 / 危险参数模式（execute、privileged）→ `deny`；
-3. 模式矩阵；
-4. `allowedPrograms` 未命中时降级为 `ask`（不是放行）。
+1. 工具声明的硬拒绝（`ToolDefinition.denyInModes`）和 `mcp` / `external` 标签拒绝；
+2. 写入或执行命中受保护路径时拒绝；
+3. 命令黑名单、危险参数和命令结构校验；
+4. `WorkspaceGuard` 限制文件工具的读写根；
+5. `/plan` 开启的只读限制拒绝写入和执行；
+6. OS 沙箱不可用或探测失败时拒绝不可信命令执行。
 
-`PRIVILEGED` 工具在 `standard` 下永远拒绝，模型无法通过任何参数改变这一点。
+`forgex policy explain [--json]` 展示唯一模式下的风险判定与硬拒绝规则。工具策略只允许配置额外的 `deny`；旧配置中的 `allow` 和 `ask` 会被丢弃。
 
-`denyInModes` 由工具自己声明（如外部 MCP 工具声明 `['yolo']`），在模式矩阵与工具级策略覆盖之前生效，因此配置里的 `allow` 也不能解锁该模式。上表模式矩阵描述的是"未声明 `denyInModes` 的普通工具"。
+MCP 工具当前没有与本地 OS 沙箱等价的宿主隔离保证，因此在 `yolo` 下由策略层拒绝。工具无法通过自己的声明或配置解除该拒绝。
 
-写工具的路径必须可校验：`riskLevel: 'write'` 且未声明 `pathScope: 'virtual'` 的工具，如果既没有可识别的目标路径字段（`path`/`file`/`filePath`/`target`/`paths`），也没有通过 `getApprovalPaths` 给出路径，Dispatcher 在审批前直接拒绝（规则 `write_path_undeclared`）。记忆库、远端主机这类不落本地文件的写工具用 `pathScope: 'virtual'` 显式豁免，其范围仍由 `getResourceAccess` 与逐次审批约束。
+写工具的路径必须可校验：`riskLevel: 'write'` 且未声明 `pathScope: 'virtual'` 的工具，如果既没有可识别的目标路径字段（`path`/`file`/`filePath`/`target`/`paths`），也没有通过 `getApprovalPaths` 给出路径，Dispatcher 直接拒绝（规则 `write_path_undeclared`）。记忆库、远端主机这类不落本地文件的写工具用 `pathScope: 'virtual'` 显式豁免，其范围仍由 `getResourceAccess` 和各自边界约束。
 
 执行类工具必须声明执行语义（`commandPolicy`），不再靠工具名或输入字段名推断：
 
@@ -48,27 +46,11 @@ ForgeX 的假设是：**模型输出不可信**。模型可能被提示注入、
 
 `riskLevel: 'execute'` 但没有声明 `commandPolicy`，或声明 `local` 却推导不出 program 时，Dispatcher 返回 `POLICY_DENIED`（规则 `execute_tool_undeclared`）。
 
-外部工具的拒绝不依赖工具体内的实现：带 `mcp` 或 `external` 标签的工具在 `yolo` 模式下由策略层统一拒绝（规则 `external_tool_in_yolo`）。新接入的外部工具即使忘了声明 `denyInModes`，也不会在无人值守模式下被静默放行。
-
-标准模式默认免审批的写入工具只有 `write_file`、`edit_file` 和 `edit_file_hashline`，且仍须通过工作区可写根目录与受保护路径检查。可将 `requireApprovalForWrite` 设为 `true`，恢复这些文件编辑的逐次审批。LSP WorkspaceEdit、远端写入、记忆写入等工具仍按自身策略审批。执行命令默认需要审批，`requireApprovalForExecute: false` 可关闭这项逐次审批，但程序黑名单、命令结构校验和硬拒绝规则仍生效。
-
-`forgex policy explain [--json]` 会按当前配置打印完整矩阵。矩阵不是文档里的复制品：每个格子都由运行时同一个 `PolicyEngine.evaluate()` 在对应模式下计算，`--json` 额外给出每格的 `reason` 与命中规则，便于部署核对。配置 `allowedPrograms` 且 `requireApprovalForExecute: false` 时，`execute` 会拆成「白名单内 / 白名单外」两行：前者沿用模式判定，后者在非 `yolo` 模式下为 `ask`；命令审批开启时白名单不改变判定，矩阵保持单行。
+外部工具的拒绝不依赖工具体内的实现：带 `mcp` 或 `external` 标签的工具在 `yolo` 下由策略层统一拒绝（规则 `external_tool_in_yolo`）。
 
 ## 3. 审批流程
 
-```
-Dispatcher → PolicyEngine.evaluate()
-  ├─ allow → 直接执行
-  ├─ deny  → 返回 POLICY_DENIED（不进入审批）
-  └─ ask   → ApprovalManager.request()
-               ├─ 有 handler：等待人工 y/n（可超时）
-               ├─ 无 handler：立即 denied（非交互环境默认安全）
-               └─ AbortSignal：取消即拒绝
-```
-
-- 审批请求包含工具名、风险等级、原因、已脱敏参数和预览（如命令行/diff）。
-- 审批结论写入审计（`approval: approved / denied / timeout`）。
-- TUI 中审批是模态提示：未处理前普通输入被屏蔽；Ctrl+C 视为拒绝。
+权限策略不再为工具调用弹逐项审批。`forgex run` 仍要求确认任务计划；工作流显式声明的人工审批节点仍由用户确认。非交互任务用 `--yes` 确认计划，但它不能覆盖工具硬拒绝或沙箱检查。审批结果继续写入审计。
 
 ## 4. 命令执行约束
 
@@ -121,7 +103,7 @@ Rust 执行器（`crates/executor`）额外保证：`env_clear()`、独立进程
 
 ```json
 {"id":"a_...","ts":1730000000000,"type":"tool_call","sessionId":"s_...","callId":"call_1","tool":"edit_file","riskLevel":"write","input":{"path":"src/a.ts"}}
-{"type":"policy_decision","decision":"ask","rule":"mode:standard:write","reason":"..."}
+{"type":"policy_decision","decision":"allow","rule":"mode_yolo","reason":"..."}
 {"type":"approval","decision":"approved"}
 {"type":"tool_result","ok":true,"durationMs":12,"bytes":340}
 ```
@@ -159,7 +141,7 @@ Rust 执行器（`crates/executor`）额外保证：`env_clear()`、独立进程
 | 它做了什么 | 它**没有**做什么 |
 | --- | --- |
 | 在 `~/.forgex/worktrees/run-<runId>` 建独立工作树，分支 `forgex/run-<runId>`，基线为创建时的 HEAD | 不建命名空间、不 seccomp、不降权、不断网 |
-| 把该目录作为本次运行的 `workspaceRoots`，路径校验/审批/审计都按它生效 | 不阻止进程读到 worktree 之外的文件 |
+| 把该目录作为本次运行的 `workspaceRoots`，路径校验与审计都按它生效 | 不阻止进程读到 worktree 之外的文件 |
 | 结束时保留目录与分支，可用 `forgex task diff/clean` 审阅或清理 | 不自动合并、不复制回原工作区、不自动删除 |
 
 安全约束（全部 fail closed，不降级）：
@@ -186,8 +168,8 @@ Rust 执行器（`crates/executor`）额外保证：`env_clear()`、独立进程
   - **fail closed**：SRT 后端要求 Rust Executor 可用，缺失时抛 `SANDBOX_UNAVAILABLE`；helper 缺失抛 `SANDBOX_UNAVAILABLE`；helper 启动失败抛 `SANDBOX_CREATE_FAILED`。不会降级为普通进程。
   - 首次使用需在管理员 PowerShell 执行 `npx --yes @anthropic-ai/sandbox-runtime@0.0.83 windows-install --skip-profile-grant`。
   - SRT 会保留工作区的 Windows ACL 写入授权供后续会话复用，因此**默认不注册 `delegate_task`**（同机其他 SRT 会话可读到已授权根目录）。需要 Multi-Agent 时切 `wsl-bubblewrap`。
-  - **Alpha 限制**：此接入目前只覆盖 `run_command`，不使用该后端时其他工具的执行边界仍由 Policy 与审批控制。
-  - **质量门禁是唯一例外**：`ProductionQualityGate` 的 tests/typecheck/build 经独立的 `gateDispatcher` 执行，其 `run_command` 实例设置 `allowUnisolatedExecution`，在 yolo 下也不套 OS 沙箱。原因：门禁运行的是项目自身 `package.json` 脚本（确定性、非模型生成），严格沙箱的断网、拒绝 WMI/CIM、仅工作区可写会让 `pnpm test` 必然失败，把代码问题误报成门禁失败。该调度器使用独立注册表，模型无法调用；策略判定、审批与审计仍走同一链路，`CommandGuard` 与工作区校验不降级。
+  - **Alpha 限制**：此接入目前只覆盖 `run_command`；文件工具仍由 Policy 与 WorkspaceGuard 控制。
+  - **质量门禁是唯一例外**：`ProductionQualityGate` 的 tests/typecheck/build 经独立的 `gateDispatcher` 执行，其 `run_command` 实例设置 `allowUnisolatedExecution`，在 yolo 下也不套 OS 沙箱。原因：门禁运行的是项目自身 `package.json` 脚本（确定性、非模型生成），严格沙箱的断网、拒绝 WMI/CIM、仅工作区可写会让 `pnpm test` 必然失败，把代码问题误报成门禁失败。该调度器使用独立注册表，模型无法调用；CommandGuard、工作区校验和审计仍生效。
 - **Windows（WSL 2 + bubblewrap，可选）**：设置 `security.windowsSandboxBackend: "wsl-bubblewrap"` 后启用。通过 WSL 2 启动 Linux bubblewrap；只把工作区挂为可写，遮蔽其他 `/mnt` Windows 驱动器挂载，敏感路径只读，默认断网。此后端仅支持 Linux 命令，不支持 Windows `.exe`、`.cmd`、`.bat` 或 PowerShell 脚本；目标 WSL 发行版必须安装 bubblewrap 和任务需要的 Linux 工具链。
 - **能力探针**：三个平台都必须用与业务执行相同的沙箱后端成功运行探针；仅找到后端程序不会被报告为可用。Windows 可通过 `FORGEX_WSL_DISTRO` 指定 WSL 发行版，未指定时使用默认发行版。
 
@@ -237,9 +219,9 @@ FORGEX_EXECUTOR=/tmp/forgex-no-executor "$(npm prefix -g)/bin/forgex" sandbox --
 - **启用条件**：主机必须先在 `remoteHosts`（或桌面端 SSH 面板）里核对 Host Key 指纹，并配置 `remoteRoot`（远端绝对路径）。没有 `remoteRoot` 时只注册只读诊断。
 - **路径边界**：所有远端路径经 `resolveRemotePath` 解析，拒绝 `..` 与控制字符；结果必须落在 `remoteRoot` 内。写/改文件前后还会对父目录做 `realpath` 复核，防止通过软链接逃逸到目录外。
 - **命令结构**：`ssh_exec` 只接受 `program + args` 数组，每个参数单独做 POSIX 单引号转义，API 层不存在"传一条 shell 字符串"的入口；程序名不允许包含路径分隔符或 shell 元字符。
-- **不是程序沙箱**：`ssh_exec` 允许执行 `sh`、`python`、`node` 等解释器，因此仍可能间接运行任意命令；`remoteRoot` 只约束默认 cwd 与文件工具的路径，不限制远端进程自己能访问什么。真正的控制点是权限模式与审批，不要把这里的校验当成远端沙箱。
+- **不是程序沙箱**：`ssh_exec` 允许执行 `sh`、`python`、`node` 等解释器，因此仍可能间接运行任意命令；`remoteRoot` 只约束默认 cwd 与文件工具的路径，不限制远端进程自己能访问什么。不要把路径校验当成远端沙箱。
 - **硬性拒绝**：`HARD_DENIED_PROGRAMS`（mkfs、dd、shutdown、reboot、systemctl、iptables、reg 等）以及递归强制删除（`rm -r -f`、`-rf`、`--no-preserve-root`）在**所有权限模式**下都被拒绝，配置无法放开。
-- **审批**：不强制逐次审批，按既有 PolicyEngine 判定——`readonly` 拒绝写/执行，`standard` 默认只自动放行本地工作区内的 `write_file`、`edit_file` 和 `edit_file_hashline`，其他写入与命令执行默认需审批；配置 `requireApprovalForWrite: true` 可恢复普通文件编辑逐次审批，`requireApprovalForExecute: false` 可关闭标准模式的命令审批，`trusted` 写操作放行、执行按配置，`yolo` 放行。审批只决定"是否允许"，不限制远端进程能访问什么。
+- **审批**：远端工具调用不逐项审批。yolo 放行调用时仍受远端 Host Key、`remoteRoot`、命令校验和硬拒绝规则约束；这些检查不限制远端进程访问授权目录之外的内容。
 - **没有本地 OS 沙箱**：远端命令在远端主机上以登录用户权限运行，本地 bubblewrap/Seatbelt/SRT 隔离不适用；`yolo` 模式下远端执行不会经过任何沙箱。需要强隔离时请使用受限的远端账户或容器。
 
 **远端项目模式（桌面端“作为项目打开”）**：把远端目录当项目打开时，本地只创建占位目录（`userData/remote-projects/`）承载会话与配置，运行时不再注册本地文件/命令/Git 工具，只保留 `ssh_*` 与 `web_search` / `github_query` / 记忆工具。项目路径由用户在 SSH 面板中浏览或输入选定，可以是任意绝对路径；**用户选定的这个目录就是该项目的授权边界**，远端工具只在它之内读写，主机默认的 `remoteRoot` 只作为选择器的默认值，`/` 不允许作为项目根。模型无法自行指定或扩大该边界。主机被删除或指纹不再受信任时，打开会话直接失败，不会静默降级为本地项目。任务模式与 Git 面板在远端项目下被禁用（二者依赖本地 worktree、确定性验证与质量门禁）。
@@ -263,17 +245,17 @@ FORGEX_EXECUTOR=/tmp/forgex-no-executor "$(npm prefix -g)/bin/forgex" sandbox --
 6. **审计是本地文件。** 未实现远程不可篡改存储与签名；高合规场景应把审计文件转发到集中日志系统。
 7. **事件日志应限制在受控目录。** JSONL 文件包含会话与审计记录，避免被未授权进程读取或替换。
 8. **输出截断可能丢失证据。** 截断会标记 `truncated`，模型会被提示"内容已截断"，但不应把截断结果当作完整证据。
-9. **持久 REPL 与 DAP 不是沙箱。** `code_session` 和已配置的调试器/目标进程以 ForgeX 当前 OS 用户权限运行；这些工具即使在 `trusted`/`yolo` 模式下也逐次请求审批，但审批不限制进程可访问的文件或网络。只在受控环境授予审批。
+9. **持久 REPL 与 DAP 不是沙箱。** `code_session` 和已配置的调试器/目标进程以 ForgeX 当前 OS 用户权限运行。放开模式不逐项审批这些操作；只在受控环境运行它们。
 10. **联网查询限制固定目标。** `web_search` 只请求 `html.duckduckgo.com`，`github_query` 只请求 `api.github.com`，两者不跟随重定向并对响应做超时/字节上限；返回网页内容仍可能含 prompt injection，Agent 必须将其视为不可信引用。
 11. **浏览器会话是临时且主机受限。** `browser_automation` 默认关闭；启用后用临时 profile、精确主机 allowlist、browser target 自动附加、暂停新 target 并在恢复前安装逐请求拦截，不载入用户浏览器凭据，不允许填写密码输入框。无法安装策略的新页面、弹窗、iframe 或 worker 会被关闭。allowlist 中的网站仍能执行自身脚本和产生站点内副作用，profile 在 close、空闲超时或 runtime 退出时清理。
-12. **高影响改动必须完整展示。** `code_session`、`apply_workspace_edit`、`dap_debug` 与 `browser_automation` 的审批预览必须完整；TUI 按终端大小分页，标记完整预览的操作需逐页浏览到末页后才能批准。浏览器点击/读取/填写预览包含最后确认的页面 URL；无法确认页面 URL 时拒绝审批。超过工具预览字符上限，或预览中含会被脱敏的文本时，Dispatcher 在审批前拒绝执行，避免用户批准未显示的代码、diff、调试参数或表单输入。纯文本模式会在询问批准前打印完整预览。
+12. **放开模式会直接执行获准工具。** `browser_automation` 受精确主机 allowlist 与页面策略约束；`code_session`、`apply_workspace_edit` 和 `dap_debug` 仍受输入校验与路径策略约束，但没有单独的逐项确认提示。
 
 
 ## 10. 部署加固清单
 
 - [ ] 以专用低权限账户运行 ForgeX。
 - [ ] `workspaceRoots` 只包含业务仓库，不包含 `/`、`C:\` 或用户主目录。
-- [ ] 生产环境保持 `mode=standard` 或 `readonly`，禁止 `yolo`。
+- [ ] 生产环境使用专用低权限账户与已验证的 OS 沙箱；ForgeX 的唯一权限模式是 `yolo`。
 - [ ] 通过 `apiKeyEnv` 注入 Key，不写入仓库。
 - [ ] 将 `.forgex/` 与审计文件放在受控目录，配置访问权限与轮转。
 - [ ] 构建/测试类命令只在隔离环境执行。

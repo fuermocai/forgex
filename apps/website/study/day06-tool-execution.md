@@ -16,9 +16,9 @@ execute(call)
   3. Zod 校验（parseInput）
   4. allowedWritePaths 窄化限制（仅修复场景；失败关闭）
   5. 资源冲突：与 unresolvedResources / backgroundResources 冲突 → 拒绝
-  6. 路径预检 precheckPaths（写操作在审批前暴露越界）
-  7. 策略判定（PolicyEngine；alwaysRequireApproval 在非 yolo 下升级为 ask）
-  8. 审批（失败/超时按拒绝）
+  6. 路径预检 precheckPaths（写操作在执行前暴露越界）
+  7. 策略判定（PolicyEngine；yolo 默认放行，硬拒绝优先）
+  8. 当前权限策略不弹逐项审批
   9. 执行 runWithDeadline（超时/取消终止等待）
  10. finalize：输出按字节截断、审计 tool_result、发事件
 executeMany(calls)

@@ -60,7 +60,7 @@ beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'forgex-browser-'));
   logPath = join(root, 'cdp.log');
   await writeFile(join(root, 'fake-browser.cjs'), fakeBrowser, 'utf8');
-  settings = createDefaultPolicySettings({ workspaceRoots: [root], mode: 'standard' });
+  settings = createDefaultPolicySettings({ workspaceRoots: [root], mode: 'yolo' });
   manager = new BrowserSessionManager();
 });
 
@@ -110,17 +110,14 @@ describe('BrowserSessionManager', () => {
     await expect(manager.fill(ctx, config(), 'input[name="password"]', 'secret')).rejects.toThrow(/password inputs are blocked/);
   });
 
-  it('requires a verified current URL and the complete non-password form value in approval preview', async () => {
-    const value = `form-${'v'.repeat(1_000)}`;
+  it('runs against the current verified page without per-call approval preview', async () => {
     const tool = createBrowserTool(config(), manager);
     const ctx = makeCtx('preview-agent');
-    expect(() => tool.getApprovalPreview?.({ action: 'fill', selector: 'textarea', sensitiveText: value }, ctx)).toThrow(/无法确认当前浏览器页面 URL/);
+    expect(tool.getApprovalPreview).toBeUndefined();
     await manager.navigate(ctx, config(), 'https://example.com/');
-    const preview = tool.getApprovalPreview?.({ action: 'fill', selector: 'textarea', sensitiveText: value }, ctx) ?? '';
-
-    expect(tool.requireCompleteApprovalPreview).toBe(true);
-    expect(preview).toContain('当前页面: https://example.com/');
-    expect(preview).toContain(value);
+    const result = await tool.execute({ action: 'snapshot' }, ctx);
+    expect(result.ok).toBe(true);
+    expect(result.summary).toContain('浏览器 snapshot 完成');
   });
 
   it('keeps browser profiles isolated by Agent session', async () => {

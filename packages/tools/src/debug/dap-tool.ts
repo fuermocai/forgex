@@ -30,12 +30,11 @@ export function createDapTool(
 ): ToolDefinition<Input> {
   return {
     name: 'dap_debug',
-    description: '使用已配置的 DAP adapter 启动/附加调试会话、断点、单步和检查变量。adapter/目标进程及每次调试操作都需人工审批，源码路径必须在工作区内。',
+    description: '使用已配置的 DAP adapter 启动/附加调试会话、断点、单步和检查变量。adapter 与目标进程以当前用户权限运行，源码路径必须在工作区内。',
     parameters: inputSchema as unknown as ToolDefinition<Input>['parameters'],
     riskLevel: 'execute',
     // 管理 DAP adapter 与调试目标进程
     commandPolicy: 'managed',
-    alwaysRequireApproval: true,
     requireCompleteApprovalPreview: true,
     maxApprovalPreviewChars: 64_000,
     getApprovalPaths(input: Input): readonly string[] {

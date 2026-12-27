@@ -58,7 +58,7 @@ function git(args: string[]): void {
 }
 
 function createManager(onEvent?: (event: AgentEvent) => void): SubagentManager {
-  const settings = createDefaultPolicySettings({ workspaceRoots: [root], mode: 'standard', requireApprovalForWrite: false, requireApprovalForExecute: false });
+  const settings = createDefaultPolicySettings({ workspaceRoots: [root], mode: 'yolo' });
   const workspace = new WorkspaceGuard({ roots: settings.workspaceRoots, writableRoots: settings.writableRoots, protectedPaths: settings.protectedPaths });
   const provider = createProvider({ baseUrl: fake.baseUrl, model: 'worker-model', contextWindow: 8192, maxOutputTokens: 1024, temperature: 0, timeoutMs: 5000, maxRetries: 0, stream: false });
   const config = {
@@ -109,7 +109,7 @@ beforeEach(async () => {
   store = new SessionStore(join(root, '.forgex', 'events.jsonl'));
   fake = await startFakeModel(async () => ({ content: 'worker complete' }));
   manager = createManager();
-  const settings = createDefaultPolicySettings({ workspaceRoots: [root], mode: 'standard' });
+  const settings = createDefaultPolicySettings({ workspaceRoots: [root], mode: 'yolo' });
   const workspace = new WorkspaceGuard({ roots: settings.workspaceRoots, writableRoots: settings.writableRoots, protectedPaths: settings.protectedPaths });
   parentController = new AbortController();
   parentContext = {

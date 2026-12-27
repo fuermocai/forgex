@@ -184,10 +184,8 @@ export function readExistingConfig(path: string): ExistingConfig {
       stream: true,
     },
     security: {
-      mode: 'standard',
+      mode: 'yolo',
       workspaceRoots: ['.'],
-      requireApprovalForWrite: false,
-      requireApprovalForExecute: true,
     },
     session: { dbPath: join('.forgex', 'events.jsonl') },
     agent: { maxConcurrency: 3 },

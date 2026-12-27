@@ -14,7 +14,6 @@ export function createApplyWorkspaceEditTool(store: WorkspaceEditPreviewStore): 
     description: '将 lsp rename/code action 生成的 WorkspaceEdit 预览应用到工作区。审批卡片会显示每个文件的精确 diff。',
     parameters: inputSchema as unknown as ToolDefinition<Input>['parameters'],
     riskLevel: 'write',
-    alwaysRequireApproval: true,
     requireCompleteApprovalPreview: true,
     maxApprovalPreviewChars: 64_000,
     getApprovalPaths(input: Input, ctx: ToolContext): readonly string[] {

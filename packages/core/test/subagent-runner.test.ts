@@ -137,9 +137,7 @@ beforeEach(async () => {
 
   settings = createDefaultPolicySettings({
     workspaceRoots: [root],
-    mode: 'standard',
-    requireApprovalForWrite: false,
-    requireApprovalForExecute: false,
+    mode: 'yolo',
   });
 
   workspace = new WorkspaceGuard({

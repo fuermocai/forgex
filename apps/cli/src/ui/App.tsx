@@ -10,13 +10,13 @@
  *
  * 运行时命令：
  *  - /models  切换模型（只替换 Provider，会话历史保留）
- *  - /plan    计划模式开关（权限降为 readonly + 系统提示词追加规划约束）
+ *  - /plan    计划模式开关（策略只读限制 + 系统提示词追加规划约束）
  *  - /connect 在 TUI 内完成 Key 校验、持久化与配置落盘
  */
 import { THEME } from './theme.js';
 import type { Line, LineKind, WizardStep } from './view-types.js';
 import { AnimatedSpinner, LineView } from './line-view.js';
-import { CommandPalette, ApprovalPanel, WizardPanel, SessionPickerPanel, ModePicker } from './panels.js';
+import { CommandPalette, ApprovalPanel, WizardPanel, SessionPickerPanel } from './panels.js';
 import { renderComposerInput, moveCursorVertically } from './composer-view.js';
 import { describeToolInput, appendStreamingPreview, renderStreamingPreview, formatTokens, shortenHome, truncateMiddle } from './display-format.js';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -37,12 +37,7 @@ import { VERSION } from '../version.js';
 import type { ApprovalBridge } from './approval-bridge.js';
 import { applyInputKey, type EditKeyState } from './input-edit.js';
 import { paginateApprovalPreview } from './approval-preview.js';
-import {
-  PERMISSION_MODES,
-  nextPermissionMode,
-  parsePermissionMode,
-  permissionModeList,
-} from '../config/permission-mode.js';
+import { parsePermissionMode, permissionModeList } from '../config/permission-mode.js';
 import {
   MODEL_PRESETS,
   PROVIDERS,
@@ -78,7 +73,7 @@ const COMMANDS = [
   { name: '/retry-worker', desc: '重试已结束的 worker' },
   { name: '/wait-worker', desc: '等待 worker 完成' },
   { name: '/key', desc: '填写 API Key（隐藏输入，回车即存）' },
-  { name: '/mode', desc: '切换权限模式（readonly/standard/trusted/yolo）' },
+  { name: '/mode', desc: '查看唯一权限模式：放开（yolo）' },
   { name: '/plan', desc: '计划模式：只读，只出方案不改代码' },
   { name: '/connect', desc: '连接模型向导（provider → baseUrl → Key → 模型）' },
   { name: '/context', desc: '查看上下文 token 用量' },
@@ -113,7 +108,7 @@ const HELP = [
   '  /retry-worker <id>             重试已结束的 worker',
   '  /wait-worker <id>              等待 worker 结束',
   '  /key      填写 API Key：/key（隐藏输入，推荐）或 /key sk-xxx（会立即校验连通性）',
-  '  /mode     查看或切换权限模式：/mode standard、/mode plan、/mode agent',
+  '  /mode     查看固定放开权限；/mode plan、/mode agent 控制计划模式',
   '  /plan     进入/退出计划模式（只读，只出计划不改代码）',
   '  /connect  连接模型向导：选提供方 → 确认 baseUrl → 输入 Key → 选模型',
   '  /context  显示上下文 token 估算',
@@ -128,7 +123,7 @@ const HELP = [
   '  /exit     退出',
   '',
   '快捷键',
-  '  Shift+Tab 循环权限模式（计划模式下则退出计划模式）',
+  '  Shift+Tab 查看放开权限；计划模式下退出计划模式',
   '  ↑/↓       在命令面板中选择；空输入时浏览命令历史',
   '  Tab       补全命令',
   '  ←/→       移动光标',
@@ -171,8 +166,6 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
   const [sessionPickerIndex, setSessionPickerIndex] = useState(0);
   const [sessionTitle, setSessionTitle] = useState(() => runtime.store.getSession(agent.sessionId)?.title ?? '新会话');
   const [paletteIndex, setPaletteIndex] = useState(0);
-  const [modePicker, setModePicker] = useState(false);
-  const [modePickerIndex, setModePickerIndex] = useState(0);
   const [width, setWidth] = useState(stdout?.columns ?? 80);
   const [height, setHeight] = useState(stdout?.rows ?? 24);
   const streamingPreviewRows = Math.max(1, Math.min(8, height - 10));
@@ -540,21 +533,16 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
 
   /* ---------------- 权限模式 ---------------- */
 
-  /**
-   * Shift+Tab：循环权限模式。
-   *
-   * 处于计划模式时先退出计划模式，回到进入前的权限；而不是在 readonly 上继续叠一层——
-   * 否则用户按一下看到 readonly→standard 变化、再按又回到 readonly，容易误判"没生效"。
-   */
+  /** Shift+Tab 退出只读计划模式；执行模式下提示当前固定权限。 */
   const cyclePermissionMode = useCallback(() => {
     if (agent.isPlanMode) {
       agent.setPlanMode(false);
+      setPlanMode(false);
+      setMode(agent.permissionMode);
     } else {
-      agent.setPermissionMode(nextPermissionMode(agent.permissionMode));
+      push('notice', '当前唯一权限模式是放开（yolo）；/plan 可临时进入只读计划模式');
     }
-    setPlanMode(agent.isPlanMode);
-    setMode(agent.permissionMode);
-  }, [agent]);
+  }, [agent, push]);
 
   /* ---------------- API Key 更新 ---------------- */
 
@@ -799,13 +787,12 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
         }
         case '/mode': {
           if (busy) {
-            push('notice', '当前任务运行中，结束或 Ctrl+C 取消后再切换权限模式');
+            push('notice', '当前任务运行中，结束或 Ctrl+C 取消后再切换计划模式');
             return;
           }
           // 不带参数：打印模式清单与当前值
           if (!arg) {
-            setModePickerIndex(Math.max(0, PERMISSION_MODES.indexOf(agent.permissionMode)));
-            setModePicker(true);
+            push('notice', `当前唯一权限模式是放开（${agent.permissionMode}）；/plan 可临时进入只读计划模式`);
             return;
           }
           const target = arg.toLowerCase();
@@ -829,6 +816,7 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
           agent.setPermissionMode(parsedMode);
           setPlanMode(agent.isPlanMode);
           setMode(agent.permissionMode);
+          push('notice', `权限模式固定为放开（${agent.permissionMode}）`);
           return;
         }
         case '/models':
@@ -1203,32 +1191,6 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
       return;
     }
 
-    if (modePicker) {
-      if (key.upArrow || key.downArrow) {
-        setModePickerIndex((index) => (index + (key.downArrow ? 1 : -1) + PERMISSION_MODES.length) % PERMISSION_MODES.length);
-        return;
-      }
-      if (key.escape) {
-        setModePicker(false);
-        return;
-      }
-      if (key.return) {
-        if (busy || connecting) {
-          push('notice', '当前任务运行中，结束或 Ctrl+C 取消后再切换权限模式');
-          setModePicker(false);
-          return;
-        }
-        const selectedMode = PERMISSION_MODES[modePickerIndex]!;
-        agent.setPermissionMode(selectedMode);
-        setMode(agent.permissionMode);
-        setPlanMode(agent.isPlanMode);
-        setModePicker(false);
-        push('notice', `权限模式已切换为 ${selectedMode}`);
-        return;
-      }
-      return;
-    }
-
     if (wizard) {
       if (key.upArrow || key.downArrow) {
         const optionCount = wizard.step === 'provider' ? PROVIDERS_KEYS.length : wizard.step === 'pickModel' ? MODEL_PRESETS.length : 0;
@@ -1270,8 +1232,7 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
       return;
     }
 
-    // Shift+Tab 循环权限模式。必须放在命令面板分支之前：
-    // 面板打开时普通 Tab 被用来补全命令，Shift+Tab 若排在后面就永远轮不到。
+    // Shift+Tab 保留为查看固定权限 / 退出计划模式的快捷键。
     if (key.tab && key.shift) {
       if (busy || connecting) {
         push('notice', '当前任务运行中，结束或 Ctrl+C 取消后再切换权限模式');
@@ -1333,7 +1294,7 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
   /* ---------------- 渲染 ---------------- */
 
   const modeLabel = planMode ? 'plan' : mode;
-  const modeColor = planMode || mode === 'readonly' ? THEME.warning : mode === 'yolo' ? THEME.error : THEME.muted;
+  const modeColor = planMode ? THEME.warning : THEME.error;
   const cwd = truncateMiddle(shortenHome(workspace), Math.max(16, Math.min(48, width - 52)));
   const visibleStreamingPreview = renderStreamingPreview(streamingPreview, streamingPreviewRows, streamingPreviewWidth);
 
@@ -1391,7 +1352,7 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
               width={panelWidth}
               height={height}
             />
-          ) : modePicker ? <ModePicker selectedIndex={modePickerIndex} current={mode} width={panelWidth} /> : null}
+          ) : null}
           {visiblePalette.length > 0 ? (
             <CommandPalette
               commands={visiblePalette}
@@ -1443,8 +1404,7 @@ export function App({ runtime, bridge }: AppProps): React.ReactElement {
           </Text>
           <Text dimColor>  ·  </Text>
           <Text color={modeColor}>{modeLabel}</Text>
-          {/* 空闲时提示 Shift+Tab 可切模式：按钮式 UI 没有的地方，只能靠状态栏自解释 */}
-          {busy || connecting ? null : <Text dimColor> ⇧⇥</Text>}
+          {busy || connecting || !planMode ? null : <Text dimColor> ⇧⇥ 退出计划</Text>}
           <Text dimColor>  ·  ctx {formatTokens(contextTokens)}</Text>
           {metrics ? (
             <>

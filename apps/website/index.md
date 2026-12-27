@@ -22,7 +22,7 @@ features:
   - title: Task Harness
     details: 计划 → 步骤执行 → 确定性验收 → 质量门禁。任务中断后可诊断、核对并安全恢复。
   - title: Security & Sandbox
-    details: 四档权限模式、逐次审批、工作区路径校验与平台沙箱。硬性拒绝不能被审批覆盖。
+    details: 单一放开权限模式、工作区路径校验与平台沙箱。硬性拒绝不能被权限模式覆盖。
   - title: Multi-Agent
     details: 子 Agent 在独立 Git worktree 中工作，补丁需要人工审阅，不会自动合并回主工作区。
   - title: Rust Executor

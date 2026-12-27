@@ -2,7 +2,7 @@
  * Security 层单元测试。
  *
  * 覆盖：
- *  - 四种权限模式 × 风险等级矩阵；
+ *  - 唯一放开模式与计划模式只读限制；
  *  - 受保护路径与程序黑名单；
  *  - 路径穿越、符号链接逃逸、写入越权；
  *  - shell / 解释器内联代码 / 命令包装器的拒绝；
@@ -32,54 +32,29 @@ const policy = new PolicyEngine();
 
 function settingsWith(overrides: Partial<PolicySettings> = {}): PolicySettings {
   return {
-    ...createDefaultPolicySettings({ workspaceRoots: [process.cwd()], mode: 'standard' }),
+    ...createDefaultPolicySettings({ workspaceRoots: [process.cwd()], mode: 'yolo' }),
     ...overrides,
   };
 }
 
-describe('PolicyEngine 权限模式矩阵', () => {
-  it('readonly：只允许只读', () => {
-    const s = settingsWith({ mode: 'readonly' });
-    expect(policy.evaluate({ tool: 'read_file', riskLevel: 'read', settings: s }).decision).toBe('allow');
-    expect(policy.evaluate({ tool: 'edit_file', riskLevel: 'write', settings: s }).decision).toBe('deny');
-    expect(policy.evaluate({ tool: 'run_command', riskLevel: 'execute', settings: s }).decision).toBe('deny');
-    expect(policy.evaluate({ tool: 'x', riskLevel: 'privileged', settings: s }).decision).toBe('deny');
-  });
-
-  it('standard：默认放行工作区写入，执行仍需审批，高权限拒绝', () => {
-    const s = settingsWith({ mode: 'standard' });
-    expect(policy.evaluate({ tool: 'read_file', riskLevel: 'read', settings: s }).decision).toBe('allow');
-    expect(s.requireApprovalForWrite).toBe(false);
-    for (const tool of ['write_file', 'edit_file', 'edit_file_hashline']) {
-      expect(policy.evaluate({ tool, riskLevel: 'write', facts: { paths: ['src/app.ts'] }, settings: s }).decision).toBe('allow');
-    }
-    expect(policy.evaluate({ tool: 'ssh_write_file', riskLevel: 'write', facts: { paths: ['src/app.ts'] }, settings: s }).decision).toBe('ask');
-    expect(policy.evaluate({ tool: 'run_command', riskLevel: 'execute', settings: s }).decision).toBe('ask');
-    expect(policy.evaluate({ tool: 'x', riskLevel: 'privileged', settings: s }).decision).toBe('deny');
-  });
-
-  it('standard 显式开启写入审批时仍逐次询问', () => {
-    const s = settingsWith({ mode: 'standard', requireApprovalForWrite: true });
-    expect(policy.evaluate({ tool: 'edit_file', riskLevel: 'write', facts: { paths: ['src/app.ts'] }, settings: s }).decision).toBe('ask');
-  });
-
-  it('standard 工具策略可以对默认免询问的文件编辑重新要求审批', () => {
-    const s = settingsWith({ mode: 'standard', toolPolicies: { edit_file: 'ask' } });
-    expect(policy.evaluate({ tool: 'edit_file', riskLevel: 'write', facts: { paths: ['src/app.ts'] }, settings: s }).decision).toBe('ask');
-  });
-
-  it('trusted：写入放行，执行与高权限仍需审批', () => {
-    const s = settingsWith({ mode: 'trusted' });
-    expect(policy.evaluate({ tool: 'edit_file', riskLevel: 'write', settings: s }).decision).toBe('allow');
-    expect(policy.evaluate({ tool: 'run_command', riskLevel: 'execute', settings: s }).decision).toBe('ask');
-    expect(policy.evaluate({ tool: 'x', riskLevel: 'privileged', settings: s }).decision).toBe('ask');
-  });
-
-  it('yolo：全部放行但保留规则名用于审计', () => {
-    const s = settingsWith({ mode: 'yolo' });
+describe('PolicyEngine 唯一放开模式', () => {
+  it('放行所有风险级，并保留规则名用于审计', () => {
+    const s = settingsWith();
     const result = policy.evaluate({ tool: 'x', riskLevel: 'privileged', settings: s });
     expect(result.decision).toBe('allow');
     expect(result.rule).toBe('mode_yolo');
+  });
+
+  it('计划模式单独拒绝写入和命令执行', () => {
+    const s = settingsWith({ readOnly: true });
+    expect(policy.evaluate({ tool: 'read_file', riskLevel: 'read', settings: s }).decision).toBe('allow');
+    expect(policy.evaluate({ tool: 'edit_file', riskLevel: 'write', settings: s }).decision).toBe('deny');
+    expect(policy.evaluate({ tool: 'run_command', riskLevel: 'execute', settings: s }).decision).toBe('deny');
+  });
+
+  it('工具 deny 策略仍生效', () => {
+    const s = settingsWith({ toolPolicies: { edit_file: 'deny' } });
+    expect(policy.evaluate({ tool: 'edit_file', riskLevel: 'write', settings: s }).decision).toBe('deny');
   });
 });
 
@@ -127,17 +102,6 @@ describe('PolicyEngine 路径与程序规则', () => {
     expect(result.rule).toBe('denied_arg_pattern');
   });
 
-  it('白名单未命中降级为 ask 而不是 deny', () => {
-    const s = settingsWith({ allowedPrograms: ['git'] });
-    expect(
-      policy.evaluate({ tool: 'run_command', riskLevel: 'execute', facts: { program: 'git', args: ['status'] }, settings: s })
-        .decision,
-    ).toBe('ask');
-    expect(
-      policy.evaluate({ tool: 'run_command', riskLevel: 'execute', facts: { program: 'cargo', args: ['test'] }, settings: s })
-        .decision,
-    ).toBe('ask');
-  });
 });
 
 describe('createDefaultPolicySettings 环境变量白名单', () => {
@@ -158,7 +122,7 @@ describe('createDefaultPolicySettings 环境变量白名单', () => {
 
 describe('CommandGuard 结构防线', () => {
   const guard = new CommandGuard();
-  const s = settingsWith({ mode: 'trusted', requireApprovalForExecute: false });
+  const s = settingsWith();
 
   it('拒绝交互式 shell', () => {
     expect(guard.check({ program: 'bash', args: [] }, s).rule).toBe('shell_interpreter');
@@ -217,7 +181,7 @@ describe('CommandGuard 结构防线', () => {
     );
   });
 
-  it('正常命令在 trusted 下放行', () => {
+  it('正常命令在 yolo 下放行', () => {
     expect(guard.check({ program: 'git', args: ['status', '--short'] }, s).decision).toBe('allow');
   });
 });

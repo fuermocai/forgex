@@ -104,9 +104,6 @@ export function createRuntime(options: CreateRuntimeOptions): ForgeRuntime {
     writableRoots: config.security.writableRoots,
     mode: config.security.mode,
     toolPolicies: config.security.toolPolicies,
-    allowedPrograms: config.security.allowedPrograms,
-    requireApprovalForWrite: config.security.requireApprovalForWrite,
-    requireApprovalForExecute: config.security.requireApprovalForExecute,
     commandTimeoutMs: config.security.commandTimeoutMs,
     auditLogPath: config.security.auditLogPath,
     // v0.2.0：SSH 远程授权主机从配置透传到策略；

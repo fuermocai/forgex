@@ -394,7 +394,7 @@ function printHelp(extensionCommands: ReadonlyArray<{ name: string; description:
       '  /retry-worker <id> 重试已结束的 worker',
       '  /wait-worker <id> 等待 worker 结束',
       '  /key <API Key>    直接填写或替换当前模型的 API Key',
-      '  /mode [模式]      查看或切换权限模式（/mode plan、/mode agent 控制计划模式）',
+      '  /mode [yolo]      查看固定放开权限（/mode plan、/mode agent 控制计划模式）',
       '  /plan             进入或退出计划模式（只读，只出计划）',
       '  /connect          提示退出后运行 forgex connect（完整向导）',
       '  /session          显示当前会话标题',

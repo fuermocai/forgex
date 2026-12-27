@@ -2,14 +2,14 @@
  * 安全策略默认值。
  *
  * 设计原则：
- *  - standard 模式默认允许工作区内的常规代码编辑，命令执行与其他写入工具仍需审批。
+ *  - yolo 模式不逐项审批；硬拒绝和工作区限制仍由 PolicyEngine 执行。
  *  - 删除 / 重启 / 分区 / 防火墙 / 服务管理等高风险操作无条件拒绝，配置无法放开，
  *    只能由用户显式修改代码（而不是模型输出）来调整；递归删除的等价写法
  *    （`-r -f`、`-Rf`、`--recursive --force`）由 CommandGuard 在结构层统一拦截。
- *  - 白名单只降低审批频率，不等于沙箱；文档与 UI 必须如实说明这一点。
+ *  - 配置拒绝列表只能追加限制；权限放开不等于沙箱。
  */
 import { resolve } from 'node:path';
-import type { PermissionMode, PolicyDecision, PolicySettings, RemoteHostConfig } from '@forgex/shared';
+import type { PermissionMode, PolicySettings, RemoteHostConfig } from '@forgex/shared';
 
 /**
  * 无条件拒绝的程序（按 basename 匹配，忽略大小写与 .exe 后缀）。
@@ -105,16 +105,13 @@ export interface DefaultPolicyOptions {
   /** 可写根目录，默认等于 workspaceRoots */
   writableRoots?: string[];
   mode?: PermissionMode;
-  toolPolicies?: Record<string, PolicyDecision>;
+  toolPolicies?: Record<string, 'deny'>;
   protectedPaths?: string[];
-  allowedPrograms?: string[];
   deniedPrograms?: string[];
   deniedArgPatterns?: string[];
   /** 覆盖默认传给子进程的环境变量白名单 */
   envAllowlist?: string[];
   commandTimeoutMs?: number;
-  requireApprovalForWrite?: boolean;
-  requireApprovalForExecute?: boolean;
   auditLogPath?: string;
   /** v0.2.0：SSH 远程授权主机列表（默认空 = 禁用 SSH） */
   remoteHosts?: RemoteHostConfig[];
@@ -124,18 +121,16 @@ export interface DefaultPolicyOptions {
 export function createDefaultPolicySettings(options: DefaultPolicyOptions): PolicySettings {
   const roots = options.workspaceRoots.map((root) => resolve(root));
   return {
-    mode: options.mode ?? 'standard',
+    mode: options.mode ?? 'yolo',
+    readOnly: false,
     ...(options.toolPolicies ? { toolPolicies: { ...options.toolPolicies } } : {}),
     workspaceRoots: roots,
     writableRoots: (options.writableRoots ?? roots).map((root) => resolve(root)),
     protectedPaths: [...(options.protectedPaths ?? DEFAULT_PROTECTED_PATHS)],
-    allowedPrograms: options.allowedPrograms ?? [],
     deniedPrograms: [...new Set([...(options.deniedPrograms ?? []), ...HARD_DENIED_PROGRAMS])],
     deniedArgPatterns: options.deniedArgPatterns ?? [...DEFAULT_DENIED_ARG_PATTERNS],
     envAllowlist: [...(options.envAllowlist ?? DEFAULT_ENV_ALLOWLIST)],
     commandTimeoutMs: options.commandTimeoutMs ?? 60_000,
-    requireApprovalForWrite: options.requireApprovalForWrite ?? false,
-    requireApprovalForExecute: options.requireApprovalForExecute ?? true,
     ...(options.auditLogPath ? { auditLogPath: options.auditLogPath } : {}),
     remoteHosts: options.remoteHosts ?? [],
   };

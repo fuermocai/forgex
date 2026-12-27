@@ -5,8 +5,8 @@
  *  - 确定性：每个场景在独立的临时工作区里运行，用真实工具 + 真实安全链路，
  *    不依赖任何模型调用，可重复执行、可对比历史结果；
  *  - 隔离性：每个场景一个 mkdtemp 工作区，结束即清理，互不影响；
- *  - 安全链路真实：ToolContext 使用 WorkspaceGuard + trusted 策略，
- *    与生产路径一致（trusted 模式跳过审批交互，但结构防线全部生效）。
+ *  - 安全链路真实：ToolContext 使用 WorkspaceGuard + yolo 策略，
+ *    与生产路径一致（工具调用不逐项审批，但结构防线全部生效）。
  *
  * 场景协议：
  *   scenario = { id, name, run(env) }
@@ -67,16 +67,14 @@ export function toolBlocked(outcome, codePattern, what = '工具调用') {
 /**
  * 为单个场景准备独立环境：
  *   - 全新临时工作区（mkdtemp）；
- *   - trusted 策略（写/执行免审批，便于无人值守跑批；结构防线仍然生效）；
+ *   - yolo 策略（写/执行不逐项审批，便于无人值守跑批；结构防线仍然生效）；
  *   - 真实 WorkspaceGuard（路径逃逸会被拒绝）。
  */
 export async function makeScenarioEnv(deps) {
   const ws = await mkdtemp(join(tmpdir(), 'forgex-bench-'));
   const policy = deps.sec.createDefaultPolicySettings({
     workspaceRoots: [ws],
-    mode: 'trusted',
-    requireApprovalForWrite: false,
-    requireApprovalForExecute: false,
+    mode: 'yolo',
     commandTimeoutMs: 15_000,
   });
   const ctx = {

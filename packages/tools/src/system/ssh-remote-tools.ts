@@ -7,7 +7,7 @@
  *   3. 命令只接受 program + args（无 shell 字符串），参数逐个单引号转义；
  *   4. 破坏性程序与递归强制删除参数在**所有权限模式**下硬性拒绝；
  *   5. 是否需要人工审批由既有 PolicyEngine 按权限模式判定（本工具不自行放行）：
- *      readonly 拒绝、standard 询问、trusted 按 requireApprovalFor*、yolo 放行。
+ *      唯一权限模式 yolo 放行；远端主机白名单、Host Key 校验和硬拒绝仍适用。
  *
  * 注意：这里没有本地 OS 沙箱。远端命令在远端主机上以登录用户权限运行，
  * 沙箱隔离语义与本地 run_command 不同，不能宣称二者等价。

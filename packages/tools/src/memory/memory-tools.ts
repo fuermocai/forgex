@@ -129,12 +129,11 @@ export function createMemoryTools(memory: MemoryToolService): ToolDefinition<unk
     },
     {
       name: 'memory_propose',
-      description: '提议将有来源依据的事实或经验保存为当前工作区项目记忆；每次保存都需用户审批。',
+      description: '提议将有来源依据的事实或经验保存为当前工作区项目记忆候选；候选可以在记忆面板中审核。',
       parameters: proposeSchema as unknown as ToolDefinition<ProposeInput>['parameters'],
       riskLevel: 'write',
-      // 记忆库写入由 MemoryValidator + 逐次审批治理，不按用户文件路径校验。
+      // 记忆候选由 MemoryValidator 校验，不按用户文件路径校验。
       pathScope: 'virtual',
-      alwaysRequireApproval: true,
       requireCompleteApprovalPreview: true,
       maxApprovalPreviewChars: 16_000,
       getApprovalPreview(input: ProposeInput, ctx: ToolContext): string {
@@ -182,11 +181,10 @@ export function createMemoryTools(memory: MemoryToolService): ToolDefinition<unk
     },
     {
       name: 'memory_update',
-      description: '更新当前工作区的一条项目记忆；创建新版本并保留旧版本历史，每次更新都需用户审批。',
+      description: '更新当前工作区的一条项目记忆；创建新版本并保留旧版本历史。',
       parameters: updateSchema as unknown as ToolDefinition<UpdateInput>['parameters'],
       riskLevel: 'write',
       pathScope: 'virtual',
-      alwaysRequireApproval: true,
       requireCompleteApprovalPreview: true,
       maxApprovalPreviewChars: 16_000,
       getApprovalPreview(input: UpdateInput, ctx: ToolContext): string {
@@ -221,11 +219,10 @@ export function createMemoryTools(memory: MemoryToolService): ToolDefinition<unk
     },
     {
       name: 'memory_forget',
-      description: '作废当前工作区的一条项目记忆并保留审计历史；每次作废都需用户审批。',
+      description: '作废当前工作区的一条项目记忆并保留审计历史。',
       parameters: forgetSchema as unknown as ToolDefinition<ForgetInput>['parameters'],
       riskLevel: 'write',
       pathScope: 'virtual',
-      alwaysRequireApproval: true,
       requireCompleteApprovalPreview: true,
       maxApprovalPreviewChars: 16_000,
       getApprovalPreview(input: ForgetInput, ctx: ToolContext): string {

@@ -308,7 +308,7 @@ export class ToolDispatcher {
     }
 
     try {
-      // 4. 预解析路径：写操作在审批前就暴露越界问题
+      // 4. 预解析路径：写操作在工具执行前就暴露越界问题
       const ctx: ToolContext = {
         sessionId,
         workspaceRoot: this.settings.workspaceRoots[0] ?? this.cwd,
@@ -326,14 +326,7 @@ export class ToolDispatcher {
       if (precheck) return await this.finalize({ call, sessionId, auditId, started, tool, outcome: precheck });
 
       // 5. 策略判定（run_command 额外做结构校验）
-      let evaluation = this.evaluate(tool, parsed.data, facts);
-      if (tool.alwaysRequireApproval && this.settings.mode !== 'yolo' && evaluation.decision !== 'deny') {
-        evaluation = {
-          decision: 'ask',
-          reason: '该工具按安全设计要求每次调用都需人工审批',
-          rule: 'tool_requires_approval',
-        };
-      }
+      const evaluation = this.evaluate(tool, parsed.data, facts);
       await this.audit.record({
         type: 'policy_decision',
         sessionId,
@@ -437,7 +430,7 @@ export class ToolDispatcher {
   ): Promise<ToolOutcome<JsonValue> | null> {
     const paths = facts.paths ?? [];
     if (paths.length === 0) {
-      // 本地写工具必须能给出具体路径：否则审批前无法验证越界，直接拒绝（fail closed）。
+      // 本地写工具必须能给出具体路径：否则无法验证越界，直接拒绝（fail closed）。
       // 不落本地文件的写工具（记忆库、远端主机）用 pathScope: 'virtual' 显式豁免。
       if (tool.riskLevel === 'write' && (tool.pathScope ?? 'filesystem') === 'filesystem') {
         return {

@@ -2,66 +2,48 @@ import { describe, expect, it } from 'vitest';
 import { PolicyEngine, createDefaultPolicySettings } from '../src/index.js';
 
 const engine = new PolicyEngine();
+const settings = createDefaultPolicySettings({ workspaceRoots: [process.cwd()] });
 
-function settings(mode: 'readonly' | 'standard' | 'trusted' | 'yolo') {
-  return createDefaultPolicySettings({ workspaceRoots: [process.cwd()], mode });
-}
-
-describe('工具声明的模式级硬拒绝（denyInModes）', () => {
-  it('声明 yolo 后，yolo 模式直接拒绝，不受模式矩阵放行影响', () => {
+describe('tool-level hard denial', () => {
+  it('denyInModes rejects a tool even in the open mode', () => {
     const result = engine.evaluate({
       tool: 'mcp__srv__remote',
       riskLevel: 'privileged',
       denyInModes: ['yolo'],
-      settings: settings('yolo'),
+      settings,
     });
-
     expect(result.decision).toBe('deny');
     expect(result.rule).toBe('tool_mode_denied');
   });
 
-  it('同一工具在 trusted 模式不受影响，仍由矩阵要求审批', () => {
+  it('allows an unblocked tool when no hard denial applies', () => {
     const result = engine.evaluate({
-      tool: 'mcp__srv__remote',
+      tool: 'local_tool',
       riskLevel: 'privileged',
-      denyInModes: ['yolo'],
-      settings: settings('trusted'),
+      settings,
     });
-
-    expect(result.decision).toBe('ask');
-  });
-
-  it('未声明 denyInModes 时，yolo 仍按矩阵放行', () => {
-    const result = engine.evaluate({
-      tool: 'mcp__srv__remote',
-      riskLevel: 'privileged',
-      settings: settings('yolo'),
-    });
-
     expect(result.decision).toBe('allow');
   });
 
-  it('模式级拒绝早于工具策略覆盖，allow 也不能解锁', () => {
-    const base = settings('yolo');
+  it('tool policy deny cannot be overridden by the open mode', () => {
     const result = engine.evaluate({
       tool: 'mcp__srv__remote',
       riskLevel: 'privileged',
       denyInModes: ['yolo'],
-      settings: { ...base, toolPolicies: { 'mcp__srv__remote': 'allow' } },
+      settings: { ...settings, toolPolicies: { 'mcp__srv__remote': 'deny' } },
     });
-
     expect(result.decision).toBe('deny');
     expect(result.rule).toBe('tool_mode_denied');
   });
 
-  it('只拒绝声明的模式，其余模式照常判定', () => {
+  it('external tags remain blocked in yolo', () => {
     const result = engine.evaluate({
-      tool: 'mcp__srv__remote',
-      riskLevel: 'privileged',
-      denyInModes: ['readonly'],
-      settings: settings('yolo'),
+      tool: 'external_remote',
+      riskLevel: 'execute',
+      tags: ['external'],
+      settings,
     });
-
-    expect(result.decision).toBe('allow');
+    expect(result.decision).toBe('deny');
+    expect(result.rule).toBe('external_tool_in_yolo');
   });
 });

@@ -72,7 +72,7 @@ forgex sandbox                 # 查看当前沙箱能力
 
 `forgex rpc` 以子进程方式运行 CLI Agent，通过标准输入输出传输 JSONL 请求和事件；模型、工作区与权限沿用启动时的 ForgeX 配置。Python 和 Go 客户端分别位于 `sdks/python` 与 `sdks/go`。该接口提供单 Agent 对话，不包含 `forgex run` 的任务 Harness 和质量门禁。
 
-ForgeX 支持通过 stdio 连接配置的 MCP 工具服务器，并将远端工具注册到现有 `ToolDispatcher`。此连接会在 CLI/桌面运行时显式启动；MCP 进程以当前用户权限运行，工具逐次审批且 `yolo` 模式拒绝调用。子进程默认不继承模型/API 凭据，额外环境变量需按服务器显式放行。当前没有 MCP 服务端或 HTTP/SSE transport；`forgex config` 会脱敏显示 MCP 环境变量值。配置和安全边界见 [MCP stdio 集成](docs/MCP.md)。
+ForgeX 支持通过 stdio 连接配置的 MCP 工具服务器，并将远端工具注册到现有 `ToolDispatcher`。此连接会在 CLI/桌面运行时显式启动；MCP 进程以当前用户权限运行，当前 yolo 策略会拒绝 MCP 工具调用。子进程默认不继承模型/API 凭据，额外环境变量需按服务器显式放行。当前没有 MCP 服务端或 HTTP/SSE transport；`forgex config` 会脱敏显示 MCP 环境变量值。配置和安全边界见 [MCP stdio 集成](docs/MCP.md)。
 
 CLI 与桌面端支持按需加载 Agent Skills：会扫描项目和用户级 `SKILL.md`，只在工具目录暴露名称与描述，匹配任务时再加载正文；正文需要补充信息时，可按需读取 `references/` 下的 Markdown。技能内容仍受现有指令优先级与权限边界约束；当前不执行捆绑脚本或加载资产文件。目录、格式和限制见 [Skills 说明](docs/SKILLS.md)。
 
@@ -109,7 +109,7 @@ forgex task resume <runId>
     "maxOutputTokens": 8192
   },
   "security": {
-    "mode": "standard",
+    "mode": "yolo",
     "workspaceRoots": ["."]
   },
   "agent": {
@@ -129,7 +129,7 @@ forgex task resume <runId>
 
 设置对应凭据环境变量，例如 `FORGEX_API_KEY`。配置加载器会校验字段；无效配置会报错，不会静默降级。CLI、Agent、工具和审批应使用同一工作区配置及策略边界。
 
-`agent.autoRepositoryContext` 默认关闭。启用后，主 Agent 会在每轮前经由只读 `hybrid_search` 检索当前工作区，并将最多 6 条、约 5,000 字符的命中作为不可信上下文提示；检索仍经过工具分发、工作区校验、策略和审计，且受工具白名单限制。策略要求审批时仍会请求审批。
+`agent.autoRepositoryContext` 默认关闭。启用后，主 Agent 会在每轮前经由只读 `hybrid_search` 检索当前工作区，并将最多 6 条、约 5,000 字符的命中作为不可信上下文提示；检索仍经过工具分发、工作区校验、策略和审计，且受工具白名单限制。
 
 API Key 取值优先级：`~/.forgex/credentials.json`（`/connect`、`/key` 写入）> 环境变量 > 配置文件明文。凭据文件代表用户在 ForgeX 内的显式配置，会覆盖终端里遗留的同名环境变量，避免「重新配置后仍被旧 Key 盖掉」。
 
@@ -137,9 +137,9 @@ API Key 取值优先级：`~/.forgex/credentials.json`（`/connect`、`/key` 写
 
 ## 安全与隔离
 
-- 工具参数先经 Schema 校验，再进入权限策略、审批和审计流程。
+- 工具参数先经 Schema 校验，再进入权限策略和审计流程。
 - 命令通过结构化程序名与参数执行；不要把不可信输入拼成 Shell 命令。
-- `readonly`、`standard`、`trusted` 和 `yolo` 控制 ForgeX 的策略与审批行为；`yolo` 不会关闭硬性拒绝规则。默认 `standard` 只自动放行授权工作区内的 `write_file` / `edit_file` / `edit_file_hashline`，其他写入与命令执行仍需审批；运行 `forgex policy explain` 查看当前生效矩阵。
+- ForgeX 只提供 `yolo` 放开权限：工具调用不逐项审批，硬性拒绝规则、受保护路径、工作区校验和 OS 沙箱要求仍然生效。旧配置中的 `readonly`、`standard`、`trusted` 会映射为 `yolo`；运行 `forgex policy explain` 查看当前判定。
 - 不可信代码要求已探测成功的 OS 沙箱；能力缺失或探测失败时，执行会被拒绝。
 - Linux、macOS 和 Windows 使用不同沙箱后端。Windows 原生 SRT 后端仍处于 Alpha，当前主要用于 `run_command`；在 Windows SRT 配置下，子 Agent 功能会受限。运行 `forgex sandbox` 查看本机实际能力。
 - Git worktree 只隔离文件改动与分支，不隔离进程、网络或工作区外文件访问。子 Agent 的 patch 需要审阅，不会自动合并。

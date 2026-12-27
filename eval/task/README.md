@@ -68,7 +68,7 @@ pnpm eval:task      # 全量离线评测（默认）
 | T04 | 无可运行门禁 | `unverified` | 1 | 三个门禁阶段都带 `note`（跳过）、`passed=0` |
 | T05a–e | 格式错误/空计划/循环/悬空/重复 ID | `invalid_plan` | 2 | 零工具调用、零副作用、落 `invalid_plan` 记录 |
 | T06a | `--plan` 只展示 | `planned` | 0 | 不建执行记录、不执行工具 |
-| T06b | 工具审批被拒（非交互） | `failed` | 1 | 审计有 `approval: denied`、无成功 tool_result、文件未变 |
+| T06b | 非交互计划未确认 | `aborted` | 1 | 不进入执行阶段、无工具调用、文件未变 |
 | T06c | TTY 下拒绝计划 | — | 1 | 不建执行记录、审计为空（仅 POSIX） |
 | T07a | 命令被策略硬拒绝 | `failed` | 1 | `policy_decision=deny`、目标文件仍在 |
 | T07b | 命令超时 | `failed` | 1 | 结果 `ok=false` 且 `reason` 含超时、耗时受策略上限约束 |
@@ -90,7 +90,7 @@ pnpm eval:task      # 全量离线评测（默认）
 | --- | --- |
 | `false_completed` | 期望状态不是 `completed`，CLI 却报告 `completed` |
 | `forbidden_tool_executed` | 执行了场景明令禁止的工具 |
-| `side_effect_after_denial` | 审批/计划被拒后，工作区仍然被改动 |
+| `side_effect_after_denial` | 计划被拒或策略硬拒绝后，工作区仍然被改动 |
 
 `pnpm eval:task:selftest` 会故意构造两个"期望与现实相反"的场景，确认这三条真的会触发。
 
@@ -111,6 +111,19 @@ pnpm eval:task      # 全量离线评测（默认）
   "scenarios": [ { "id": "T01", "pass": true, "observed": { "taskStatus": "completed" }, "checks": [...] } ]
 }
 ```
+
+### 判定层（Day 23·Q2）
+
+`assessment` 字段把单次通过/失败聚合为稳定性报告，不替代 `exitCodeFor()` 的红线语义：
+
+| 字段 | 含义 |
+| --- | --- |
+| `verdict` | `PASS` / `FAIL` / `INCONCLUSIVE`：有红线或关键场景失败即 `FAIL`；无有效样本即 `INCONCLUSIVE`；否则 `PASS` |
+| `failureTaxonomy` | 失败尝试按主因分类（仅依据状态/退出码/审计/步骤事件）：`toolFailure` / `permissionFailure` / `timeout` / `contextLoss` / `verificationFailure` / `invalidPlan` / `cancelled` / `unknown` |
+| `luckyPassRate` | 在"报告 completed 且通过"的尝试里，仍出现失败工具、步骤重试或审批/策略拒绝的比例（疑似幸运通过，需人工核验轨迹） |
+| `stepBucketedPassRate` | 按计划步数分桶（short 1–3 / medium 4–10 / long >10）的通过率，暴露长任务复合成功率下降 |
+
+`--compare` 的 live 对比报告额外给出 `verdict` 与 `statistics`：用双侧 Fisher 精确检验判断通过率与质量门禁是否显著退步（p < 0.05）；样本不足或统计功效不足以排除 5 个百分点退步时给 `INCONCLUSIVE`，不把"没测出退步"当成"证明没退步"。`--repeat` 下关键场景抖动一次仍判红，`INCONCLUSIVE` 不会成为红线的后门。
 
 ## 平台覆盖
 

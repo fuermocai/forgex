@@ -3,7 +3,7 @@ import type { PolicySettings, ToolContext } from '@forgex/shared';
 import { createDefaultPolicySettings, WorkspaceGuard } from '@forgex/security';
 import { createGitHubQueryTool, createWebSearchTool } from '../src/web/web-query.js';
 
-const settings: PolicySettings = createDefaultPolicySettings({ workspaceRoots: [process.cwd()], mode: 'standard' });
+const settings: PolicySettings = createDefaultPolicySettings({ workspaceRoots: [process.cwd()], mode: 'yolo' });
 
 function makeCtx(signal = new AbortController().signal): ToolContext {
   return {
