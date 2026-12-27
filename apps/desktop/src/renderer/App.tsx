@@ -277,6 +277,9 @@ export default function App() {
       setShowSetup(false);
       await refreshState();
     } catch (reason) {
+      setSession(null);
+      setMessages([]);
+      setStreamingText('');
       setFocusTaskComposer(false);
       setError(messageOf(reason));
     } finally {
@@ -321,6 +324,9 @@ export default function App() {
       await refreshState();
       return opened;
     } catch (reason) {
+      setSession(null);
+      setMessages([]);
+      setStreamingText('');
       setError(messageOf(reason));
       return null;
     } finally {
@@ -372,7 +378,7 @@ export default function App() {
 
   const sendMessage = async (text: string, sessionReady = false, images: DesktopImageAttachment[] = []) => {
     const content = text.trim();
-    if ((!content && images.length === 0) || busyRef.current || (!session && !sessionReady)) return;
+    if (starting || (!content && images.length === 0) || busyRef.current || (!session && !sessionReady)) return;
     setError('');
     busyRef.current = true;
     const outgoingImages = images.map((image) => ({ ...image }));
@@ -529,10 +535,16 @@ export default function App() {
   const viewLabels = { home: '对话', chat: '对话', tasks: '对话', git: 'Git 变更' } as const;
   const mainContent = setupVisible
     ? <SetupScreen state={state} onConnected={() => void onModelConnected()} onCancel={() => setShowSetup(false)} />
+    : starting
+      ? <section className="empty-state session-opening" role="status" aria-live="polite">
+          <div className="home-orbit"><Icon name="chat" /></div>
+          <h1>正在打开会话</h1>
+          <p>载入完成后会显示这段会话自己的消息。</p>
+        </section>
     : session
       ? <ChatView key={session.id} messages={messages} streamingText={streamingText} busy={busy} error={error} notice={notice}
           onSend={(text, images) => {
-            if (busyRef.current || !session) return false;
+            if (starting || busyRef.current || !session) return false;
             if (project && !project.remote) {
               if (images && images.length > 0) {
                 setError('项目任务暂不支持图片附件，请移除图片后发送。');
