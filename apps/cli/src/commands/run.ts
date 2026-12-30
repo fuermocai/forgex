@@ -51,7 +51,7 @@ import { ForgeError, JsonlEventStore, createLogger, type FileChangePreview, type
 import { watchTaskFileChanges } from '../ui/file-changes.js';
 import { createProvider } from '@forgex/models';
 import { RequirementTraceStore } from '@forgex/requirement-engine';
-import { BudgetLedger, hasSafeLocalEditEvidence, safeStopForVerification, PlanManager, StepExecutor, TaskPlanner, type CheckpointRecord, type PlanManagerOptions, type StepExecResult, type TaskPlan } from '@forgex/core';
+import { BudgetLedger, createScopedCodingPolicy, hasSafeLocalEditEvidence, safeStopForVerification, PlanManager, StepExecutor, TaskPlanner, type CheckpointRecord, type PlanManagerOptions, type StepExecResult, type TaskPlan } from '@forgex/core';
 import type { ApprovalHandler } from '@forgex/security';
 import { flagBool, flagString, type ParsedArgs } from '../args.js';
 import { loadConfig } from '../config/load-config.js';
@@ -642,7 +642,17 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
             const tools=new Set(['read_file',...(originalStep?.required_tools.filter(t=>t==='edit_file'||t==='edit_file_hashline')??[])]);
             if(tools.size<2||!decision.eligible)return {ok:false,reason:'ineligible',toolCalls:0,modelCalls:0,tokens:0};
             const repaired=await stepRuntime.agent.run(buildGateRepairPrompt(decision,{task:prompt,workspace:stepRuntime.settings.workspaceRoots[0]??options.cwd})+'\nOnly modify this approved source file: '+target,{
-              signal:abort.signal,budgetLedger,allowedTools:tools,allowedWritePaths:new Set([target]),contextProfile,isolateHistory:true,projectSourceHistory:true,runtimeOwnsVerification:true,
+              signal:abort.signal,
+              budgetLedger,
+              allowedTools:tools,
+              allowedWritePaths:new Set([target]),
+              contextProfile,
+              isolateHistory:true,
+              policies:[createScopedCodingPolicy({
+                compact:contextProfile==='compact',
+                projectSourceHistory:true,
+                runtimeOwnsVerification:true,
+              })],
             });
             return {ok:repaired.reason==='completed'&&!abort.signal.aborted&&!budgetLedger.exceededReason&&hasSafeLocalEditEvidence(repaired),reason:repaired.reason,toolCalls:repaired.toolCalls,modelCalls:repaired.metrics?.modelCalls??0,tokens:repaired.metrics?.totalTokens??0};
           }}}:{}),
@@ -774,7 +784,19 @@ export async function runCommand(args: ParsedArgs, options: { cwd: string } & Ru
         const startedAt = Date.now();
         const repaired = await taskRuntime.agent.run(
           buildGateRepairPrompt(assessment, { task: prompt, workspace: gateOptions.cwd }),
-          { signal: abort.signal, budgetLedger, ...(executionPath === 'repair' ? { allowedTools: new Set<string>(REPAIR_TOOLS), contextProfile, isolateHistory:true, runtimeOwnsVerification:true } : {}) },
+          {
+            signal: abort.signal,
+            budgetLedger,
+            ...(executionPath === 'repair' ? {
+              allowedTools: new Set<string>(REPAIR_TOOLS),
+              contextProfile,
+              isolateHistory: true,
+              policies: [createScopedCodingPolicy({
+                compact: contextProfile === 'compact',
+                runtimeOwnsVerification: true,
+              })],
+            } : {}),
+          },
         );
         taskMetrics.toolCalls += repaired.toolCalls;
         taskMetrics.modelCalls += repaired.metrics?.modelCalls ?? 0;

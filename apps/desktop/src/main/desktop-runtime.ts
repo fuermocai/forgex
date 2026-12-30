@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, realpath, stat } from 'node:fs/promises';
 import { basename, isAbsolute, join, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
-import { createRuntime, type CreateRuntimeOptions, type ForgeRuntime } from '../../../cli/src/runtime/create-runtime.js';
+import { createProgressGuardPolicy, createRuntime, type CreateRuntimeOptions, type ForgeRuntime } from '../../../cli/src/runtime/create-runtime.js';
 import { runCommand } from '../../../cli/src/commands/run.js';
 import type { ParsedArgs } from '../../../cli/src/args.js';
 import { loadConfig } from '../../../cli/src/config/load-config.js';
@@ -411,6 +411,7 @@ export class DesktopRuntime {
       ...(sessionId ? { sessionId } : {}),
       deferSessionCreation: true,
       approvalHandler: this.approvals.handler,
+      loopPolicies: [createProgressGuardPolicy({ profile: 'minimal' })],
       // 桌面 SSH 面板里已核对指纹的主机，直接成为 Agent 的 ssh_inspect 白名单
       remoteHosts: this.agentRemoteHosts(binding ?? undefined),
       // 远端项目：本地只是占位目录，不注册本地文件/命令/Git 工具
@@ -468,6 +469,7 @@ export class DesktopRuntime {
       ...(sessionId ? { sessionId } : {}),
       deferSessionCreation: true,
       approvalHandler: this.approvals.handler,
+      loopPolicies: [createProgressGuardPolicy({ profile: 'minimal' })],
     });
     const workspaceRoot = runtime.settings.workspaceRoots[0] ?? chatRoot;
     if (sessionId) {

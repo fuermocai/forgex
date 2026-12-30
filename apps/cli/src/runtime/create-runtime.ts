@@ -17,7 +17,8 @@ import {
   type ApprovalHandler,
 } from '@forgex/security';
 import { BrowserSessionManager, CodeExecutionSessionManager, DapSessionManager, ToolRegistry, createBuiltinTools } from '@forgex/tools';
-import { Advisor, Agent, BackgroundTaskManager, EvidenceStore, MemoryManager, SessionStore, ToolDispatcher, type AdvisorStage, type ForgeExtension } from '@forgex/core';
+import { Advisor, Agent, BackgroundTaskManager, EvidenceStore, MemoryManager, SessionStore, ToolDispatcher, createProgressGuardPolicy, type AdvisorStage, type ForgeExtension, type LoopPolicy } from '@forgex/core';
+export { createProgressGuardPolicy };
 import { createIsolatedCommandExecutor } from './isolated-command.js';
 import { isWindowsSrtBackend } from './sandbox-backend.js';
 import type { LoadedConfig, ResolvedConfig } from '../config/load-config.js';
@@ -56,6 +57,8 @@ export interface CreateRuntimeOptions {
   workspaceMode?: 'local' | 'remote';
   /** 追加到系统提示词末尾的宿主说明（例如远端项目绑定了哪台主机、哪个目录） */
   systemPromptSuffix?: string;
+  /** 常驻挂载在主 Agent 底层 AgentLoop 上的可插拔执行策略 */
+  loopPolicies?: ReadonlyArray<LoopPolicy>;
 }
 
 export interface ForgeRuntime {
@@ -268,6 +271,7 @@ export function createRuntime(options: CreateRuntimeOptions): ForgeRuntime {
     ...(options.sessionId ? { sessionId: options.sessionId } : {}),
     ...(options.deferSessionCreation ? { deferSessionCreation: true } : {}),
     ...(options.extensions ? { extensions: options.extensions } : {}),
+    ...(options.loopPolicies ? { loopPolicies: options.loopPolicies } : {}),
   });
 
   // 上一次运行时可能留下未结束的后台任务：无法确认副作用，一律标记为 unknown，

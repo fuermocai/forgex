@@ -63,10 +63,17 @@ export async function chatCommand(args: ParsedArgs, options: { cwd: string }): P
     return;
   }
 
-  const runtime = (await import('../runtime/create-runtime.js')).createRuntime({
+  const [{ createProgressGuardPolicy }, { createRuntime }] = await Promise.all([
+    import('@forgex/core'),
+    import('../runtime/create-runtime.js'),
+  ]);
+  const runtime = createRuntime({
     cwd: options.cwd,
     loaded,
     approvalHandler: bridge.handler,
+    // 开放交互对话默认使用 minimal 防停滞档位：保留精确重复与周期死循环拦截，
+    // 不因探索性重复读取文件而强行中断对话。
+    loopPolicies: [createProgressGuardPolicy({ profile: 'minimal' })],
     ...(flagString(args.flags, 'session') ? { sessionId: flagString(args.flags, 'session')! } : {}),
   });
   try {

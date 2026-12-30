@@ -13,6 +13,7 @@ import {
   type ForgeXRpcServerMessage,
 } from '@forgex/shared';
 import type { ModelRole } from '@forgex/models';
+import { createProgressGuardPolicy } from '@forgex/core';
 import type { ApprovalRequest } from '@forgex/shared';
 import { flagBool, flagString, type ParsedArgs } from '../args.js';
 import { loadConfig, type LoadedConfig } from '../config/load-config.js';
@@ -368,6 +369,7 @@ class ForgeXRpcServer {
       loaded: this.loaded,
       logger: createLogger({ level: 'error' }),
       approvalHandler: (request) => this.requestApproval(request),
+      loopPolicies: [createProgressGuardPolicy({ profile: 'minimal' })],
       ...(sessionId ? { sessionId } : {}),
     });
   }
