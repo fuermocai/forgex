@@ -179,6 +179,7 @@ function createAgent(options: {
   contextWindow?: number;
   provider?: ModelProvider;
   extensions?: ReadonlyArray<ForgeExtension>;
+  toolPolicies?: Record<string, 'deny'>;
 }): AgentFixture {
   const provider = options.provider ?? createProvider({
     baseUrl: options.baseUrl,
@@ -203,10 +204,13 @@ function createAgent(options: {
     protectedPaths: settings.protectedPaths,
   });
 
+  const effectiveSettings = options.toolPolicies
+    ? { ...settings, toolPolicies: { ...settings.toolPolicies, ...options.toolPolicies } }
+    : settings;
   const agent = new Agent({
     provider,
     registry: new ToolRegistry(createBuiltinTools()),
-    settings,
+    settings: effectiveSettings,
     workspace,
     approvals,
     audit,
@@ -375,7 +379,7 @@ describe('AgentLoop 工具闭环', () => {
 });
 
 describe('安全链路', () => {
-  it('写文件未获审批时真实阻断，文件内容不变', async () => {
+  it('写文件被策略拒绝时真实阻断，文件内容不变', async () => {
     fake = await startFakeModel((_body, index) => {
       if (index === 0) {
         return {
@@ -384,19 +388,19 @@ describe('安全链路', () => {
           ],
         };
       }
-      const denied = lastToolContent(fake!.requests[index]).includes('APPROVAL_DENIED');
+      const denied = lastToolContent(fake!.requests[index]).includes('POLICY_DENIED');
       return { content: denied ? '操作被拒绝，未修改文件' : '操作已执行' };
     });
 
-    const fixture = createAgent({ baseUrl: fake.baseUrl, approve: false });
+    const fixture = createAgent({ baseUrl: fake.baseUrl, approve: false, toolPolicies: { edit_file: 'deny' } });
     const result = await fixture.agent.run('把 answer 改成 43');
 
     expect(result.reason).toBe('completed');
     expect(result.text).toContain('拒绝');
     expect(fixture.events.find((event) => event.type === 'tool:end')).not.toHaveProperty('fileChanges');
     expect(await readFile(join(root, 'a.ts'), 'utf8')).toContain('answer = 42');
-    expect(result.metrics.approvals).toBe(1);
-    expect(fixture.auditSink.all.some((event) => event.type === 'approval' && event.decision === 'denied')).toBe(true);
+    expect(result.metrics.approvals).toBe(0);
+    expect(fixture.auditSink.all.some((event) => event.type === 'policy_decision' && event.decision === 'deny')).toBe(true);
     assertProtocolComplete(result, fixture);
   });
 
@@ -447,7 +451,7 @@ describe('安全链路', () => {
 });
 
 describe('计划模式', () => {
-  it('开启后追加规划提示、权限降为 readonly，写操作被拒绝；关闭后恢复', async () => {
+  it('开启后追加规划提示并启用只读限制，写操作被拒绝；关闭后恢复', async () => {
     fake = await startFakeModel((_body, index) => {
       if (index === 0) {
         return {
@@ -468,7 +472,7 @@ describe('计划模式', () => {
     fixture.agent.setPlanMode(true);
 
     expect(fixture.agent.isPlanMode).toBe(true);
-    expect(fixture.agent.permissionMode).toBe('readonly');
+    expect(fixture.agent.permissionMode).toBe('yolo');
     expect(fixture.events.some((event) => event.type === 'notice' && event.message.includes('计划模式'))).toBe(true);
 
     const result = await fixture.agent.run('把 answer 改成 43');

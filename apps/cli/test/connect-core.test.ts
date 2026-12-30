@@ -370,7 +370,7 @@ describe('saveConnectionConfig', () => {
         contextWindow: 1_000_000,
         maxOutputTokens: 8192,
       });
-      expect(written.security.mode).toBe('standard');
+      expect(written.security.mode).toBe('yolo');
       expect(written.session.dbPath).toBe(join('.forgex', 'events.jsonl'));
       expect(written.agent.maxIterations).toBeUndefined();
     } finally {

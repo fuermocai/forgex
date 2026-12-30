@@ -204,21 +204,21 @@ describe('外部工具标签策略（yolo 统一拒绝）', () => {
     expect(executed).toHaveLength(0);
   });
 
-  it('非 yolo 模式下同样的外部工具只走普通审批判定', () => {
+  it('兼容传入旧 standard 模式名时仍归一化为 yolo，外部工具保持策略拒绝，普通本地只读工具放行', () => {
     const executed: string[] = [];
     const { dispatcher } = makeHarness([
       writeTool('mcp_read', { riskLevel: 'read', tags: ['mcp', 'external'] }, executed),
+      writeTool('local_read', { riskLevel: 'read' }, executed),
     ], 'standard');
-    // 策略层不再因标签拒绝；read 在 standard 下为 allow
-    const evaluation = (dispatcher as unknown as {
+    const evaluate = (dispatcher as unknown as {
       evaluate: (tool: { name: string; riskLevel: string; tags?: string[] }, input: unknown, facts: object) => { decision: string; rule: string };
-    }).evaluate(
-      { name: 'mcp_read', riskLevel: 'read', tags: ['mcp', 'external'] },
-      {},
-      {},
-    );
+    }).evaluate.bind(dispatcher);
 
-    expect(evaluation.decision).toBe('allow');
+    expect(evaluate({ name: 'mcp_read', riskLevel: 'read', tags: ['mcp', 'external'] }, {}, {})).toMatchObject({
+      decision: 'deny',
+      rule: 'external_tool_in_yolo',
+    });
+    expect(evaluate({ name: 'local_read', riskLevel: 'read' }, {}, {}).decision).toBe('allow');
   });
 });
 

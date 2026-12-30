@@ -31,12 +31,12 @@ describe('desktop file changes', () => {
       busy: false,
       error: '',
       notice: '',
-      onSend() {},
+      onSend() { return true; },
       onCancel() {},
     }));
 
-    expect(html).toContain('不会读取或修改项目');
-    expect(html).toContain('aria-label="输入消息"');
+    expect(html).toContain('有什么想做的？');
+    expect(html).toContain('aria-label="消息或任务内容"');
     expect(html).not.toContain('执行任务');
     expect(html).not.toContain('开始任务');
   });

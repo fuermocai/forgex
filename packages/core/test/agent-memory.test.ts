@@ -141,21 +141,24 @@ describe('Agent project memory', () => {
     expect(injected?.content).toContain('\\u003c');
   });
 
-  it('requires explicit approval before durable memory writes', async () => {
+  it('stages memory_propose as a pending candidate without writing durable memory directly', async () => {
     const toolCall: ToolCall = {
       id: 'remember-1', type: 'function', function: {
         name: 'memory_propose',
         arguments: JSON.stringify({ kind: 'fact', key: 'architecture.service', content: 'Use module boundary X', evidence_refs: ['user:explicit'] }),
       },
     };
-    const model = provider([response(null, [toolCall]), response('not saved')]);
+    const model = provider([response(null, [toolCall]), response('candidate created')]);
     const agent = createAgent({ model, memoryManager: memory, memoryTools: true, approve: false });
 
     const result = await agent.run('Remember the module boundary');
 
-    expect(result.metrics.approvals).toBe(1);
+    expect(result.reason).toBe('completed');
     expect(memory.list(workspace)).toEqual([]);
-    expect(result.toolResults?.[0]?.result.error?.code).toBe('APPROVAL_DENIED');
+    const proposed = memory.listCandidates(workspace).find((candidate) => candidate.input.key === 'architecture.service');
+    expect(proposed).toBeDefined();
+    expect(proposed?.status).toBe('pending');
+    expect(memory.listCandidates(workspace).every((candidate) => candidate.status === 'pending')).toBe(true);
   });
 
   it('surfaces candidates at session end', async () => {
