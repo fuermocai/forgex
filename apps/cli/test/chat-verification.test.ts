@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { runChatVerification, type ChatVerificationDeps } from '../src/task-run/chat-verification.js';
+import { EDIT_TOOLS, runChatVerification, type ChatVerificationDeps } from '../src/task-run/chat-verification.js';
 import type { QGResult, QGStageResult } from '../src/task-run/production-quality-gate.js';
 
 function stage(overrides: Partial<QGStageResult> = {}): QGStageResult {
@@ -120,5 +120,12 @@ describe('runChatVerification', () => {
     const review = vi.fn(async () => ({ reason: 'completed' }));
     const outcome = await runChatVerification(baseDeps({ gate, repairTurn, review }));
     expect(outcome).toMatchObject({ ran: true, verdict: 'passed', repaired: true, reviewed: true });
+  });
+
+  it('EDIT_TOOLS recognizes the registered edit_file_hashline tool name', () => {
+    expect(EDIT_TOOLS.has('edit_file')).toBe(true);
+    expect(EDIT_TOOLS.has('edit_file_hashline')).toBe(true);
+    expect(EDIT_TOOLS.has('write_file')).toBe(true);
+    expect(EDIT_TOOLS.has('hashline_edit')).toBe(false);
   });
 });

@@ -15,7 +15,7 @@ export type ChatVerifyMode = 'off' | 'confirm' | 'auto';
 /** 命中即视为「本轮改动了源码」的工具；只有改过源码才值得跑验证。 */
 export const EDIT_TOOLS: ReadonlySet<string> = new Set([
   'edit_file',
-  'hashline_edit',
+  'edit_file_hashline',
   'write_file',
   'apply_workspace_edit',
 ]);
