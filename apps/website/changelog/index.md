@@ -1,6 +1,13 @@
 # 版本与更新日志
 
-当前仓库准备版本为 **1.0.6**（npm 发布状态以 npm registry 为准）。GitHub 最新稳定桌面 Release 目前为 **v1.0.0**；CLI npm 版本与桌面安装包发布版本独立推进。
+当前仓库版本为 **2.0.0**。根目录、CLI 与桌面端使用同一版本号；GitHub Release 与 npm 的实际发布状态分别以 [GitHub Releases](https://github.com/fuermocai/forgex/releases) 和 npm registry 为准。
+
+## ForgeX 2.0.0
+
+- 加强任务恢复、子 Worker 预算与并发生命周期处理，降低取消、恢复和并发边界上的状态不一致。
+- 收紧权限与沙箱边界检查，明确人工审批、工作区隔离和 OS 沙箱各自的作用。
+- CLI 按需加载交互运行时；桌面端加入统一的会话工作区与主题预览。
+- 改进任务证据保留、工作区记录和执行器清理结果展示。
 
 完整发布记录、安装包与变更明细见 [GitHub Releases](https://github.com/fuermocai/forgex/releases)。
 

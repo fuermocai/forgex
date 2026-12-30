@@ -17,8 +17,8 @@ export function packageMetadata() {
 }
 
 /**
- * 版本号必须三处一致：version.ts、根 package.json、apps/cli/package.json。
- * 不一致时直接失败，防止发出与仓库版本不符的包。
+ * Release-facing version declarations must stay aligned across the CLI and desktop.
+ * Fail before creating packages when one declaration has drifted.
  */
 export async function readReleaseVersion(root) {
   const versionSource = await readFile(join(root, 'apps/cli/src/version.ts'), 'utf8');
@@ -29,13 +29,15 @@ export async function readReleaseVersion(root) {
 
   const cliPkg = JSON.parse(await readFile(join(root, 'apps/cli/package.json'), 'utf8'));
   const rootPkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
+  const desktopPkg = JSON.parse(await readFile(join(root, 'apps/desktop/package.json'), 'utf8'));
   const mismatches = [
     ['apps/cli/package.json', cliPkg.version],
     ['package.json（根）', rootPkg.version],
+    ['apps/desktop/package.json', desktopPkg.version],
   ].filter(([, value]) => value !== version);
   if (mismatches.length > 0) {
     throw new Error(
-      `版本号不一致：version.ts=${version}，${mismatches.map(([file, value]) => `${file}=${value}`).join('，')}。发布前三处必须同步。`,
+      `版本号不一致：apps/cli/src/version.ts=${version}，${mismatches.map(([file, value]) => `${file}=${value}`).join('，')}。请运行 pnpm release:set-version <version> 同步。`,
     );
   }
   return version;

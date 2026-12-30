@@ -17,6 +17,8 @@
     "pack:npm": "pnpm build:npm && node scripts/pack-npm.mjs",
     "pack:npm:dry": "pnpm build:npm && node scripts/pack-npm.mjs --dry-run",
     "publish:npm": "pnpm build:npm && node scripts/publish-npm.mjs",
+    "release:check": "node scripts/check-release.mjs",
+    "release:set-version": "node scripts/set-release-version.mjs",
     "desktop:dev": "pnpm --filter forgex-desktop dev",
     "desktop:build": "pnpm --filter forgex-desktop build",
     "desktop:package:win": "pnpm --filter forgex-desktop package:win",

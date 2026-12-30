@@ -31,6 +31,13 @@ const binaryPath = resolveExecutorBinaryForPackaging(root, { platform, arch });
 const stagedExecutor = await stageExecutorPackage({ root, version, platform, arch, binaryPath });
 
 async function collectStagedExecutorDependencies() {
+  // Tag releases include all platform packages even though this runner only stages its native binary.
+  if (process.env.FORGEX_NPM_ALL_EXECUTORS === 'true') {
+    return Object.fromEntries(
+      EXECUTOR_PLATFORMS.map(({ platform, arch }) => [executorPackageName(platform, arch), version]),
+    );
+  }
+
   const dependencies = {};
   for (const item of EXECUTOR_PLATFORMS) {
     const dir = getExecutorPackageDir(root, item.platform, item.arch);

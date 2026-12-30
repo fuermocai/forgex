@@ -24,34 +24,32 @@ permissions:
 
 jobs:
   release-version-check:
-    name: release tag and client version consistency
+    name: release metadata consistency
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check tag, root, and desktop package versions
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Check synchronized release versions and tag
+        run: pnpm release:check
+
+      - name: Check Windows installer artifact naming
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $rootPackage = Get-Content -Raw package.json | ConvertFrom-Json
-          $desktopPackage = Get-Content -Raw apps/desktop/package.json | ConvertFrom-Json
           $builderConfig = Get-Content -Raw apps/desktop/electron-builder.yml
-
-          if ($rootPackage.version -ne $desktopPackage.version) {
-            throw "Root package version ($($rootPackage.version)) does not match desktop version ($($desktopPackage.version))."
-          }
-
-          $expectedTag = "v$($rootPackage.version)"
-          if ($env:GITHUB_REF_NAME -ne $expectedTag) {
-            throw "Release tag '$($env:GITHUB_REF_NAME)' does not match expected tag '$expectedTag'."
-          }
 
           if (-not $builderConfig.Contains('artifactName: ForgeX-${version}-win-${arch}.${ext}')) {
             throw 'The Windows installer artifact naming template changed; update the release version check and download documentation.'
           }
 
-          Write-Host "Release versions match. Expected Windows installer: ForgeX-$($desktopPackage.version)-win-x64.exe"
+          Write-Host 'Windows installer naming template matches release documentation.'
 
   build-test:
     name: build+typecheck+test (${{ matrix.os }})
@@ -294,10 +292,49 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     uses: ./.github/workflows/task-eval.yml
 
+  release-npm-main-tarball:
+    name: build universal npm main tarball
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [release-version-check, build-test, pack-install-smoke, rust-executor, executor-npm-packages, os-sandbox-integration, desktop-windows, task-release-eval]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/executor
+
+      - name: Build release npm package with all executor dependencies
+        env:
+          FORGEX_NPM_ALL_EXECUTORS: 'true'
+        run: |
+          pnpm cargo:build
+          pnpm build:npm
+          mkdir -p release-artifacts
+          npm pack ./dist-npm --pack-destination release-artifacts
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-npm-main
+          path: release-artifacts/forgex-agent-*.tgz
+          if-no-files-found: error
+          retention-days: 14
+
   draft-release:
     name: prepare verified draft release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [release-version-check, build-test, pack-install-smoke, rust-executor, executor-npm-packages, os-sandbox-integration, desktop-windows, task-release-eval]
+    needs: [release-npm-main-tarball]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -309,7 +346,7 @@ jobs:
           path: release-artifacts
       - uses: actions/download-artifact@v4
         with:
-          name: tarball-ubuntu-latest
+          name: release-npm-main
           path: release-artifacts
       - uses: actions/download-artifact@v4
         with:
