@@ -19,6 +19,7 @@
  * 不实现 AgentLoop 调用的 mock 适配——Phase 1 先写骨架，集成时再补。
  */
 import type { LoopResult } from '../agent/agent-loop.js';
+import { createScopedCodingPolicy, type LoopPolicy } from '../agent/policies/index.js';
 import type { JsonValue, RunMetrics } from '@forgex/shared';
 import type { PlanManager } from './plan-manager.js';
 import type { TaskBudgetController, CodingVerificationCommand } from '@forgex/shared';
@@ -29,7 +30,7 @@ import type { ExecutionResult, TaskPlan, TaskStep } from './types.js';
 export interface StepExecutorOptions {
   planManager: PlanManager;
   /** Agent 实例——用于执行单个步骤（可选，不传时 StepExecutor 只做状态推进测试用） */
-  agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: TaskBudgetController; contextProfile?: 'standard' | 'compact'; verificationCommands?: readonly CodingVerificationCommand[]; runtimeOwnsVerification?: boolean | 'plan'; stepReviewTarget?: string; isolateHistory?: boolean; projectSourceHistory?: boolean; initialSource?:{path:string;expectedHash:string}; runtimeCheckpoint?:CodingVerificationCommand & {target:string} }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
+  agent?: { run: (prompt: string, options?: { signal?: AbortSignal; allowedTools?: ReadonlySet<string>; budgetLedger?: TaskBudgetController; contextProfile?: 'standard' | 'compact'; verificationCommands?: readonly CodingVerificationCommand[]; runtimeOwnsVerification?: boolean | 'plan'; stepReviewTarget?: string; isolateHistory?: boolean; projectSourceHistory?: boolean; initialSource?:{path:string;expectedHash:string}; runtimeCheckpoint?:CodingVerificationCommand & {target:string}; policies?: ReadonlyArray<LoopPolicy> }) => Promise<LoopResult & { metrics?: Pick<RunMetrics, 'totalMs' | 'modelCalls' | 'totalTokens'> }> };
   /** Optional deterministic execution, selected by the caller from trusted configuration. */
   executeDeterministic?: (plan:TaskPlan,step:TaskStep)=>Promise<ExecutionResult|undefined>;
   isolateHistory?: (plan:TaskPlan,step:TaskStep)=>boolean;
@@ -324,17 +325,34 @@ export class StepExecutor {
       const boundPlan = !repair && this.deterministicVerification?.(plan,step);
       const stepReviewTarget = boundPlan && step.risk_level === 'modify' && step.verification.type === 'file_changed'
         ? step.verification.target : undefined;
+      const projectSourceHistory = Boolean(this.projectSourceHistory?.(plan, step));
+      const runtimeOwnsVerification = repair ? true : boundPlan ? 'plan' as const : undefined;
+      const stepPolicies: LoopPolicy[] = [];
+      if (profile === 'compact' || projectSourceHistory) {
+        stepPolicies.push(
+          createScopedCodingPolicy({
+            compact: profile === 'compact',
+            ...(this.verificationCommands ? { verificationCommands: this.verificationCommands } : {}),
+            ...(runtimeOwnsVerification !== undefined ? { runtimeOwnsVerification } : {}),
+            ...(stepReviewTarget ? { stepReviewTarget } : {}),
+            ...(projectSourceHistory ? { projectSourceHistory: true } : {}),
+            ...(initialSource ? { initialSource } : {}),
+            ...(runtimeCheckpoint ? { runtimeCheckpoint } : {}),
+          }),
+        );
+      }
       const result = await this.agent.run(prompt, {
         signal: this.signal, allowedTools,
         ...(initialSource ? {initialSource} : {}),
         ...(runtimeCheckpoint ? {runtimeCheckpoint} : {}),
         ...(this.isolateHistory?.(plan,step) ? {isolateHistory:true} : {}),
-        ...(this.projectSourceHistory?.(plan,step) ? {projectSourceHistory:true} : {}),
+        ...(projectSourceHistory ? {projectSourceHistory:true} : {}),
         ...(profile ? {contextProfile:profile} : {}),
-        ...(repair ? {runtimeOwnsVerification:true} : boundPlan ? {runtimeOwnsVerification:'plan'} : {}),
+        ...(runtimeOwnsVerification !== undefined ? { runtimeOwnsVerification } : {}),
         ...(stepReviewTarget ? {stepReviewTarget} : {}),
         ...(this.verificationCommands ? {verificationCommands:this.verificationCommands} : {}),
         ...(stepBudget ? {budgetLedger:stepBudget} : {}),
+        ...(stepPolicies.length > 0 ? { policies: stepPolicies } : {}),
       });
       const toolCalls = result.toolCalls;
       const durationMs = result.metrics?.totalMs ?? Date.now() - startedAt;

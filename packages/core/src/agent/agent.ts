@@ -32,6 +32,7 @@ import { MODEL_ROLES, type ChatResponse, type ModelProvider, type ModelRole } fr
 import type { ToolRegistry } from '@forgex/tools';
 import type { ApprovalManager, AuditLogger, WorkspaceGuard } from '@forgex/security';
 import { AgentLoop, type LoopResult } from './agent-loop.js';
+import type { LoopPolicy } from './policies/types.js';
 import type { Advisor } from './advisor.js';
 import { ExtensionRegistry, type ExtensionCommand, type ForgeExtension } from './extensions.js';
 import { buildSystemPrompt, buildCodingSystemPrompt } from './system-prompt.js';
@@ -109,6 +110,8 @@ export interface AgentOptions {
   backgroundTasks?: BackgroundTaskManager;
   /** 单次等待后台任务通知的上限（毫秒），默认 5 分钟 */
   backgroundWaitMs?: number;
+  /** 常驻挂载在 Agent 底层 AgentLoop 上的可插拔执行策略 */
+  loopPolicies?: ReadonlyArray<LoopPolicy>;
 }
 
 export interface AgentRunOptions {
@@ -132,6 +135,8 @@ export interface AgentRunOptions {
   allowedWritePaths?: ReadonlySet<string>;
   /** 本轮用户消息附带的图片（作为 user 消息的附件发送给模型） */
   images?: ReadonlyArray<ChatImageAttachment>;
+  /** 仅对本轮生效的可插拔 AgentLoop 执行策略 */
+  policies?: ReadonlyArray<LoopPolicy>;
 }
 
 export interface QueuedAgentInput {
@@ -376,6 +381,7 @@ export class Agent {
       ...(options.advisor ? { advisor: options.advisor } : {}),
       ...(options.backgroundTasks ? { background: options.backgroundTasks } : {}),
       ...(options.backgroundWaitMs ? { backgroundWaitMs: options.backgroundWaitMs } : {}),
+      ...(options.loopPolicies ? { policies: options.loopPolicies } : {}),
     });
     this.backgroundTasks = options.backgroundTasks;
   }
@@ -455,6 +461,7 @@ export class Agent {
             ...(options.runtimeOwnsVerification ? { runtimeOwnsVerification:options.runtimeOwnsVerification } : {}),
             allowedTools: options.allowedTools ?? this.defaultAllowedTools,
             ...(options.allowedWritePaths?{allowedWritePaths:options.allowedWritePaths}:{}),
+            ...(options.policies ? { policies: options.policies } : {}),
           });
         } finally {
           this.repositoryContextMessages = [];

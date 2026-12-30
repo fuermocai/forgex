@@ -30,6 +30,7 @@ import type { ModelProvider } from '@forgex/models';
 import { ToolRegistry, type RegisteredTool } from '@forgex/tools';
 import type { ApprovalManager, AuditLogger, WorkspaceGuard } from '@forgex/security';
 import { AgentLoop } from '../agent/agent-loop.js';
+import { createBudgetPolicy } from '../agent/policies/index.js';
 import { ContextManager } from '../context/context-manager.js';
 import { EventBus } from '../events/event-bus.js';
 import { MetricsCollector } from '../runtime/metrics.js';
@@ -176,7 +177,7 @@ export class SubAgentRunner {
       ...(this.logger ? { logger: this.logger } : {}),
     });
 
-    // 6. 构造 AgentLoop
+    // 6. 构造 AgentLoop（通过 BudgetPolicy 接入子代理资源限制）
     const loop = new AgentLoop({
       provider: this.provider,
       registry: scopedRegistry,
@@ -184,20 +185,24 @@ export class SubAgentRunner {
       context,
       events: localEvents,
       sessionId: spec.parent_session_id ?? spec.subagent_id,
-      maxIterations: budget.maxIterations,
-      onModelRequest: () => {
-        limiter.recordIteration();
-        if (limiter.isExceeded()) controller.abort();
-      },
-      onModelUsage: (tokens) => {
-        limiter.recordTokens(tokens);
-        if (limiter.isExceeded()) controller.abort();
-      },
-      beforeToolCalls: (count) => {
-        const allowed = limiter.reserveToolCalls(count);
-        if (!allowed) controller.abort();
-        return allowed;
-      },
+      policies: [
+        createBudgetPolicy({
+          maxIterations: budget.maxIterations,
+          onModelRequest: () => {
+            limiter.recordIteration();
+            if (limiter.isExceeded()) controller.abort();
+          },
+          onModelUsage: (tokens) => {
+            limiter.recordTokens(tokens);
+            if (limiter.isExceeded()) controller.abort();
+          },
+          beforeToolCalls: (count) => {
+            const allowed = limiter.reserveToolCalls(count);
+            if (!allowed) controller.abort();
+            return allowed;
+          },
+        }),
+      ],
       ...(this.logger ? { logger: this.logger } : {}),
     });
 

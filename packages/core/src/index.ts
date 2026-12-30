@@ -8,6 +8,7 @@ export * from './agent/agent.js';
 export * from './agent/advisor.js';
 export * from './agent/extensions.js';
 export * from './agent/agent-loop.js';
+export * from './agent/policies/index.js';
 export * from './agent/system-prompt.js';
 export * from './agent/skills.js';
 export * from './context/context-manager.js';

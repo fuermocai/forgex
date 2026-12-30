@@ -35,7 +35,7 @@ apps/desktop（Electron 预览）
   └── main ──► apps/cli runtime/create-runtime 与 task-run 命令 ──► @forgex/* 工作区包
 
 core
-  ├── agent (Agent, AgentLoop, system-prompt)
+  ├── agent (Agent, AgentLoop, policies/*, system-prompt)
   ├── context (ContextManager)
   ├── session (SessionStore, 实现 AuditSink)
   ├── runtime (ToolDispatcher, RunMetricsCollector, UnifiedHarness)
@@ -81,6 +81,7 @@ CLI 的 `forgex run --workflow <id>` 已接入工作流节点执行：`workflow-
 - 任务路由以 `resolveExecutionRoute` 为主，保留 route reason 供指标与诊断；`resolveExecutionPath` 仅作为兼容包装。
 - `promptCacheKey` 在 OpenAI-compatible 与 OpenAI Responses 请求中按显式配置透传；未配置不发送。Anthropic Messages 保持自身缓存协议。缓存是否命中以 Provider 返回的 usage 为准，不保证节省比例。
 - CLI 界面中的渲染与格式化、任务启动预检与输出报告、AgentLoop 的消息协议与工具签名均由独立模块承担；主入口仍负责状态编排。
+- `AgentLoop` 内部治理逻辑已收口为可插拔的 `LoopPolicy[]`（`packages/core/src/agent/policies/`）：核心循环只维护协议配对、确定性压缩、流式模型请求、`ToolDispatcher` 统一分发、取消与后台通知桥；预算准入（`BudgetPolicy`）、防停滞（`ProgressGuardPolicy`）、独立审查（`AdvisorPolicy`）和任务编码收敛/源码投影（`ScopedCodingPolicy`）均通过受控生命周期钩子挂载。`LoopPolicy` 只能向下收窄工具子集，无法绕过 `ToolDispatcher` 或扩大 `allowedTools`。`forgex chat` 与 `forgex rpc` 默认采用开放模式（`ProgressGuardPolicy({ profile: 'minimal' })`，不挂载 `ScopedCodingPolicy`）；`forgex run` / `StepExecutor` 在受控编码步骤中显式挂载 `ScopedCodingPolicy` 与外层 `UnifiedHarness`。
 
 关键接口契约：
 
